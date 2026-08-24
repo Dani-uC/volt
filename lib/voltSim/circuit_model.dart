@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+
+
 /// A component TYPE from the palette (Resistor, Capacitor, LED, ...).
 /// Pins are defined in local, unrotated component space, in grid units.
 class ComponentDef {
@@ -7,7 +9,6 @@ class ComponentDef {
     required this.type,
     required this.size, // footprint in grid cells, e.g. (2, 1)
     required this.pins, // pin offsets from top-left, in grid cells
-    this.svgAsset,
     this.engineType,
     this.defaultParams = const {},
     this.isGround = false,
@@ -31,7 +32,6 @@ class ComponentDef {
   /// Legacy SVG asset path retained for compatibility with existing
   /// palette data. CircuitCanvas now renders symbols with CustomPainter,
   /// so this is no longer used for on-canvas rendering.
-  final String? svgAsset;
 
   /// The string Circuit_isolate.dart's ComponentSpec/_buildElement()
   /// expects (e.g. 'resistor', 'capacitor', 'led', 'mosfet'). Null for

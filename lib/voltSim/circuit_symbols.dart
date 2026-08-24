@@ -10,27 +10,60 @@ import 'circuit_model.dart';
 /// zooms the circuit canvas.
 class CircuitSymbolPainter extends CustomPainter {
   const CircuitSymbolPainter({
-    required this.component,
+    required this.definition,
+    this.rotationQuarterTurns = 0,
     this.strokeColor = const Color(0xFFB8C4D0),
     this.strokeWidth = 1.8,
   });
 
-  final PlacedComponent component;
+  /// Component definition to draw. This makes the painter usable both
+  /// for placed components on the circuit canvas and directly in the palette.
+  final ComponentDef definition;
+
+  /// Number of clockwise 90-degree rotations.
+  final int rotationQuarterTurns;
   final Color strokeColor;
   final double strokeWidth;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final def = component.def;
-    final w = def.size.width;
-    final h = def.size.height;
+    final def = definition;
+    final quarterTurns = ((rotationQuarterTurns % 4) + 4) % 4;
+    final baseWidth = def.size.width;
+    final baseHeight = def.size.height;
+    final rotated = quarterTurns.isOdd;
+    final w = rotated ? baseHeight : baseWidth;
+    final h = rotated ? baseWidth : baseHeight;
 
     if (w <= 0 || h <= 0) return;
 
     final sx = size.width / w;
     final sy = size.height / h;
 
-    Offset p(double x, double y) => Offset(x * sx, y * sy);
+    Offset p(double x, double y) {
+      double rx = x;
+      double ry = y;
+
+      // Rotate around the definition's center before mapping to the
+      // painter's available size. Rotation is useful for the canvas,
+      // while palette entries normally use the default 0 degrees.
+      final cx = baseWidth / 2;
+      final cy = baseHeight / 2;
+      var dx = x - cx;
+      var dy = y - cy;
+
+      for (var i = 0; i < quarterTurns; i++) {
+        final nextX = -dy;
+        final nextY = dx;
+        dx = nextX;
+        dy = nextY;
+      }
+
+      rx = dx + (rotated ? baseHeight : baseWidth) / 2;
+      ry = dy + (rotated ? baseWidth : baseHeight) / 2;
+
+      return Offset(rx * sx, ry * sy);
+    }
 
     final paint = Paint()
       ..color = strokeColor
@@ -285,7 +318,8 @@ class CircuitSymbolPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant CircuitSymbolPainter oldDelegate) {
-    return oldDelegate.component != component ||
+    return oldDelegate.definition != definition ||
+        oldDelegate.rotationQuarterTurns != rotationQuarterTurns ||
         oldDelegate.strokeColor != strokeColor ||
         oldDelegate.strokeWidth != strokeWidth;
   }

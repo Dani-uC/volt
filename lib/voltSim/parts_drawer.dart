@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_svg/flutter_svg.dart';
 import 'circuit_model.dart';
 import 'component_palette.dart';
+import 'circuit_symbols.dart';
+
 
 class PartsDrawer extends StatelessWidget {
   const PartsDrawer({
@@ -199,15 +200,12 @@ class _PartTile extends StatelessWidget {
                         ),
 
                         child: Center(
-                          child: SvgPicture.asset(
-                            def.svgAsset ?? "",
-                            height: 60,
-                            width: 60,
-                            colorFilter:const ColorFilter.mode(
-                              Colors.white,
-                               BlendMode.srcIn
-                               ),
-                          ),
+                          child: CustomPaint(
+                            size: const Size(120, 40),
+                            painter: CircuitSymbolPainter(
+                           definition: def,
+                         ),
+                         ),
                         ),
                       ),
                     ),

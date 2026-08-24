@@ -6,11 +6,12 @@ import 'wire_router.dart';
 
 /// Draws a palette component directly with CustomPainter so the symbol
 /// stays vector-sharp while the whole canvas is zoomed by InteractiveViewer.
-Widget _componentSymbol(ComponentDef def, Size boxSize, PlacedComponent component) {
+Widget _componentSymbol(ComponentDef def, Size boxSize, {int rotationQuarterTurns = 0}) {
   return CustomPaint(
     size: boxSize,
     painter: CircuitSymbolPainter(
-      component: component,
+      definition: def,
+      rotationQuarterTurns: rotationQuarterTurns,
     ),
   );
 }
@@ -398,7 +399,7 @@ class _PlacedComponentWidget
                 child: _componentSymbol(
                   def,
                   Size(width, height),
-                  component,
+                  rotationQuarterTurns: component.rotationQuarterTurns,
                 ),
               ),
             ), 

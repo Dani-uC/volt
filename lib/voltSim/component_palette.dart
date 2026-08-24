@@ -27,7 +27,6 @@ import 'circuit_model.dart';
 final List<ComponentDef> kComponentPalette = [
   ComponentDef(
     type: 'Resistor',
-    svgAsset: 'lib/voltSim/assets/schematic_symbols/resistor.svg',
     size: const Size(6, 2),
     pins: const [Offset(0, 1), Offset(6, 1)],
     engineType: 'resistor',
@@ -35,7 +34,6 @@ final List<ComponentDef> kComponentPalette = [
   ),
   ComponentDef(
     type: 'Capacitor',
-    svgAsset: 'lib/voltSim/assets/schematic_symbols/capacitor.svg',
     size: const Size(6, 2),
     pins: const [Offset(0, 1), Offset(6, 1)],
     engineType: 'capacitor',
@@ -43,7 +41,6 @@ final List<ComponentDef> kComponentPalette = [
   ),
   ComponentDef(
     type: 'LED',
-    svgAsset: 'lib/voltSim/assets/schematic_symbols/led.svg',
     size: const Size(6, 2),
     pins: const [Offset(0, 1), Offset(6, 1)],
     engineType: 'led',
@@ -51,7 +48,6 @@ final List<ComponentDef> kComponentPalette = [
   ),
   ComponentDef(
     type: 'Voltage Source',
-    svgAsset: 'lib/voltSim/assets/schematic_symbols/voltage_source.svg',
     size: const Size(6, 2),
     pins: const [Offset(0, 1), Offset(6, 1)],
     engineType: 'voltageSource',
@@ -59,14 +55,12 @@ final List<ComponentDef> kComponentPalette = [
   ),
   ComponentDef(
     type: 'Ground',
-    svgAsset: 'lib/voltSim/assets/schematic_symbols/ground.svg',
     size: const Size(2, 2),
     pins: const [Offset(1, 0)],
     isGround: true,
   ),
   ComponentDef(
     type: 'Inductor',
-    svgAsset: 'lib/voltSim/assets/schematic_symbols/inductor.svg',
     size: const Size(6, 2),
     pins: const [Offset(0, 1), Offset(6, 1)],
     engineType: 'inductor',
@@ -74,7 +68,6 @@ final List<ComponentDef> kComponentPalette = [
   ),
   ComponentDef(
     type: 'ZenerDiode',
-    svgAsset: 'lib/voltSim/assets/schematic_symbols/zener_diode.svg',
     size: const Size(6, 2),
     pins: const [Offset(0, 1), Offset(6, 1)],
     engineType: 'zenerDiode',
@@ -82,7 +75,6 @@ final List<ComponentDef> kComponentPalette = [
   ),
    ComponentDef(
     type: 'BJT',
-    svgAsset: 'lib/voltSim/assets/schematic_symbols/bjt_npn.svg',
     size: const Size(4, 4),
     pins: const [Offset(0, 2), Offset(4, 0), Offset(4,4)],
     engineType: 'bjt',
@@ -90,7 +82,6 @@ final List<ComponentDef> kComponentPalette = [
   ),
   ComponentDef(
     type: 'MOSFET',
-    svgAsset: 'lib/voltSim/assets/schematic_symbols/mosfet.svg',
     size: const Size(6, 4),
     pins: const [Offset(0, 2), Offset(6, 0), Offset(6, 4)],
     engineType: 'mosfet',
