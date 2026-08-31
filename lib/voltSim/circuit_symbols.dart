@@ -13,7 +13,7 @@ class CircuitSymbolPainter extends CustomPainter {
     required this.definition,
     this.rotationQuarterTurns = 0,
     this.strokeColor = const Color(0xFFB8C4D0),
-    this.strokeWidth = 1.8,
+    this.strokeWidth = 2.3,
   });
 
   /// Component definition to draw. This makes the painter usable both

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'circuit_symbols.dart';
 import 'circuit_grid.dart';
 import 'circuit_model.dart';
+import 'component_properties_panel.dart';
 import 'wire_router.dart';
 
 /// Draws a palette component directly with CustomPainter so the symbol
@@ -21,11 +22,21 @@ class CircuitCanvas extends StatefulWidget {
   final CircuitBoard board;
   final bool snapToGrid;
 
+  /// Called (in addition to internally deselecting any selected
+  /// component) whenever the user taps empty grid space — the
+  /// canvas's own background-tap handler now wins Flutter's gesture
+  /// arena over any GestureDetector a parent might wrap around this
+  /// widget, so a parent that needs to react to a background tap
+  /// (e.g. closing side drawers) must do so through this callback,
+  /// not its own onTap.
+  final VoidCallback? onBackgroundTap;
+
   const CircuitCanvas({
     super.key,
     this.gridType = true,
     required this.board,
     this.snapToGrid = true,
+    this.onBackgroundTap,
   });
 
   @override
@@ -44,6 +55,15 @@ class _CircuitCanvasState extends State<CircuitCanvas> {
 
   /// The first pin selected when creating a wire.
   PinRef? _selectedWirePin;
+
+  // ------------------------------------------------------------
+  // COMPONENT SELECTION (drives the properties panel)
+  // ------------------------------------------------------------
+
+  /// The component currently selected for editing. Independent of
+  /// _selectedWirePin — selecting a component for editing and mid-wire
+  /// pin selection don't conflict.
+  String? _selectedComponentId;
 
   // ------------------------------------------------------------
   // COMPONENT MOVEMENT
@@ -139,6 +159,42 @@ class _CircuitCanvasState extends State<CircuitCanvas> {
   }
 
   // ============================================================
+  // COMPONENT SELECTION
+  // ============================================================
+
+  void _selectComponent(String id) {
+    setState(() {
+      _selectedComponentId = id;
+    });
+  }
+
+  void _deselectComponent() {
+    setState(() {
+      _selectedComponentId = null;
+    });
+  }
+
+  /// Handles a tap on empty grid space: deselects any selected
+  /// component AND forwards to the parent's onBackgroundTap (e.g. to
+  /// close side drawers) — both need to happen from this one handler
+  /// since a parent's own GestureDetector wrapping CircuitCanvas would
+  /// be silently swallowed by this one (nested taps resolve to the
+  /// innermost detector, not both).
+  void _handleBackgroundTap() {
+    _deselectComponent();
+    widget.onBackgroundTap?.call();
+  }
+
+  void _deleteSelectedComponent() {
+    final id = _selectedComponentId;
+    if (id == null) return;
+    widget.board.removeComponent(id);
+    setState(() {
+      _selectedComponentId = null;
+    });
+  }
+
+  // ============================================================
   // COMPONENT MOVEMENT
   // ============================================================
 
@@ -215,97 +271,144 @@ class _CircuitCanvasState extends State<CircuitCanvas> {
 
   @override
   Widget build(BuildContext context) {
-    return ColoredBox(
-      color: const Color(0xFF0B0E13),
+    return Stack(
+      children: [
+        ColoredBox(
+          color: const Color(0xFF0B0E13),
 
-      child: InteractiveViewer(
-        minScale: 0.2,
-        maxScale: 5.0,
-        constrained: false,
+          child: InteractiveViewer(
+            minScale: 0.2,
+            maxScale: 5.0,
+            constrained: false,
 
-        boundaryMargin:
-            const EdgeInsets.all(500),
+            boundaryMargin:
+                const EdgeInsets.all(500),
 
-        child: SizedBox(
-          width: canvasSize,
-          height: canvasSize,
+            child: SizedBox(
+              width: canvasSize,
+              height: canvasSize,
 
-          child: Stack(
-            children: [
-              // =================================================
-              // GRID
-              // =================================================
+              child: Stack(
+                children: [
+                  // =================================================
+                  // GRID
+                  //
+                  // Also the background deselect target: opaque so a
+                  // tap that lands directly on a component (drawn on
+                  // top, also opaque) is captured there and never
+                  // reaches this layer — only taps on genuinely empty
+                  // grid space deselect.
+                  // =================================================
 
-              CustomPaint(
-                size: const Size(
-                  canvasSize,
-                  canvasSize,
-                ),
-
-                painter: CircuitGrid(
-                  gridType: widget.gridType,
-                ),
-              ),
-
-              // =================================================
-              // WIRES
-              // =================================================
-
-              IgnorePointer(
-                child: CustomPaint(
-                  size: const Size(
-                    canvasSize,
-                    canvasSize,
-                  ),
-
-                  painter: WirePainter(
-                    board: widget.board,
-                    cellSize: cellSize,
-                  ),
-                ),
-              ),
-
-              // =================================================
-              // COMPONENTS
-              // =================================================
-
-              for (final component
-                  in widget.board.components.values)
-                _PlacedComponentWidget(
-                  key: ValueKey(component.id),
-
-                  component: component,
-
-                  cellSize: cellSize,
-
-                  selectedWirePin:
-                      _selectedWirePin,
-
-                  onPinTap: (pinIndex) {
-                    _onPinTap(
-                      PinRef(
-                        component.id,
-                        pinIndex,
+                  GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: _handleBackgroundTap,
+                    child: CustomPaint(
+                      size: const Size(
+                        canvasSize,
+                        canvasSize,
                       ),
-                    );
-                  },
 
-                  onMoveStart: () {
-                    _startMove(
-                      component.id,
-                    );
-                  },
+                      painter: CircuitGrid(
+                        gridType: widget.gridType,
+                      ),
+                    ),
+                  ),
 
-                  onMoveUpdate:
-                      _updateMove,
+                  // =================================================
+                  // WIRES
+                  // =================================================
 
-                  onMoveEnd:
-                      _endMove,
-                ),
-            ],
+                  IgnorePointer(
+                    child: CustomPaint(
+                      size: const Size(
+                        canvasSize,
+                        canvasSize,
+                      ),
+
+                      painter: WirePainter(
+                        board: widget.board,
+                        cellSize: cellSize,
+                      ),
+                    ),
+                  ),
+
+                  // =================================================
+                  // COMPONENTS
+                  // =================================================
+
+                  for (final component
+                      in widget.board.components.values)
+                    _PlacedComponentWidget(
+                      key: ValueKey(component.id),
+
+                      component: component,
+
+                      cellSize: cellSize,
+
+                      selectedWirePin:
+                          _selectedWirePin,
+
+                      isSelected:
+                          component.id == _selectedComponentId,
+
+                      onTap: () {
+                        _selectComponent(component.id);
+                      },
+
+                      onPinTap: (pinIndex) {
+                        _onPinTap(
+                          PinRef(
+                            component.id,
+                            pinIndex,
+                          ),
+                        );
+                      },
+
+                      onMoveStart: () {
+                        _startMove(
+                          component.id,
+                        );
+                      },
+
+                      onMoveUpdate:
+                          _updateMove,
+
+                      onMoveEnd:
+                          _endMove,
+                    ),
+                ],
+              ),
+            ),
           ),
         ),
-      ),
+
+        // =====================================================
+        // PROPERTIES PANEL
+        //
+        // Fixed to the screen (outside InteractiveViewer, so it
+        // doesn't pan/zoom with the canvas), sliding up from the
+        // bottom when a component is selected.
+        // =====================================================
+
+        AnimatedPositioned(
+          duration: const Duration(milliseconds: 250),
+          curve: Curves.easeOutCubic,
+          left: 0,
+          right: 0,
+          bottom: _selectedComponentId != null ? 0 : -260,
+          child: _selectedComponentId != null &&
+                  widget.board.components[_selectedComponentId] != null
+              ? ComponentPropertiesPanel(
+                  key: ValueKey(_selectedComponentId),
+                  board: widget.board,
+                  component: widget.board.components[_selectedComponentId]!,
+                  onClose: _deselectComponent,
+                  onDelete: _deleteSelectedComponent,
+                )
+              : const SizedBox.shrink(),
+        ),
+      ],
     );
   }
 }
@@ -321,6 +424,8 @@ class _PlacedComponentWidget
     required this.component,
     required this.cellSize,
     required this.selectedWirePin,
+    required this.isSelected,
+    required this.onTap,
     required this.onPinTap,
     required this.onMoveStart,
     required this.onMoveUpdate,
@@ -332,6 +437,10 @@ class _PlacedComponentWidget
   final double cellSize;
 
   final PinRef? selectedWirePin;
+
+  final bool isSelected;
+
+  final VoidCallback onTap;
 
   final void Function(int pinIndex)
       onPinTap;
@@ -381,6 +490,8 @@ class _PlacedComponentWidget
             behavior:
                 HitTestBehavior.opaque,
 
+            onTap: onTap,
+
             onPanStart: (_) {
               onMoveStart();
             },
@@ -395,14 +506,38 @@ class _PlacedComponentWidget
               onMoveEnd();
             },
 
-            child:Center(
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 150),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(6),
+                color: isSelected
+                    ? const Color(0x1A5B93FF) // faint accent fill
+                    : Colors.transparent,
+                border: Border.all(
+                  color: isSelected
+                      ? const Color(0xFF5B93FF)
+                      : Colors.transparent,
+                  width: 1.5,
+                ),
+                boxShadow: isSelected
+                    ? const [
+                        BoxShadow(
+                          color: Color(0x555B93FF),
+                          blurRadius: 8,
+                          spreadRadius: 1,
+                        ),
+                      ]
+                    : null,
+              ),
+              child: Center(
                 child: _componentSymbol(
                   def,
                   Size(width, height),
                   rotationQuarterTurns: component.rotationQuarterTurns,
                 ),
               ),
-            ), 
+            ),
+          ),
           // ------------------------------------------------------
           // COMPONENT LABEL
           // ------------------------------------------------------

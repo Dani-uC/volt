@@ -168,6 +168,23 @@ class CircuitBoard extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Updates one param on a placed component (e.g. 'ohms', 'farads')
+  /// and notifies listeners — used by the parameter-editing panel.
+  void setComponentParam(String id, String key, double value) {
+    final component = components[id];
+    if (component == null) return;
+    component.params[key] = value;
+    notifyListeners();
+  }
+
+  /// Renames a placed component's user-facing label (e.g. "R1").
+  void renameComponent(String id, String newLabel) {
+    final component = components[id];
+    if (component == null) return;
+    component.label = newLabel;
+    notifyListeners();
+  }
+
   void removeComponent(String id) {
     components.remove(id);
     wires.removeWhere(
