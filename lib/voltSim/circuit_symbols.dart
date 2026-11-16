@@ -1,5 +1,5 @@
 import 'dart:math' as math;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'circuit_model.dart';
 
 /// Draws circuit symbols directly onto Flutter's canvas.
@@ -9,60 +9,30 @@ import 'circuit_model.dart';
 /// from an SVG asset. This keeps symbols crisp while InteractiveViewer
 /// zooms the circuit canvas.
 class CircuitSymbolPainter extends CustomPainter {
-  const CircuitSymbolPainter({
+  CircuitSymbolPainter({
     required this.definition,
-    this.rotationQuarterTurns = 0,
-    this.strokeColor = const Color(0xFFB8C4D0),
-    this.strokeWidth = 2.3,
+    required this.strokeColor,
+    this.strokeWidth = 1.8,
   });
 
   /// Component definition to draw. This makes the painter usable both
   /// for placed components on the circuit canvas and directly in the palette.
   final ComponentDef definition;
 
-  /// Number of clockwise 90-degree rotations.
-  final int rotationQuarterTurns;
-  final Color strokeColor;
+  Color strokeColor;
   final double strokeWidth;
 
   @override
   void paint(Canvas canvas, Size size) {
     final def = definition;
-    final quarterTurns = ((rotationQuarterTurns % 4) + 4) % 4;
-    final baseWidth = def.size.width;
-    final baseHeight = def.size.height;
-    final rotated = quarterTurns.isOdd;
-    final w = rotated ? baseHeight : baseWidth;
-    final h = rotated ? baseWidth : baseHeight;
 
-    if (w <= 0 || h <= 0) return;
+    if (def.size.width <= 0 || def.size.height <= 0) return;
 
-    final sx = size.width / w;
-    final sy = size.height / h;
+    final sx = size.width / def.size.width;
+    final sy = size.height / def.size.height;
 
     Offset p(double x, double y) {
-      double rx = x;
-      double ry = y;
-
-      // Rotate around the definition's center before mapping to the
-      // painter's available size. Rotation is useful for the canvas,
-      // while palette entries normally use the default 0 degrees.
-      final cx = baseWidth / 2;
-      final cy = baseHeight / 2;
-      var dx = x - cx;
-      var dy = y - cy;
-
-      for (var i = 0; i < quarterTurns; i++) {
-        final nextX = -dy;
-        final nextY = dx;
-        dx = nextX;
-        dy = nextY;
-      }
-
-      rx = dx + (rotated ? baseHeight : baseWidth) / 2;
-      ry = dy + (rotated ? baseWidth : baseHeight) / 2;
-
-      return Offset(rx * sx, ry * sy);
+      return Offset(x * sx, y * sy);
     }
 
     final paint = Paint()
@@ -84,8 +54,16 @@ class CircuitSymbolPainter extends CustomPainter {
       case 'Resistor':
         _drawResistor(canvas, line, p, paint);
         break;
+      
+      case 'Potentiometer':
+        _drawResistor(canvas, line, p, paint);
+        break;
 
       case 'Capacitor':
+        _drawCapacitor(canvas, line, p);
+        break;
+
+      case 'Polarized Capacitor':
         _drawCapacitor(canvas, line, p);
         break;
 
@@ -109,11 +87,19 @@ class CircuitSymbolPainter extends CustomPainter {
         _drawZenerDiode(canvas, line, p, paint);
         break;
 
-      case 'BJT':
+      case 'NPN_BJT':
         _drawBjt(canvas, line, p, paint, fillPaint);
         break;
 
-      case 'MOSFET':
+      case 'PNP_BJT':
+        _drawBjt(canvas, line, p, paint, fillPaint);
+        break;
+
+      case 'N_MOSFET':
+        _drawMosfet(canvas, line, p, paint);
+        break;
+      
+      case 'P_MOSFET':
         _drawMosfet(canvas, line, p, paint);
         break;
 
@@ -136,17 +122,10 @@ class CircuitSymbolPainter extends CustomPainter {
   ) {
     line(0, 1, 1.2, 1);
 
-    final path = Path()..moveTo(p(1.2, 1).dx, p(1.2, 1).dy);
-    path
-      ..lineTo(p(1.55, .45).dx, p(1.55, .45).dy)
-      ..lineTo(p(2.05, 1.55).dx, p(2.05, 1.55).dy)
-      ..lineTo(p(2.55, .45).dx, p(2.55, .45).dy)
-      ..lineTo(p(3.05, 1.55).dx, p(3.05, 1.55).dy)
-      ..lineTo(p(3.55, .45).dx, p(3.55, .45).dy)
-      ..lineTo(p(4.05, 1.55).dx, p(4.05, 1.55).dy)
-      ..lineTo(p(4.45, 1).dx, p(4.45, 1).dy);
-    canvas.drawPath(path, paint);
-    line(4.45, 1, 6, 1);
+    final path = Rect.fromPoints(p(1.2, 0.5), p(4.8, 1.5));
+    
+    canvas.drawRect(path, paint);
+    line(4.8, 1, 6, 1);
   }
 
   void _drawCapacitor(
@@ -154,10 +133,10 @@ class CircuitSymbolPainter extends CustomPainter {
     void Function(double, double, double, double) line,
     Offset Function(double, double) p,
   ) {
-    line(0, 1, 2.35, 1);
-    line(2.35, 0.3, 2.35, 1.7);
-    line(3.65, 0.3, 3.65, 1.7);
-    line(3.65, 1, 6, 1);
+    line(0, 1, 2.5, 1);
+    line(2.5, 0, 2.5, 2);
+    line(3.5, 0, 3.5, 2);
+    line(3.5, 1, 6, 1);
   }
 
   void _drawLed(
@@ -319,7 +298,6 @@ class CircuitSymbolPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant CircuitSymbolPainter oldDelegate) {
     return oldDelegate.definition != definition ||
-        oldDelegate.rotationQuarterTurns != rotationQuarterTurns ||
         oldDelegate.strokeColor != strokeColor ||
         oldDelegate.strokeWidth != strokeWidth;
   }

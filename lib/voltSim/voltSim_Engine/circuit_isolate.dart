@@ -40,7 +40,7 @@ class ComponentSpec {
   final String type; // 'resistor','voltageSource','capacitor','diode',...
   final String label; // your handle for later SetValueCmd / current lookup
   final List<int> nodes;
-  final Map<String, double> params;
+  final Map<String, dynamic> params;
   ComponentSpec(this.type, this.label, this.nodes, this.params);
 }
 

@@ -201,7 +201,7 @@ class Circuit {
             ? maxVoltageStep * (delta.isNegative ? -1.0 : 1.0)
             : delta;
         if (clamped.abs() > maxDelta) maxDelta = clamped.abs();
-        return guess!.nodeVoltages[i] + clamped;
+        return guess.nodeVoltages[i] + clamped;
       });
       guess = Solution(damped, proposed.branchCurrents);
       if (maxDelta < tolerance) return guess;
@@ -231,7 +231,7 @@ class Circuit {
           final delta = proposed.nodeVoltages[i] - guess!.nodeVoltages[i];
           final clamped = delta.abs() > 0.3 ? 0.3 * (delta.isNegative ? -1.0 : 1.0) : delta;
           if (clamped.abs() > maxDelta) maxDelta = clamped.abs();
-          return guess!.nodeVoltages[i] + clamped;
+          return guess.nodeVoltages[i] + clamped;
         });
         guess = Solution(damped, proposed.branchCurrents);
         if (maxDelta < 1e-9) break;

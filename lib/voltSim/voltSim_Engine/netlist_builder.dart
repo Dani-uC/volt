@@ -1,17 +1,24 @@
-import 'circuit_model.dart';
-import 'voltSim_Engine/circuit_isolate.dart' show ComponentSpec;
+import '../circuit_model.dart';
+import 'circuit_isolate.dart' show ComponentSpec;
 
 /// Result of flattening a CircuitBoard into what LoadCircuitCmd needs.
 class Netlist {
-  Netlist(this.nodeCount, this.components);
+  Netlist(this.nodeCount, this.components, this.pinNode, this.errors);
+
   final int nodeCount;
   final List<ComponentSpec> components;
+
+  /// Node index for every pin on the board (ground pins map to 0).
+  /// Used by painters to look up voltages: sim.voltageAtPin(ref).
+  final Map<PinRef, int> pinNode;
+
+  /// Human-readable problems that would stop the sim from running
+  /// (no ground, floating pins, duplicate labels). Empty == OK to run.
+  final List<String> errors;
 }
 
 /// Converts your canvas graph (placed components + wires) into the
-/// engine's netlist format. This is the missing link between the UI
-/// model (circuit_model.dart) and circuit_isolate.dart's
-/// CircuitEngineHandle.loadCircuit().
+/// engine's netlist format.
 ///
 /// How node numbering works:
 ///  - Every pin starts as its own electrical node.
@@ -83,14 +90,48 @@ Netlist buildNetlist(CircuitBoard board) {
 
   int nodeOf(PinRef ref) => nodeNumber[find(ref)]!;
 
+  // Build engine specs + the pin -> node lookup for the UI.
   final specs = <ComponentSpec>[];
+  final pinNode = <PinRef, int>{};
   for (final c in board.components.values) {
-    if (c.def.isGround || c.def.engineType == null) continue;
     final nodes = [
       for (var i = 0; i < c.def.pins.length; i++) nodeOf(PinRef(c.id, i)),
     ];
+    for (var i = 0; i < nodes.length; i++) {
+      pinNode[PinRef(c.id, i)] = nodes[i];
+    }
+    if (c.def.isGround || c.def.engineType == null) continue;
     specs.add(ComponentSpec(c.def.engineType!, c.label, nodes, c.params));
   }
 
-  return Netlist(next - 1, specs);
+  // Validation: catch things that would make the MNA matrix singular
+  // or make labels collide, before anything reaches the solver.
+  final errors = <String>[];
+
+  if (groundRoot == null) {
+    errors.add('Add a ground to the circuit.');
+  } else if (!specs.any((s) => s.nodes.contains(0))) {
+    errors.add('Ground is not connected to any component.');
+  }
+
+  final wired = <PinRef>{
+    for (final w in board.wires.values) ...[w.fromRef, w.toRef],
+  };
+  for (final c in board.components.values) {
+    if (c.def.isGround) continue;
+    for (var i = 0; i < c.def.pins.length; i++) {
+      if (!wired.contains(PinRef(c.id, i))) {
+        errors.add('${c.label}: pin ${i + 1} is not connected.');
+      }
+    }
+  }
+
+  final seenLabels = <String>{};
+  for (final s in specs) {
+    if (!seenLabels.add(s.label)) {
+      errors.add('Duplicate component label "${s.label}".');
+    }
+  }
+
+  return Netlist(next - 1, specs, pinNode, errors);
 }

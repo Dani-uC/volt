@@ -1,8 +1,11 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'circuit_model.dart';
 
-/// Bottom-sliding panel for editing a selected component's parameters
-/// and label.
+/// Bottom-sliding panel for editing a selected component's params and
+/// label. Keyed by component id from the caller (via ValueKey) so
+/// switching the selection tears down and rebuilds this widget's
+/// state — otherwise stale TextEditingControllers from the previous
+/// component would linger and show the wrong values.
 class ComponentPropertiesPanel extends StatefulWidget {
   const ComponentPropertiesPanel({
     super.key,
@@ -10,12 +13,14 @@ class ComponentPropertiesPanel extends StatefulWidget {
     required this.component,
     required this.onClose,
     required this.onDelete,
+    required this.onRotate,
   });
 
   final CircuitBoard board;
   final PlacedComponent component;
   final VoidCallback onClose;
   final VoidCallback onDelete;
+  final VoidCallback onRotate;
 
   static const _panel = Color(0xFF11151C);
   static const _panel2 = Color(0xFF151A22);
@@ -39,9 +44,8 @@ class _ComponentPropertiesPanelState
   void initState() {
     super.initState();
 
-    _labelController = TextEditingController(
-      text: widget.component.label,
-    );
+    _labelController =
+        TextEditingController(text: widget.component.label);
 
     _paramControllers = {
       for (final entry in widget.component.params.entries)
@@ -62,7 +66,15 @@ class _ComponentPropertiesPanelState
     super.dispose();
   }
 
-  String _formatValue(double value) => value.toString();
+  String _formatValue(Object? value) {
+  if (value == null) return '';
+
+  if (value is num) {
+    return value.toString();
+  }
+
+  return value.toString();
+}
 
   void _commitLabel(String value) {
     final trimmed = value.trim();
@@ -82,9 +94,8 @@ class _ComponentPropertiesPanelState
     final parsed = double.tryParse(value.trim());
 
     if (parsed == null) {
-      _paramControllers[key]!.text = _formatValue(
-        widget.component.params[key] ?? 0,
-      );
+      _paramControllers[key]!.text =
+          _formatValue(widget.component.params[key] ?? 0);
       return;
     }
 
@@ -97,32 +108,20 @@ class _ComponentPropertiesPanelState
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: Colors.transparent,
-      elevation: 16,
-      child: Container(
-        decoration: const BoxDecoration(
-          color: ComponentPropertiesPanel._panel,
-
-          // Top border + rounded top corners.
-          border: Border(
-            top: BorderSide(
-              color: ComponentPropertiesPanel._border,
-              width: 1,
-            ),
-          ),
-
-          borderRadius: BorderRadius.vertical(
-            top: Radius.circular(18),
-          ),
-        ),
-        clipBehavior: Clip.antiAlias,
+    return ClipRRect(
+      borderRadius: const BorderRadius.only(
+        topLeft: Radius.circular(20),
+        topRight: Radius.circular(20),
+      ),
+      child: Material(
+        color: ComponentPropertiesPanel._panel,
+        elevation: 12,
         child: SafeArea(
           top: false,
-          child: SingleChildScrollView(
+          child: Padding(
             padding: const EdgeInsets.fromLTRB(
               20,
-              10,
+              14,
               20,
               20,
             ),
@@ -130,76 +129,67 @@ class _ComponentPropertiesPanelState
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                // Drag handle.
+                // Drag handle
                 Center(
                   child: Container(
-                    width: 38,
+                    width: 36,
                     height: 4,
-                    margin: const EdgeInsets.only(
-                      bottom: 16,
-                      top: 2,
-                    ),
+                    margin: const EdgeInsets.only(bottom: 14),
                     decoration: BoxDecoration(
                       color: ComponentPropertiesPanel._border,
-                      borderRadius: BorderRadius.circular(10),
+                      borderRadius: BorderRadius.circular(2),
                     ),
                   ),
                 ),
 
-                // Header.
+                // Header
                 Row(
                   children: [
                     Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Component',
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w600,
-                              letterSpacing: 0.5,
-                              color: ComponentPropertiesPanel._textDim,
-                            ),
-                          ),
-                          const SizedBox(height: 3),
-                          Text(
-                            widget.component.def.type,
-                            style: const TextStyle(
-                              fontSize: 17,
-                              fontWeight: FontWeight.w700,
-                              color: ComponentPropertiesPanel._text,
-                            ),
-                          ),
-                        ],
+                      child: Text(
+                        widget.component.def.type,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 16,
+                          color: ComponentPropertiesPanel._text,
+                        ),
                       ),
                     ),
 
-                    // Delete button.
-                    _PanelIconButton(
-                      icon: Icons.delete_outline,
-                      color: ComponentPropertiesPanel._danger,
-                      tooltip: 'Delete component',
+                    IconButton(
+                      icon: const Icon(
+                        Icons.rotate_90_degrees_cw,
+                        color: ComponentPropertiesPanel._accent,
+                      ),
+                      tooltip: 'Rotate 90°',
+                      onPressed: widget.onRotate,
+                    ),
+
+                    IconButton(
+                      icon: const Icon(
+                        Icons.delete_outline,
+                        color: ComponentPropertiesPanel._danger,
+                      ),
+                      tooltip: 'Delete',
                       onPressed: widget.onDelete,
                     ),
 
-                    const SizedBox(width: 4),
-
-                    // Close button.
-                    _PanelIconButton(
-                      icon: Icons.close,
-                      color: ComponentPropertiesPanel._textDim,
+                    IconButton(
+                      icon: const Icon(
+                        Icons.close,
+                        color: ComponentPropertiesPanel._textDim,
+                      ),
                       tooltip: 'Close',
                       onPressed: widget.onClose,
                     ),
                   ],
                 ),
 
-                const SizedBox(height: 20),
+                const SizedBox(height: 12),
 
-                // Label section.
-                const _FieldLabel('LABEL'),
-                const SizedBox(height: 6),
+                // Label
+                const _FieldLabel('Label'),
+                const SizedBox(height: 4),
 
                 _PanelTextField(
                   controller: _labelController,
@@ -207,28 +197,13 @@ class _ComponentPropertiesPanelState
                   onSubmitted: _commitLabel,
                 ),
 
-                // Parameters.
+                // Parameters
                 if (widget.component.params.isNotEmpty) ...[
-                  const SizedBox(height: 20),
-
-                  Row(
-                    children: [
-                      const _FieldLabel('PARAMETERS'),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Container(
-                          height: 1,
-                          color: ComponentPropertiesPanel._border,
-                        ),
-                      ),
-                    ],
-                  ),
-
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 14),
 
                   for (final key in widget.component.params.keys) ...[
                     _FieldLabel(key),
-                    const SizedBox(height: 6),
+                    const SizedBox(height: 4),
 
                     _PanelTextField(
                       controller: _paramControllers[key]!,
@@ -241,7 +216,7 @@ class _ComponentPropertiesPanelState
                           _commitParam(key, value),
                     ),
 
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 10),
                   ],
                 ],
               ],
@@ -263,48 +238,10 @@ class _FieldLabel extends StatelessWidget {
     return Text(
       text,
       style: const TextStyle(
-        fontSize: 10,
-        fontWeight: FontWeight.w700,
-        letterSpacing: 0.8,
+        fontSize: 11,
+        fontWeight: FontWeight.w600,
+        letterSpacing: 0.4,
         color: ComponentPropertiesPanel._textDim,
-      ),
-    );
-  }
-}
-
-class _PanelIconButton extends StatelessWidget {
-  const _PanelIconButton({
-    required this.icon,
-    required this.color,
-    required this.tooltip,
-    required this.onPressed,
-  });
-
-  final IconData icon;
-  final Color color;
-  final String tooltip;
-  final VoidCallback onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    return Tooltip(
-      message: tooltip,
-      child: Material(
-        color: ComponentPropertiesPanel._panel2,
-        borderRadius: BorderRadius.circular(8),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(8),
-          onTap: onPressed,
-          child: SizedBox(
-            width: 38,
-            height: 38,
-            child: Icon(
-              icon,
-              size: 20,
-              color: color,
-            ),
-          ),
-        ),
       ),
     );
   }
@@ -331,46 +268,38 @@ class _PanelTextField extends StatelessWidget {
         fontFamily: 'monospace',
         fontSize: 14,
       ),
-      cursorColor: ComponentPropertiesPanel._accent,
       decoration: InputDecoration(
         isDense: true,
         contentPadding: const EdgeInsets.symmetric(
-          horizontal: 13,
-          vertical: 12,
+          horizontal: 12,
+          vertical: 10,
         ),
         filled: true,
         fillColor: ComponentPropertiesPanel._panel2,
-
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(6),
           borderSide: const BorderSide(
             color: ComponentPropertiesPanel._border,
           ),
         ),
-
         enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(6),
           borderSide: const BorderSide(
             color: ComponentPropertiesPanel._border,
           ),
         ),
-
         focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(6),
           borderSide: const BorderSide(
             color: ComponentPropertiesPanel._accent,
-            width: 1.2,
           ),
         ),
       ),
       onSubmitted: onSubmitted,
-      onTapOutside: (_) {
-        FocusScope.of(context).unfocus();
-      },
-      onEditingComplete: () {
-        FocusScope.of(context).unfocus();
-      },
+      onTapOutside: (_) =>
+          FocusScope.of(context).unfocus(),
+      onEditingComplete: () =>
+          FocusScope.of(context).unfocus(),
     );
   }
 }
-

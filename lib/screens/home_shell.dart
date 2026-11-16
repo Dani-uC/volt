@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'path_screen.dart';
 import 'lab_screen.dart';
 import 'leaderboard_screen.dart';

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'circuit_model.dart';
 import 'component_palette.dart';
 import 'circuit_symbols.dart';
@@ -199,10 +199,12 @@ class _PartTile extends StatelessWidget {
                           ),
                         ),
 
-                        child: Center(
-                          child: CustomPaint(
+                        child: Transform.scale(
+                            scale: 0.85,
+                            child: CustomPaint(
                             size: const Size(120, 40),
                             painter: CircuitSymbolPainter(
+                              strokeColor: const Color(0xFFB8C4D0),
                            definition: def,
                          ),
                          ),

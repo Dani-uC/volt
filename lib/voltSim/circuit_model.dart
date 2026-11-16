@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 
 
@@ -40,7 +40,7 @@ class ComponentDef {
 
   /// Seed values for PlacedComponent.params — keys match the param
   /// names _buildElement() reads (e.g. {'ohms': 1000}).
-  final Map<String, double> defaultParams;
+  final Map<String, dynamic> defaultParams;
 
   /// True for the Ground symbol: has one pin, contributes no
   /// ComponentSpec, just forces whatever net it touches to node 0.
@@ -53,9 +53,9 @@ class PlacedComponent {
     required this.id,
     required this.def,
     required this.gridPosition, // top-left cell
-    this.rotationQuarterTurns = 0,
+    this.rotationQuarterTurns = 2,
     String? label,
-    Map<String, double>? params,
+    Map<String, dynamic>? params,
   })  : label = label ?? id,
         params = params ?? Map.of(def.defaultParams);
 
@@ -71,19 +71,25 @@ class PlacedComponent {
 
   /// Editable values (ohms, farads, volts, ...) — seeded from
   /// def.defaultParams, overridden per-instance by the properties panel.
-  Map<String, double> params;
+  Map<String, dynamic> params;
 
   /// World position (grid units) of pin [index], accounting for rotation.
-  Offset pinWorldPosition(int index) {
-    final local = def.pins[index];
-    // Rotate the local pin offset around the component's center.
-    final center = Offset(def.size.width / 2, def.size.height / 2);
-    var p = local - center;
-    for (var i = 0; i < rotationQuarterTurns; i++) {
-      p = Offset(-p.dy, p.dx);
-    }
-    return gridPosition + center + p;
+Offset pinWorldPosition(int index) {
+  final local = def.pins[index];
+
+  final center = Offset(
+    def.size.width / 2,
+    def.size.height / 2,
+  );
+
+  var p = local - center;
+
+  for (var i = 0; i < rotationQuarterTurns; i++) {
+    p = Offset(p.dy, -p.dx);
   }
+
+  return gridPosition + center + p;
+}
 }
 
 /// A connection between two pins. Stored as pin references, not raw
@@ -182,6 +188,19 @@ class CircuitBoard extends ChangeNotifier {
     final component = components[id];
     if (component == null) return;
     component.label = newLabel;
+    notifyListeners();
+  }
+
+  /// Rotates a placed component 90° clockwise (wraps 3 -> 0).
+  /// PlacedComponent.pinWorldPosition() already accounts for
+  /// rotationQuarterTurns, so wires attached to this component's pins
+  /// re-route automatically on the next repaint — no other state to
+  /// touch here.
+  void rotateComponent(String id) {
+    final component = components[id];
+    if (component == null) return;
+    component.rotationQuarterTurns =
+        (component.rotationQuarterTurns + 1) % 4;
     notifyListeners();
   }
 

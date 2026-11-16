@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Right-side drawer: simulation/display settings. Opened manually
 /// (there's no automatic trailing icon for endDrawer) — wire the
