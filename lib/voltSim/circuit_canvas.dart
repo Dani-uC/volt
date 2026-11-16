@@ -58,6 +58,8 @@ class _CircuitCanvasState extends State<CircuitCanvas> {
   // ------------------------------------------------------------
   // WIRING STATE
   // ------------------------------------------------------------
+  // SIM: wire routes are expensive (A*); cache them between sim frames.
+  final Map<Object, Path> _wireRouteCache = {};
 
   /// The first pin selected when creating a wire.
   PinRef? _selectedWirePin;
@@ -98,9 +100,9 @@ class _CircuitCanvasState extends State<CircuitCanvas> {
   final Map<String, String> _lastLabels = {};
 
   Map<String, double> _numericParams(PlacedComponent c) => {
-        for (final e in c.params.entries)
-          if (e.value is num) e.key: (e.value as num).toDouble(),
-      };
+    for (final e in c.params.entries)
+      if (e.value is num) e.key: (e.value as num).toDouble(),
+  };
 
   void _seedParamTracking() {
     _lastParams.clear();
@@ -181,6 +183,7 @@ class _CircuitCanvasState extends State<CircuitCanvas> {
   }
 
   void _onBoardChanged() {
+    _wireRouteCache.clear(); // SIM: board changed -> routes may be stale
     _syncParamsToSim(); // SIM:
 
     if (mounted) {
@@ -354,6 +357,8 @@ class _CircuitCanvasState extends State<CircuitCanvas> {
                       painter: WirePainter(
                         board: widget.board,
                         cellSize: cellSize,
+                        sim: widget.sim,
+                        routeCache: _wireRouteCache,
                       ),
                     ),
                   ),
@@ -585,10 +590,7 @@ class _PinIndicator extends StatelessWidget {
               height: 14,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                border: Border.all(
-                  color: const Color(0x6646F0A0),
-                  width: 2,
-                ),
+                border: Border.all(color: const Color(0x6646F0A0), width: 2),
               ),
             ),
           Container(

@@ -1,450 +1,486 @@
+import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 import 'circuit_model.dart';
+import 'voltSim_Engine/sim_controller.dart';
 
 // ====================================================================
 // WIRE PAINTER
 //
-// Split out of circuit_canvas.dart so the A*/routing logic can be
-// revisited independently of canvas rendering and gesture handling.
-// Public (no leading underscore) since circuit_canvas.dart now
-// imports and uses it from outside this file; everything else below
-// (GridNode, RouteKey, RouteState, Bounds) is an internal
-// implementation detail of the router and stays private to this file.
+// Orthogonal wire router + voltage coloring.
+//
+//  - Every pin gets an outward EXIT DIRECTION (derived from where it
+//    sits relative to its component's center), and every wire starts
+//    and ends with a one-cell stub in that direction.
+//  - A wire's own components are solid obstacles (body only), so wires
+//    can never cut through the parts they connect.
+//  - Obstacle footprints are rotation-aware.
+//  - Candidate routes (straight / L / Z) are scored by turn count,
+//    then length, then symmetry; A* (binary heap) is the fallback.
 // ====================================================================
 
 class WirePainter extends CustomPainter {
   WirePainter({
     required this.board,
     required this.cellSize,
-  });
+    this.sim,
+    this.routeCache,
+  }) : super(repaint: sim);
 
   final CircuitBoard board;
   final double cellSize;
+  final SimController? sim;
+
+  /// Owned by the canvas; cleared whenever the board changes.
+  final Map<Object, Path>? routeCache;
+
+  static const _idle = Color(0xFF5B93FF);
+  static const _zero = Color(0xFF4A5A70);
+  static const _positive = Color(0xFFFF7A3D);
+  static const _negative = Color(0xFF35C7FF);
+
+  static const _turnPenalty = 8.0;
+  static const _maxIterations = 30000;
+  static const _searchPadding = 5;
+
+  // Direction indices: 0 right, 1 left, 2 down, 3 up. d ^ 1 is the opposite.
+  static const _dx = [1, -1, 0, 0];
+  static const _dy = [0, 0, 1, -1];
+
+  // ---------------------------------------------------------------
+  // COLOR
+  // ---------------------------------------------------------------
+
+  Color _colorForVoltage(double v, double vMax) {
+    if (vMax < 1e-9) return _zero;
+    final t = (v / vMax).clamp(-1.0, 1.0).toDouble();
+    if (t.abs() < 1e-3) return _zero;
+    final k = math.max(t.abs(), 0.15); // small voltages stay visibly tinted
+    return Color.lerp(_zero, t > 0 ? _positive : _negative, k)!;
+  }
 
   // ---------------------------------------------------------------
   // PAINT
   // ---------------------------------------------------------------
 
   @override
-  void paint(
-    Canvas canvas,
-    Size size,
-  ) {
+  void paint(Canvas canvas, Size size) {
+    final snap = sim?.snapshot;
+
+    var vMax = 0.0;
+    if (snap != null) {
+      for (final v in snap.nodeVoltages) {
+        if (v.abs() > vMax) vMax = v.abs();
+      }
+    }
+
     final wirePaint = Paint()
-      ..color = const Color(0xFF5B93FF)
       ..strokeWidth = 2
       ..style = PaintingStyle.stroke
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round;
 
-    for (final wire in board.wires.values) {
-      final start = board.pinWorldPosition(wire.fromRef);
-      final end = board.pinWorldPosition(wire.toRef);
+    _Obstacles? obstacles; // built lazily, at most once per paint
 
-      final path = _buildWirePath(
-        start,
-        end,
-        wire.fromRef,
-        wire.toRef,
-      );
+    for (final entry in board.wires.entries) {
+      final wire = entry.value;
+
+      var path = routeCache?[entry.key];
+      if (path == null) {
+        obstacles ??= _Obstacles.build(board);
+        path = _routeWire(wire.fromRef, wire.toRef, obstacles);
+        routeCache?[entry.key] = path;
+      }
+
+      if (snap == null) {
+        wirePaint.color = _idle;
+      } else {
+        final v = sim!.voltageAtPin(wire.fromRef);
+        wirePaint.color = v == null ? _idle : _colorForVoltage(v, vMax);
+      }
 
       canvas.drawPath(path, wirePaint);
     }
   }
 
   // ==============================================================
-  // MAIN ROUTER
+  // ROUTE ONE WIRE
   // ==============================================================
 
-  Path _buildWirePath(
-    Offset start,
-    Offset end,
-    PinRef startPin,
-    PinRef endPin,
-  ) {
-    final startNode = _GridNode(start.dx.round(), start.dy.round());
-    final endNode = _GridNode(end.dx.round(), end.dy.round());
+  Path _routeWire(PinRef from, PinRef to, _Obstacles obs) {
+    final aPos = board.pinWorldPosition(from);
+    final bPos = board.pinWorldPosition(to);
+    final aNode = _nodeOf(aPos);
+    final bNode = _nodeOf(bPos);
 
-    final obstacles = _buildObstacleSet(startPin, endPin);
+    if (aNode == bNode) return _toPath([aNode, bNode], aPos, bPos);
 
-    // ------------------------------------------------------------
-    // STRAIGHT HORIZONTAL
-    // ------------------------------------------------------------
+    final aDir = _exitDirection(from, aPos);
+    final bDir = _exitDirection(to, bPos);
+    final aStub = _GridNode(aNode.x + _dx[aDir], aNode.y + _dy[aDir]);
+    final bStub = _GridNode(bNode.x + _dx[bDir], bNode.y + _dy[bDir]);
 
-    if (startNode.y == endNode.y &&
-        _segmentIsClear(startNode, endNode, obstacles)) {
-      return _nodesToPath([startNode, endNode]);
-    }
+    bool blocked(int x, int y) =>
+        obs.blocked(x, y, from.componentId, to.componentId);
 
     // ------------------------------------------------------------
-    // STRAIGHT VERTICAL
+    // Cheap candidates between the two stubs
     // ------------------------------------------------------------
-
-    if (startNode.x == endNode.x &&
-        _segmentIsClear(startNode, endNode, obstacles)) {
-      return _nodesToPath([startNode, endNode]);
-    }
-
-    // ------------------------------------------------------------
-    // ONE-ELBOW ROUTES
-    // ------------------------------------------------------------
-
-    final horizontalFirst = _GridNode(endNode.x, startNode.y);
-    final verticalFirst = _GridNode(startNode.x, endNode.y);
-
     final candidates = <List<_GridNode>>[];
 
-    // Horizontal → vertical
-    if (_polylineIsClear(
-      [startNode, horizontalFirst, endNode],
-      obstacles,
-    )) {
-      candidates.add([startNode, horizontalFirst, endNode]);
+    void tryCandidate(List<_GridNode> pts) {
+      if (_polylineClear(pts, blocked, aStub, bStub)) candidates.add(pts);
     }
 
-    // Vertical → horizontal
-    if (_polylineIsClear(
-      [startNode, verticalFirst, endNode],
-      obstacles,
-    )) {
-      candidates.add([startNode, verticalFirst, endNode]);
-    }
+    final mx = (aStub.x + bStub.x) ~/ 2;
+    final my = (aStub.y + bStub.y) ~/ 2;
 
-    if (candidates.isNotEmpty) {
-      return _nodesToPath(_bestSimpleRoute(candidates));
+    tryCandidate([aStub, bStub]); // straight (only valid if aligned)
+    tryCandidate([aStub, _GridNode(bStub.x, aStub.y), bStub]); // L, H first
+    tryCandidate([aStub, _GridNode(aStub.x, bStub.y), bStub]); // L, V first
+    tryCandidate([
+      aStub,
+      _GridNode(mx, aStub.y),
+      _GridNode(mx, bStub.y),
+      bStub,
+    ]); // Z, vertical in the middle column
+    tryCandidate([
+      aStub,
+      _GridNode(aStub.x, my),
+      _GridNode(bStub.x, my),
+      bStub,
+    ]); // Z, horizontal in the middle row
+
+    List<_GridNode>? best;
+    var bestScore = double.infinity;
+    for (final core in candidates) {
+      final full = _simplify([aNode, aStub, ...core, bStub, bNode]);
+      final s = _score(full);
+      if (s < bestScore) {
+        bestScore = s;
+        best = full;
+      }
     }
+    if (best != null) return _toPath(best, aPos, bPos);
 
     // ------------------------------------------------------------
-    // OBSTACLE PRESENT — use A*.
+    // A* around obstacles
     // ------------------------------------------------------------
-
-    final route = _aStar(startNode, endNode, obstacles);
-
+    final route = _aStar(aStub, aDir, bStub, bDir ^ 1, blocked, obs);
     if (route != null) {
-      final simplified = _simplifyPath(route);
-      return _nodesToPath(simplified);
+      return _toPath(
+        _simplify([aNode, aStub, ...route, bStub, bNode]),
+        aPos,
+        bPos,
+      );
     }
 
     // ------------------------------------------------------------
-    // VERY RARE FALLBACK
+    // No route found: draw a plain L so the connection is still
+    // visible (it may cross parts). Hook a debug warning in here.
     // ------------------------------------------------------------
-
-    return _nodesToPath([startNode, horizontalFirst, endNode]);
+    return _toPath(
+      _simplify([aNode, aStub, _GridNode(bStub.x, aStub.y), bStub, bNode]),
+      aPos,
+      bPos,
+    );
   }
 
   // ==============================================================
-  // OBSTACLE MAP
+  // PIN HELPERS
   // ==============================================================
 
-  Set<_GridNode> _buildObstacleSet(
-    PinRef startPin,
-    PinRef endPin,
-  ) {
-    final obstacles = <_GridNode>{};
+  _GridNode _nodeOf(Offset p) => _GridNode(p.dx.round(), p.dy.round());
 
-    for (final component in board.components.values) {
-      // The components containing the two endpoint pins are NOT
-      // obstacles — the wire is allowed to originate/terminate there.
-      if (component.id == startPin.componentId ||
-          component.id == endPin.componentId) {
-        continue;
-      }
-
-      final left = component.gridPosition.dx.round();
-      final top = component.gridPosition.dy.round();
-      final width = component.def.size.width.round();
-      final height = component.def.size.height.round();
-      final right = left + width;
-      final bottom = top + height;
-
-      // One-cell clearance so a wire doesn't visually scrape a
-      // component it isn't connected to.
-      const clearance = 1;
-
-      for (var x = left - clearance; x <= right + clearance; x++) {
-        for (var y = top - clearance; y <= bottom + clearance; y++) {
-          obstacles.add(_GridNode(x, y));
-        }
-      }
-    }
-
-    return obstacles;
+  /// Outward direction of a pin: the axis along which it is farthest from
+  /// its component's center. The center is rotation-invariant (the canvas
+  /// rotates each part about its center), so this works for any rotation
+  /// as long as pinWorldPosition is rotation-aware.
+  int _exitDirection(PinRef ref, Offset pinPos) {
+    final c = board.components[ref.componentId];
+    if (c == null) return 0;
+    final cx = c.gridPosition.dx + c.def.size.width / 2;
+    final cy = c.gridPosition.dy + c.def.size.height / 2;
+    final dx = pinPos.dx - cx;
+    final dy = pinPos.dy - cy;
+    if (dx.abs() >= dy.abs()) return dx >= 0 ? 0 : 1;
+    return dy >= 0 ? 2 : 3;
   }
 
   // ==============================================================
-  // SEGMENT CHECK
+  // SEGMENT / POLYLINE CHECKS
   // ==============================================================
 
-  bool _segmentIsClear(
-    _GridNode a,
-    _GridNode b,
-    Set<_GridNode> obstacles,
+  bool _polylineClear(
+    List<_GridNode> pts,
+    bool Function(int, int) blocked,
+    _GridNode exemptA,
+    _GridNode exemptB,
   ) {
-    if (a.x == b.x) {
-      final minY = a.y < b.y ? a.y : b.y;
-      final maxY = a.y > b.y ? a.y : b.y;
-
-      for (var y = minY; y <= maxY; y++) {
-        if (obstacles.contains(_GridNode(a.x, y))) return false;
-      }
-      return true;
-    }
-
-    if (a.y == b.y) {
-      final minX = a.x < b.x ? a.x : b.x;
-      final maxX = a.x > b.x ? a.x : b.x;
-
-      for (var x = minX; x <= maxX; x++) {
-        if (obstacles.contains(_GridNode(x, a.y))) return false;
-      }
-      return true;
-    }
-
-    return false;
-  }
-
-  bool _polylineIsClear(
-    List<_GridNode> points,
-    Set<_GridNode> obstacles,
-  ) {
-    for (var i = 0; i < points.length - 1; i++) {
-      if (!_segmentIsClear(points[i], points[i + 1], obstacles)) {
+    for (var i = 0; i < pts.length - 1; i++) {
+      if (!_segmentClear(pts[i], pts[i + 1], blocked, exemptA, exemptB)) {
         return false;
       }
     }
     return true;
   }
 
-  // ==============================================================
-  // A*
-  // ==============================================================
-
-  List<_GridNode>? _aStar(
-    _GridNode start,
-    _GridNode goal,
-    Set<_GridNode> obstacles,
+  bool _segmentClear(
+    _GridNode a,
+    _GridNode b,
+    bool Function(int, int) blocked,
+    _GridNode exemptA,
+    _GridNode exemptB,
   ) {
-    final open = <_RouteState>[];
-    final bestCost = <_RouteKey, double>{};
-    final cameFrom = <_RouteKey, _RouteKey>{};
+    if (a.x != b.x && a.y != b.y) return false; // must be axis-aligned
 
-    const startDirection = 4; // no direction yet
-    final startKey = _RouteKey(start.x, start.y, startDirection);
+    final x0 = math.min(a.x, b.x);
+    final x1 = math.max(a.x, b.x);
+    final y0 = math.min(a.y, b.y);
+    final y1 = math.max(a.y, b.y);
 
-    bestCost[startKey] = 0;
-    open.add(
-      _RouteState(
-        key: startKey,
-        priority: _manhattan(start, goal).toDouble(),
-      ),
-    );
-
-    // Search boundary — no need to search the whole 4000x4000 canvas.
-    final obstacleBounds = _calculateObstacleBounds(obstacles);
-
-    final minX = _min(start.x, goal.x, obstacleBounds.minX);
-    final maxX = _max(start.x, goal.x, obstacleBounds.maxX);
-    final minY = _min(start.y, goal.y, obstacleBounds.minY);
-    final maxY = _max(start.y, goal.y, obstacleBounds.maxY);
-
-    const boundaryPadding = 5;
-    final searchMinX = minX - boundaryPadding;
-    final searchMaxX = maxX + boundaryPadding;
-    final searchMinY = minY - boundaryPadding;
-    final searchMaxY = maxY + boundaryPadding;
-
-    var iterations = 0;
-    const maxIterations = 30000;
-
-    while (open.isNotEmpty && iterations < maxIterations) {
-      iterations++;
-
-      open.sort((a, b) => a.priority.compareTo(b.priority));
-      final current = open.removeAt(0);
-      final currentKey = current.key;
-      final currentNode = _GridNode(currentKey.x, currentKey.y);
-
-      if (currentNode == goal) {
-        return _reconstructRoute(cameFrom, currentKey);
-      }
-
-      const directions = [0, 1, 2, 3]; // right, left, down, up
-
-      for (final direction in directions) {
-        final neighbor = _move(currentNode, direction);
-
-        if (neighbor.x < searchMinX ||
-            neighbor.x > searchMaxX ||
-            neighbor.y < searchMinY ||
-            neighbor.y > searchMaxY) {
-          continue;
-        }
-
-        if (neighbor != goal &&
-            neighbor != start &&
-            obstacles.contains(neighbor)) {
-          continue;
-        }
-
-        var movementCost = 1.0;
-
-        // Strongly discourage elbows.
-        if (currentKey.direction != 4 && currentKey.direction != direction) {
-          movementCost += 8.0;
-        }
-
-        final neighborKey = _RouteKey(neighbor.x, neighbor.y, direction);
-        final newCost =
-            (bestCost[currentKey] ?? double.infinity) + movementCost;
-        final oldCost = bestCost[neighborKey] ?? double.infinity;
-
-        if (newCost < oldCost) {
-          bestCost[neighborKey] = newCost;
-          cameFrom[neighborKey] = currentKey;
-
-          final heuristic = _manhattan(neighbor, goal).toDouble();
-          open.add(
-            _RouteState(key: neighborKey, priority: newCost + heuristic),
-          );
-        }
+    for (var x = x0; x <= x1; x++) {
+      for (var y = y0; y <= y1; y++) {
+        final n = _GridNode(x, y);
+        if (n == exemptA || n == exemptB) continue; // the stubs themselves
+        if (blocked(x, y)) return false;
       }
     }
-
-    return null;
+    return true;
   }
 
   // ==============================================================
-  // A* HELPERS
+  // SCORING + SIMPLIFICATION
   // ==============================================================
 
-  _GridNode _move(_GridNode node, int direction) {
-    switch (direction) {
-      case 0:
-        return _GridNode(node.x + 1, node.y);
-      case 1:
-        return _GridNode(node.x - 1, node.y);
-      case 2:
-        return _GridNode(node.x, node.y + 1);
-      default:
-        return _GridNode(node.x, node.y - 1);
+  /// Lower is better: turns dominate, then length, then a tiny preference
+  /// for balanced first/last segments (centers Z-routes between parts).
+  double _score(List<_GridNode> pts) {
+    if (pts.length < 2) return 0;
+    var length = 0;
+    for (var i = 0; i < pts.length - 1; i++) {
+      length += _manhattan(pts[i], pts[i + 1]);
     }
+    final turns = pts.length - 2;
+    final first = _manhattan(pts[0], pts[1]);
+    final last = _manhattan(pts[pts.length - 2], pts.last);
+    return turns * 1000.0 + length + 0.01 * (first - last).abs();
+  }
+
+  /// Drops duplicate points and points in the middle of straight runs.
+  List<_GridNode> _simplify(List<_GridNode> pts) {
+    final dedup = <_GridNode>[];
+    for (final p in pts) {
+      if (dedup.isEmpty || dedup.last != p) dedup.add(p);
+    }
+    if (dedup.length <= 2) return dedup;
+
+    final out = <_GridNode>[dedup.first];
+    for (var i = 1; i < dedup.length - 1; i++) {
+      final prev = out.last;
+      final cur = dedup[i];
+      final next = dedup[i + 1];
+      final collinear = (prev.x == cur.x && cur.x == next.x) ||
+          (prev.y == cur.y && cur.y == next.y);
+      if (!collinear) out.add(cur);
+    }
+    out.add(dedup.last);
+    return out;
   }
 
   int _manhattan(_GridNode a, _GridNode b) =>
       (a.x - b.x).abs() + (a.y - b.y).abs();
 
-  List<_GridNode> _reconstructRoute(
-    Map<_RouteKey, _RouteKey> cameFrom,
-    _RouteKey current,
+  // ==============================================================
+  // A*  (binary heap, turn penalty, stale-entry skipping)
+  // ==============================================================
+
+  List<_GridNode>? _aStar(
+    _GridNode start,
+    int startDir, // direction of travel leaving the start stub
+    _GridNode goal,
+    int goalDir, // direction of travel that enters the goal stub "cleanly"
+    bool Function(int, int) blocked,
+    _Obstacles obs,
   ) {
-    final result = <_GridNode>[_GridNode(current.x, current.y)];
+    if (start == goal) return [start];
 
-    while (cameFrom.containsKey(current)) {
-      current = cameFrom[current]!;
-      result.add(_GridNode(current.x, current.y));
-    }
+    final minX = math.min(math.min(start.x, goal.x), obs.minX) - _searchPadding;
+    final maxX = math.max(math.max(start.x, goal.x), obs.maxX) + _searchPadding;
+    final minY = math.min(math.min(start.y, goal.y), obs.minY) - _searchPadding;
+    final maxY = math.max(math.max(start.y, goal.y), obs.maxY) + _searchPadding;
 
-    return result.reversed.toList();
-  }
+    final startKey = _RouteKey(start.x, start.y, startDir);
+    final bestCost = <_RouteKey, double>{startKey: 0};
+    final cameFrom = <_RouteKey, _RouteKey>{};
 
-  // ==============================================================
-  // PATH SIMPLIFICATION
-  // ==============================================================
+    final open = _Heap()
+      ..add(_RouteState(startKey, 0, _manhattan(start, goal).toDouble()));
 
-  List<_GridNode> _simplifyPath(List<_GridNode> nodes) {
-    if (nodes.length <= 2) return nodes;
+    var iterations = 0;
+    while (!open.isEmpty && iterations < _maxIterations) {
+      iterations++;
 
-    final result = <_GridNode>[nodes.first];
-    var previousDirection = _direction(nodes[0], nodes[1]);
+      final current = open.removeFirst();
+      final key = current.key;
 
-    for (var i = 1; i < nodes.length - 1; i++) {
-      final direction = _direction(nodes[i], nodes[i + 1]);
-      if (direction != previousDirection) {
-        result.add(nodes[i]);
-        previousDirection = direction;
+      // Stale entry: a cheaper path to this state was already found.
+      if (current.cost > (bestCost[key] ?? double.infinity)) continue;
+
+      if (key.x == goal.x && key.y == goal.y) {
+        return _reconstruct(cameFrom, key);
+      }
+
+      for (var d = 0; d < 4; d++) {
+        if (d == (key.dir ^ 1)) continue; // never reverse
+
+        final nx = key.x + _dx[d];
+        final ny = key.y + _dy[d];
+
+        if (nx < minX || nx > maxX || ny < minY || ny > maxY) continue;
+
+        final isGoal = nx == goal.x && ny == goal.y;
+        if (!isGoal && blocked(nx, ny)) continue;
+
+        var step = 1.0;
+        if (d != key.dir) step += _turnPenalty;
+        // Entering the goal stub in the wrong direction forces one more
+        // turn onto the final stub-to-pin segment.
+        if (isGoal && d != goalDir) step += _turnPenalty;
+
+        final nextKey = _RouteKey(nx, ny, d);
+        final newCost = current.cost + step;
+        if (newCost < (bestCost[nextKey] ?? double.infinity)) {
+          bestCost[nextKey] = newCost;
+          cameFrom[nextKey] = key;
+          final h = (nx - goal.x).abs() + (ny - goal.y).abs();
+          open.add(_RouteState(nextKey, newCost, newCost + h));
+        }
       }
     }
-
-    result.add(nodes.last);
-    return result;
+    return null;
   }
 
-  int _direction(_GridNode a, _GridNode b) => a.x != b.x ? 0 : 1;
+  List<_GridNode> _reconstruct(
+    Map<_RouteKey, _RouteKey> cameFrom,
+    _RouteKey end,
+  ) {
+    final out = <_GridNode>[_GridNode(end.x, end.y)];
+    var cur = end;
+    while (cameFrom.containsKey(cur)) {
+      cur = cameFrom[cur]!;
+      out.add(_GridNode(cur.x, cur.y));
+    }
+    return out.reversed.toList();
+  }
 
   // ==============================================================
-  // GRID NODES → FLUTTER PATH
+  // GRID NODES -> FLUTTER PATH
   // ==============================================================
 
-  Path _nodesToPath(List<_GridNode> nodes) {
-    final path = Path();
-    if (nodes.isEmpty) return path;
-
-    final first = Offset(nodes.first.x * cellSize, nodes.first.y * cellSize);
-    path.moveTo(first.dx, first.dy);
-
-    for (var i = 1; i < nodes.length; i++) {
-      final point = Offset(nodes[i].x * cellSize, nodes[i].y * cellSize);
-      path.lineTo(point.dx, point.dy);
+  /// The first and last points use the EXACT pin positions, so a wire
+  /// always touches its pin dot even when a part is off-grid.
+  Path _toPath(List<_GridNode> nodes, Offset aPos, Offset bPos) {
+    final pts = <Offset>[
+      for (final n in nodes) Offset(n.x * cellSize, n.y * cellSize),
+    ];
+    if (pts.length < 2) {
+      pts
+        ..clear()
+        ..add(aPos * cellSize)
+        ..add(bPos * cellSize);
+    } else {
+      pts[0] = aPos * cellSize;
+      pts[pts.length - 1] = bPos * cellSize;
     }
 
+    final path = Path()..moveTo(pts.first.dx, pts.first.dy);
+    for (var i = 1; i < pts.length; i++) {
+      path.lineTo(pts[i].dx, pts[i].dy);
+    }
     return path;
   }
-
-  // ==============================================================
-  // SIMPLE ROUTE SELECTION
-  // ==============================================================
-
-  List<_GridNode> _bestSimpleRoute(List<List<_GridNode>> candidates) {
-    candidates.sort(
-      (a, b) => _routeLength(a).compareTo(_routeLength(b)),
-    );
-    return candidates.first;
-  }
-
-  int _routeLength(List<_GridNode> nodes) {
-    var total = 0;
-    for (var i = 0; i < nodes.length - 1; i++) {
-      total += _manhattan(nodes[i], nodes[i + 1]);
-    }
-    return total;
-  }
-
-  // ==============================================================
-  // OBSTACLE BOUNDS
-  // ==============================================================
-
-  _Bounds _calculateObstacleBounds(Set<_GridNode> obstacles) {
-    if (obstacles.isEmpty) return const _Bounds(0, 0, 0, 0);
-
-    var minX = obstacles.first.x;
-    var maxX = obstacles.first.x;
-    var minY = obstacles.first.y;
-    var maxY = obstacles.first.y;
-
-    for (final node in obstacles) {
-      if (node.x < minX) minX = node.x;
-      if (node.x > maxX) maxX = node.x;
-      if (node.y < minY) minY = node.y;
-      if (node.y > maxY) maxY = node.y;
-    }
-
-    return _Bounds(minX, minY, maxX, maxY);
-  }
-
-  int _min(int a, int b, int c) => [a, b, c].reduce((x, y) => x < y ? x : y);
-  int _max(int a, int b, int c) => [a, b, c].reduce((x, y) => x > y ? x : y);
 
   @override
   bool shouldRepaint(covariant WirePainter oldDelegate) => true;
 }
 
 // ==================================================================
-// GRID NODE
+// OBSTACLES  (built once per paint pass, shared by all wires)
+// ==================================================================
+
+class _Occupant {
+  const _Occupant(this.id, this.isBody);
+  final String id;
+  final bool isBody; // false = clearance halo only
+}
+
+class _Obstacles {
+  _Obstacles._(this._cells, this.minX, this.minY, this.maxX, this.maxY);
+
+  final Map<_GridNode, List<_Occupant>> _cells;
+  final int minX, minY, maxX, maxY;
+
+  static const _clearance = 1;
+
+  static _Obstacles build(CircuitBoard board) {
+    final cells = <_GridNode, List<_Occupant>>{};
+    var minX = 1 << 30;
+    var minY = 1 << 30;
+    var maxX = -(1 << 30);
+    var maxY = -(1 << 30);
+
+    for (final c in board.components.values) {
+      final w = c.def.size.width;
+      final h = c.def.size.height;
+
+      // Parts rotate about their center, so a 90/270 turn swaps w and h.
+      final cx = c.gridPosition.dx + w / 2;
+      final cy = c.gridPosition.dy + h / 2;
+      final odd = c.rotationQuarterTurns.isOdd;
+      final halfW = (odd ? h : w) / 2;
+      final halfH = (odd ? w : h) / 2;
+
+      final left = (cx - halfW + 1e-6).floor();
+      final right = (cx + halfW - 1e-6).ceil();
+      final top = (cy - halfH + 1e-6).floor();
+      final bottom = (cy + halfH - 1e-6).ceil();
+
+      for (var x = left - _clearance; x <= right + _clearance; x++) {
+        for (var y = top - _clearance; y <= bottom + _clearance; y++) {
+          final isBody = x >= left && x <= right && y >= top && y <= bottom;
+          (cells[_GridNode(x, y)] ??= <_Occupant>[])
+              .add(_Occupant(c.id, isBody));
+        }
+      }
+
+      minX = math.min(minX, left - _clearance);
+      minY = math.min(minY, top - _clearance);
+      maxX = math.max(maxX, right + _clearance);
+      maxY = math.max(maxY, bottom + _clearance);
+    }
+
+    return _Obstacles._(cells, minX, minY, maxX, maxY);
+  }
+
+  /// A cell is blocked if any third-party component covers it (body or
+  /// halo), or if one of the wire's own two components has its BODY there.
+  bool blocked(int x, int y, String ownA, String ownB) {
+    final occupants = _cells[_GridNode(x, y)];
+    if (occupants == null) return false;
+    for (final o in occupants) {
+      final own = o.id == ownA || o.id == ownB;
+      if (!own || o.isBody) return true;
+    }
+    return false;
+  }
+}
+
+// ==================================================================
+// SMALL TYPES
 // ==================================================================
 
 class _GridNode {
   const _GridNode(this.x, this.y);
-
   final int x;
   final int y;
 
@@ -456,46 +492,66 @@ class _GridNode {
   int get hashCode => Object.hash(x, y);
 }
 
-// ==================================================================
-// ROUTING STATE
-// ==================================================================
-
 class _RouteKey {
-  const _RouteKey(this.x, this.y, this.direction);
-
+  const _RouteKey(this.x, this.y, this.dir);
   final int x;
   final int y;
-
-  /// 0 = right, 1 = left, 2 = down, 3 = up, 4 = no direction yet
-  final int direction;
+  final int dir; // 0 right, 1 left, 2 down, 3 up
 
   @override
   bool operator ==(Object other) =>
-      other is _RouteKey &&
-      other.x == x &&
-      other.y == y &&
-      other.direction == direction;
+      other is _RouteKey && other.x == x && other.y == y && other.dir == dir;
 
   @override
-  int get hashCode => Object.hash(x, y, direction);
+  int get hashCode => Object.hash(x, y, dir);
 }
 
 class _RouteState {
-  const _RouteState({required this.key, required this.priority});
-
+  const _RouteState(this.key, this.cost, this.priority);
   final _RouteKey key;
-  final double priority;
+  final double cost; // g
+  final double priority; // g + h
 }
 
-// ==================================================================
-// BOUNDS
-// ==================================================================
+/// Minimal binary min-heap on priority (avoids a package:collection dep).
+class _Heap {
+  final List<_RouteState> _a = [];
 
-class _Bounds {
-  const _Bounds(this.minX, this.minY, this.maxX, this.maxY);
+  bool get isEmpty => _a.isEmpty;
 
-  final int minX;
-  final int minY;
-  final int maxX;
-  final int maxY;
+  void add(_RouteState s) {
+    _a.add(s);
+    var i = _a.length - 1;
+    while (i > 0) {
+      final p = (i - 1) >> 1;
+      if (_a[p].priority <= _a[i].priority) break;
+      final t = _a[p];
+      _a[p] = _a[i];
+      _a[i] = t;
+      i = p;
+    }
+  }
+
+  _RouteState removeFirst() {
+    final top = _a.first;
+    final last = _a.removeLast();
+    if (_a.isNotEmpty) {
+      _a[0] = last;
+      var i = 0;
+      final n = _a.length;
+      while (true) {
+        final l = 2 * i + 1;
+        final r = l + 1;
+        var m = i;
+        if (l < n && _a[l].priority < _a[m].priority) m = l;
+        if (r < n && _a[r].priority < _a[m].priority) m = r;
+        if (m == i) break;
+        final t = _a[m];
+        _a[m] = _a[i];
+        _a[i] = t;
+        i = m;
+      }
+    }
+    return top;
+  }
 }
