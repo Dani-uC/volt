@@ -1,29 +1,41 @@
-import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 import '../theme/app_theme.dart';
+import '../widget/volt_mascot.dart';
 
 enum NodeState { done, current, locked }
 
-class _LessonNode {
+class _Lesson {
   final String title;
   final IconData icon;
   final NodeState state;
-  final String symbol;
-  const _LessonNode(this.title, this.icon, this.state, this.symbol);
+  final int minutes;
+  const _Lesson(this.title, this.icon, this.state, this.minutes);
 }
 
-const _nodes = [
-  _LessonNode('Voltage & Current', Icons.bolt_rounded, NodeState.done, 'V'),
-  _LessonNode("Ohm's Law", Icons.functions_rounded, NodeState.done, 'Ω'),
-  _LessonNode('Series Circuits', Icons.timeline_rounded, NodeState.done, 'R'),
-  _LessonNode('Parallel Circuits', Icons.account_tree_rounded, NodeState.current, '∥'),
-  _LessonNode('Capacitors', Icons.battery_charging_full_rounded, NodeState.locked, 'C'),
-  _LessonNode('Diodes & Rectifiers', Icons.change_history_rounded, NodeState.locked, 'D'),
-  _LessonNode('Logic Gates', Icons.memory_rounded, NodeState.locked, '∧'),
+const _lessons = [
+  _Lesson('Voltage & Current', Icons.bolt_rounded, NodeState.done, 6),
+  _Lesson("Ohm's Law", Icons.functions_rounded, NodeState.done, 8),
+  _Lesson('Series Circuits', Icons.timeline_rounded, NodeState.done, 7),
+  _Lesson(
+    'Parallel Circuits',
+    Icons.account_tree_rounded,
+    NodeState.current,
+    8,
+  ),
+  _Lesson(
+    'Capacitors',
+    Icons.battery_charging_full_rounded,
+    NodeState.locked,
+    10,
+  ),
+  _Lesson(
+    'Diodes & Rectifiers',
+    Icons.change_history_rounded,
+    NodeState.locked,
+    9,
+  ),
+  _Lesson('Logic Gates', Icons.memory_rounded, NodeState.locked, 12),
 ];
-
-const double _nodeSize = 72;
-const double _rowHeight = 112;
 
 class PathScreen extends StatelessWidget {
   const PathScreen({super.key});
@@ -39,7 +51,10 @@ class PathScreen extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.only(right: 16),
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 11,
+                  vertical: 7,
+                ),
                 decoration: BoxDecoration(
                   color: AppColors.surfaceElevated,
                   borderRadius: BorderRadius.circular(20),
@@ -48,11 +63,19 @@ class PathScreen extends StatelessWidget {
                 child: const Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(Icons.local_fire_department_rounded,
-                        size: 16, color: AppColors.amber),
+                    Icon(
+                      Icons.local_fire_department_rounded,
+                      size: 16,
+                      color: AppColors.amber,
+                    ),
                     SizedBox(width: 5),
-                    Text('12 day streak',
-                        style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12)),
+                    Text(
+                      '12 day streak',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 12,
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -65,8 +88,23 @@ class PathScreen extends StatelessWidget {
             child: _ProgressCard(),
           ),
         ),
-        SliverToBoxAdapter(child: _ZigzagPath(nodes: _nodes)),
-        const SliverToBoxAdapter(child: SizedBox(height: 28)),
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
+          sliver: SliverList.separated(
+            itemCount: _lessons.length,
+            separatorBuilder: (_, __) => const SizedBox(height: 14),
+            itemBuilder: (context, i) => _LessonCard(
+              lesson: _lessons[i],
+              index: i,
+              onTap: () {
+                // TODO: navigate to the lesson screen once lessons exist
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text('${_lessons[i].title} coming soon')),
+                );
+              },
+            ),
+          ),
+        ),
       ],
     );
   }
@@ -77,10 +115,7 @@ class _ProgressCard extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       padding: const EdgeInsets.all(18),
-      decoration: panelDecoration(
-        color: AppColors.surfaceElevated,
-        radius: 22,
-      ),
+      decoration: panelDecoration(color: AppColors.surfaceElevated, radius: 22),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -93,29 +128,43 @@ class _ProgressCard extends StatelessWidget {
                   color: AppColors.accentTint,
                   shape: BoxShape.circle,
                 ),
-                child: const Icon(Icons.bolt_rounded,
-                    color: AppColors.accent, size: 24),
+                child: const Icon(
+                  Icons.bolt_rounded,
+                  color: AppColors.accent,
+                  size: 24,
+                ),
               ),
               const SizedBox(width: 13),
               const Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('DC Fundamentals',
-                        style: TextStyle(
-                            fontWeight: FontWeight.w800, fontSize: 16)),
+                    Text(
+                      'DC Fundamentals',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 16,
+                      ),
+                    ),
                     SizedBox(height: 3),
-                    Text('4 of 7 lessons complete',
-                        style: TextStyle(
-                            color: AppColors.textSecondary, fontSize: 12)),
+                    Text(
+                      '4 of 7 lessons complete',
+                      style: TextStyle(
+                        color: AppColors.textSecondary,
+                        fontSize: 12,
+                      ),
+                    ),
                   ],
                 ),
               ),
-              const Text('57%',
-                  style: TextStyle(
-                      color: AppColors.accent,
-                      fontWeight: FontWeight.w800,
-                      fontSize: 14)),
+              const Text(
+                '57%',
+                style: TextStyle(
+                  color: AppColors.accent,
+                  fontWeight: FontWeight.w800,
+                  fontSize: 14,
+                ),
+              ),
             ],
           ),
           const SizedBox(height: 15),
@@ -134,246 +183,181 @@ class _ProgressCard extends StatelessWidget {
   }
 }
 
-class _ZigzagPath extends StatelessWidget {
-  final List<_LessonNode> nodes;
-  const _ZigzagPath({required this.nodes});
+class _LessonCard extends StatelessWidget {
+  final _Lesson lesson;
+  final int index;
+  final VoidCallback onTap;
 
-  Offset _pointFor(int i, double width) {
-    final amplitude = width * 0.24;
-    final center = width / 2;
-    final wave = math.sin(i * math.pi / 2);
-    return Offset(
-      center + wave * amplitude,
-      _rowHeight * i + _rowHeight / 2,
-    );
+  const _LessonCard({
+    required this.lesson,
+    required this.index,
+    required this.onTap,
+  });
+
+  VoltEmotion get mascotEmotion {
+    switch (lesson.state) {
+      case NodeState.done:
+        return VoltEmotion.happy;
+      case NodeState.current:
+        return VoltEmotion.curious;
+      case NodeState.locked:
+        return VoltEmotion.sleepy;
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final width = constraints.maxWidth;
-        final height = _rowHeight * nodes.length;
-        final points = [
-          for (int i = 0; i < nodes.length; i++) _pointFor(i, width),
-        ];
+    final locked = lesson.state == NodeState.locked;
+    final current = lesson.state == NodeState.current;
+    final done = lesson.state == NodeState.done;
 
-        return SizedBox(
-          width: width,
-          height: height,
-          child: Stack(
-            children: [
-              Positioned.fill(
-                child: _AnimatedPath(points: points),
+    final accent = AppColors.accent;
+
+    final status = done
+        ? 'COMPLETED'
+        : current
+        ? 'IN PROGRESS'
+        : 'LOCKED';
+
+    return Opacity(
+      opacity: locked ? 0.58 : 1,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: locked ? null : onTap,
+          borderRadius: BorderRadius.circular(18),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 220),
+            decoration: BoxDecoration(
+              color: AppColors.surface,
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(
+                color: current
+                    ? accent.withValues(alpha: 0.65)
+                    : AppColors.border.withValues(alpha: 0.75),
+                width: current ? 1.4 : 1,
               ),
-              for (int i = 0; i < nodes.length; i++)
-                Positioned(
-                  left: points[i].dx - _nodeSize / 2,
-                  top: points[i].dy - _nodeSize / 2,
-                  child: _PathNode(node: nodes[i]),
+            ),
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(17, 17, 17, 15),
+                  child: Row(
+                    children: [
+                      // Mascot block
+                      // Mascot (replaces the icon block)
+                      VoltMascot(size: 64, emotion: mascotEmotion),
+
+                      const SizedBox(width: 15),
+
+                      // Title section
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Text(
+                                  'MODULE ${(index + 1).toString().padLeft(2, '0')}',
+                                  style: TextStyle(
+                                    color: AppColors.textMuted,
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w800,
+                                    letterSpacing: 1.4,
+                                  ),
+                                ),
+                                if (current) ...[
+                                  const SizedBox(width: 8),
+                                  Container(
+                                    width: 6,
+                                    height: 6,
+                                    decoration: BoxDecoration(
+                                      color: accent,
+                                      shape: BoxShape.circle,
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                            const SizedBox(height: 7),
+                            Text(
+                              lesson.title,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: locked
+                                    ? AppColors.textMuted
+                                    : AppColors.textPrimary,
+                                fontSize: 16,
+                                fontWeight: FontWeight.w700,
+                                height: 1.25,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+
+                      const SizedBox(width: 8),
+
+                      Icon(
+                        done
+                            ? Icons.check_circle_rounded
+                            : locked
+                            ? Icons.lock_rounded
+                            : Icons.arrow_forward_rounded,
+                        size: 21,
+                        color: locked ? AppColors.textMuted : accent,
+                      ),
+                    ],
+                  ),
                 ),
-            ],
-          ),
-        );
-      },
-    );
-  }
-}
 
-class _DashedPathPainter extends CustomPainter {
-  final List<Offset> points;
-  final double progress;
-
-  _DashedPathPainter(this.points, this.progress);
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (points.length < 2) return;
-
-    final base = Paint()
-      ..color = AppColors.border.withValues(alpha: 0.72)
-      ..strokeWidth = 5
-      ..strokeCap = StrokeCap.round;
-
-    final completed = Paint()
-      ..color = AppColors.accent.withValues(alpha: 0.50)
-      ..strokeWidth = 5
-      ..strokeCap = StrokeCap.round;
-
-    final flow = Paint()
-      ..color = AppColors.accent
-      ..strokeWidth = 5
-      ..strokeCap = StrokeCap.round;
-
-    for (int i = 0; i < points.length - 1; i++) {
-      final a = points[i];
-      final b = points[i + 1];
-
-      _drawDashedLine(canvas, a, b, base);
-
-      // Three completed connections lead to the current lesson.
-      if (i < 3) {
-        _drawDashedLine(canvas, a, b, completed);
-
-        // A moving luminous segment travels along the dotted route.
-        final local = (progress + i * 0.21) % 1.0;
-        _drawFlow(canvas, a, b, local, flow);
-      }
-    }
-  }
-
-  void _drawDashedLine(Canvas canvas, Offset a, Offset b, Paint paint) {
-    const dash = 10.0;
-    const gap = 10.0;
-    final vector = b - a;
-    final total = vector.distance;
-    if (total == 0) return;
-
-    final direction = vector / total;
-    double distance = 0;
-
-    while (distance < total) {
-      final start = a + direction * distance;
-      final end = a + direction * math.min(distance + dash, total);
-      canvas.drawLine(start, end, paint);
-      distance += dash + gap;
-    }
-  }
-
-  void _drawFlow(
-    Canvas canvas,
-    Offset a,
-    Offset b,
-    double t,
-    Paint paint,
-  ) {
-    final vector = b - a;
-    final total = vector.distance;
-    if (total == 0) return;
-
-    final direction = vector / total;
-    const length = 30.0;
-
-    final center = total * t;
-    final startDistance = math.max(0.0, center - length / 2);
-    final endDistance = math.min(total, center + length / 2);
-
-    canvas.drawLine(
-      a + direction * startDistance,
-      a + direction * endDistance,
-      paint,
-    );
-
-    final dot = a + direction * center;
-    canvas.drawCircle(dot, 3.2, paint);
-  }
-
-  @override
-  bool shouldRepaint(covariant _DashedPathPainter oldDelegate) {
-    return oldDelegate.progress != progress || oldDelegate.points != points;
-  }
-}
-
-class _AnimatedPath extends StatefulWidget {
-  final List<Offset> points;
-  const _AnimatedPath({required this.points});
-
-  @override
-  State<_AnimatedPath> createState() => _AnimatedPathState();
-}
-
-class _AnimatedPathState extends State<_AnimatedPath>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1800),
-    )..repeat();
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: _controller,
-      builder: (context, _) {
-        return CustomPaint(
-          painter: _DashedPathPainter(widget.points, _controller.value),
-        );
-      },
-    );
-  }
-}
-
-class _PathNode extends StatelessWidget {
-  final _LessonNode node;
-  const _PathNode({required this.node});
-
-  Color get _color {
-    switch (node.state) {
-      case NodeState.done: return AppColors.accent;
-      case NodeState.current: return AppColors.amber;
-      case NodeState.locked: return AppColors.textMuted;
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final color = _color;
-    final locked = node.state == NodeState.locked;
-    final current = node.state == NodeState.current;
-    final done = node.state == NodeState.done;
-    return Semantics(
-      label: '${node.title}, ${locked ? "locked" : current ? "current lesson" : "completed"}',
-      button: !locked,
-      child: Column(children: [
-        AnimatedContainer(
-          duration: const Duration(milliseconds: 220),
-          width: _nodeSize, height: _nodeSize,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: locked ? AppColors.surface : AppColors.background,
-            border: Border.all(color: locked ? AppColors.border : color, width: current ? 4 : 3),
-            boxShadow: [
-              if (done) BoxShadow(color: color.withValues(alpha: 0.18), blurRadius: 18, spreadRadius: 2),
-              if (current) BoxShadow(color: color.withValues(alpha: 0.30), blurRadius: 28, spreadRadius: 3),
-            ],
-          ),
-          child: Stack(alignment: Alignment.center, children: [
-            if (!locked) Container(
-              width: 54, height: 54,
-              decoration: BoxDecoration(shape: BoxShape.circle, color: color.withValues(alpha: 0.12)),
+                // Footer
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 17,
+                    vertical: 11,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AppColors.surfaceElevated.withValues(alpha: 0.45),
+                    borderRadius: const BorderRadius.vertical(
+                      bottom: Radius.circular(17),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.schedule_rounded,
+                        size: 14,
+                        color: AppColors.textMuted,
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        '${lesson.minutes} min',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.textMuted,
+                        ),
+                      ),
+                      const Spacer(),
+                      Text(
+                        status,
+                        style: TextStyle(
+                          color: locked ? AppColors.textMuted : accent,
+                          fontSize: 10,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 1.1,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ),
-            if (locked) const Icon(Icons.lock_rounded, color: AppColors.textMuted, size: 25)
-            else Column(mainAxisSize: MainAxisSize.min, children: [
-              Text(node.symbol, style: TextStyle(color: color, fontSize: 21, height: 1, fontWeight: FontWeight.w900, fontFamily: 'serif')),
-              const SizedBox(height: 3),
-              Icon(node.icon, color: color, size: 15),
-            ]),
-            if (done) Positioned(
-              right: 1, top: 1,
-              child: Container(
-                width: 20, height: 20,
-                decoration: BoxDecoration(color: AppColors.accent, shape: BoxShape.circle, border: Border.all(color: AppColors.background, width: 3)),
-                child: const Icon(Icons.check_rounded, color: AppColors.background, size: 12),
-              ),
-            ),
-          ]),
+          ),
         ),
-        const SizedBox(height: 9),
-        SizedBox(width: 112, child: Text(node.title, textAlign: TextAlign.center, maxLines: 2,
-          style: TextStyle(fontSize: 12, height: 1.2, fontWeight: current ? FontWeight.w800 : FontWeight.w600,
-            color: locked ? AppColors.textMuted : AppColors.textPrimary))),
-      ]),
+      ),
     );
   }
 }

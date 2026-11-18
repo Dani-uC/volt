@@ -24,19 +24,31 @@ class WirePainter extends CustomPainter {
     required this.cellSize,
     this.sim,
     this.routeCache,
+    this.selectedWireId,
   }) : super(repaint: sim);
 
   final CircuitBoard board;
   final double cellSize;
   final SimController? sim;
+  final String? selectedWireId;
 
   /// Owned by the canvas; cleared whenever the board changes.
   final Map<Object, Path>? routeCache;
 
-  static const _idle = Color(0xFF5B93FF);
-  static const _zero = Color(0xFF4A5A70);
-  static const _positive = Color(0xFFFF7A3D);
-  static const _negative = Color(0xFF35C7FF);
+  static const Color _idle = Color(0xFF59616D);
+  static const Color _active = Color(0xFF00E5FF);
+  static const Color _selectedWireColor = Color(0xFF46F0A0);
+
+  static const _particleColor = Color(0xFFEAF5FF);
+  static const _particleGlow = Color(0xFF55BFFF);
+
+  static const _particleSpacing = 22.2;
+  static const _particleRadius = 3.2;
+
+  static const _minSpeed = 160;
+  static const _maxSpeed = 700.0;
+
+  static const _currentForMaxSpeed = 0.01;
 
   static const _turnPenalty = 8.0;
   static const _maxIterations = 30000;
@@ -50,14 +62,125 @@ class WirePainter extends CustomPainter {
   // COLOR
   // ---------------------------------------------------------------
 
-  Color _colorForVoltage(double v, double vMax) {
-    if (vMax < 1e-9) return _zero;
-    final t = (v / vMax).clamp(-1.0, 1.0).toDouble();
-    if (t.abs() < 1e-3) return _zero;
-    final k = math.max(t.abs(), 0.15); // small voltages stay visibly tinted
-    return Color.lerp(_zero, t > 0 ? _positive : _negative, k)!;
+  Color _colorForVoltage(double voltage, double maxVoltage) {
+    if (maxVoltage <= 0 || voltage.abs() < 0.000001) {
+      return _idle;
+    }
+
+    final intensity = (voltage.abs() / maxVoltage).clamp(0.0, 1.0);
+
+    return Color.lerp(_idle, _active, intensity)!;
   }
 
+  double _speedForCurrent(double current) {
+    final magnitude = current.abs();
+
+    if (magnitude < 1e-12) return 0.0;
+
+    final t = (magnitude / _currentForMaxSpeed).clamp(0.0, 1.0);
+
+    return _minSpeed + (_maxSpeed - _minSpeed) * t;
+  }
+
+  void _drawCurrentAnimation(
+    Canvas canvas,
+    Path path,
+    double current,
+    double simTime,
+    double voltageIntensity,
+  ) {
+    if (current.abs() < 1e-9) return;
+
+    final metrics = path.computeMetrics().toList();
+
+    if (metrics.isEmpty) return;
+
+    final metric = metrics.first;
+    final length = metric.length;
+
+    if (length < 4) return;
+
+    final speed = _speedForCurrent(current);
+
+    // Positive terminal current flows towards fromRef.
+    final reverse = current > 0;
+
+    final travel = simTime * speed;
+
+    // Particle brightness follows voltage intensity.
+    final intensity = voltageIntensity.clamp(0.0, 1.0).toDouble();
+
+    final glowPaint = Paint()
+      ..color = _particleGlow.withOpacity(0.18 + 0.32 * intensity)
+      ..style = PaintingStyle.fill
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4);
+
+    final particlePaint = Paint()
+      ..color = _particleColor.withOpacity(0.45 + 0.50 * intensity)
+      ..style = PaintingStyle.fill;
+
+    final count = math.max(1, (length / _particleSpacing).floor());
+
+    for (var i = 0; i < count; i++) {
+      final base = i * _particleSpacing;
+
+      var distance = (base + travel) % length;
+
+      if (reverse) {
+        distance = (length - distance) % length;
+      }
+
+      final tangent = metric.getTangentForOffset(distance);
+
+      if (tangent == null) continue;
+
+      final position = tangent.position;
+
+      canvas.drawCircle(position, _particleRadius * 2, glowPaint);
+      canvas.drawCircle(position, _particleRadius, particlePaint);
+    }
+  }
+
+  /// Returns the ID of the closest wire near [position].
+  /// Uses the actual routed paths, including elbows.
+  String? hitTestWire(Offset position, {double tolerance = 12.0}) {
+    _Obstacles? obstacles;
+
+    String? closestWireId;
+    var closestDistanceSquared = tolerance * tolerance;
+
+    for (final entry in board.wires.entries) {
+      var path = routeCache?[entry.key];
+
+      if (path == null) {
+        obstacles ??= _Obstacles.build(board);
+
+        path = _routeWire(entry.value.fromRef, entry.value.toRef, obstacles);
+
+        routeCache?[entry.key] = path;
+      }
+
+      for (final metric in path.computeMetrics()) {
+        // Sample the actual path at small intervals.
+        for (double distance = 0; distance <= metric.length; distance += 3.0) {
+          final tangent = metric.getTangentForOffset(distance);
+          if (tangent == null) continue;
+
+          final dx = position.dx - tangent.position.dx;
+          final dy = position.dy - tangent.position.dy;
+
+          final distanceSquared = dx * dx + dy * dy;
+
+          if (distanceSquared < closestDistanceSquared) {
+            closestDistanceSquared = distanceSquared;
+            closestWireId = entry.key;
+          }
+        }
+      }
+    }
+
+    return closestWireId;
+  }
   // ---------------------------------------------------------------
   // PAINT
   // ---------------------------------------------------------------
@@ -67,6 +190,7 @@ class WirePainter extends CustomPainter {
     final snap = sim?.snapshot;
 
     var vMax = 0.0;
+
     if (snap != null) {
       for (final v in snap.nodeVoltages) {
         if (v.abs() > vMax) vMax = v.abs();
@@ -79,26 +203,55 @@ class WirePainter extends CustomPainter {
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round;
 
-    _Obstacles? obstacles; // built lazily, at most once per paint
+    _Obstacles? obstacles;
+
+    final simTime = snap?.simTime ?? 0.0;
 
     for (final entry in board.wires.entries) {
       final wire = entry.value;
+      final isSelected = wire.id == selectedWireId;
 
       var path = routeCache?[entry.key];
+
       if (path == null) {
         obstacles ??= _Obstacles.build(board);
         path = _routeWire(wire.fromRef, wire.toRef, obstacles);
         routeCache?[entry.key] = path;
       }
 
-      if (snap == null) {
-        wirePaint.color = _idle;
+      // Voltage-based wire coloring.
+      // Get voltage once for both wire and particle coloring.
+      final voltage = snap == null ? null : sim!.voltageAtPin(wire.fromRef);
+
+      final voltageIntensity = voltage == null || vMax <= 0
+          ? 0.0
+          : (voltage.abs() / vMax).clamp(0.0, 1.0).toDouble();
+
+      // Voltage-based wire coloring.
+      if (isSelected) {
+        wirePaint.color = _selectedWireColor;
+        wirePaint.strokeWidth = 2.8;
       } else {
-        final v = sim!.voltageAtPin(wire.fromRef);
-        wirePaint.color = v == null ? _idle : _colorForVoltage(v, vMax);
+        wirePaint.strokeWidth = 2.0;
+        wirePaint.color = voltage == null
+            ? _idle
+            : _colorForVoltage(voltage, vMax);
       }
 
       canvas.drawPath(path, wirePaint);
+
+      // Current-flow animation.
+      final fromCurrent = sim?.currentAtPin(wire.fromRef);
+
+      final current =
+          fromCurrent ??
+          (sim?.currentAtPin(wire.toRef) != null
+              ? -sim!.currentAtPin(wire.toRef)!
+              : null);
+
+      if (current != null && snap != null) {
+        _drawCurrentAnimation(canvas, path, current, simTime, voltageIntensity);
+      }
     }
   }
 
@@ -279,7 +432,8 @@ class WirePainter extends CustomPainter {
       final prev = out.last;
       final cur = dedup[i];
       final next = dedup[i + 1];
-      final collinear = (prev.x == cur.x && cur.x == next.x) ||
+      final collinear =
+          (prev.x == cur.x && cur.x == next.x) ||
           (prev.y == cur.y && cur.y == next.y);
       if (!collinear) out.add(cur);
     }
@@ -448,8 +602,9 @@ class _Obstacles {
       for (var x = left - _clearance; x <= right + _clearance; x++) {
         for (var y = top - _clearance; y <= bottom + _clearance; y++) {
           final isBody = x >= left && x <= right && y >= top && y <= bottom;
-          (cells[_GridNode(x, y)] ??= <_Occupant>[])
-              .add(_Occupant(c.id, isBody));
+          (cells[_GridNode(x, y)] ??= <_Occupant>[]).add(
+            _Occupant(c.id, isBody),
+          );
         }
       }
 

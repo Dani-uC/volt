@@ -1,7 +1,5 @@
 import 'package:material_ui/material_ui.dart';
 
-
-
 /// A component TYPE from the palette (Resistor, Capacitor, LED, ...).
 /// Pins are defined in local, unrotated component space, in grid units.
 class ComponentDef {
@@ -13,17 +11,15 @@ class ComponentDef {
     this.defaultParams = const {},
     this.isGround = false,
   }) : assert(
-          pins.every(
-            (p) =>
-                p.dx == p.dx.roundToDouble() &&
-                p.dy == p.dy.roundToDouble(),
-          ),
-          'Pin offsets must sit on grid edges (whole grid units) — '
-          'got $pins for "$type". If a pin needs to sit on a '
-          "component's centerline, make that axis of `size` an even "
-          'number so the centerline itself lands on a grid line '
-          '(e.g. a horizontal 2-pin part needs an even height).',
-        );
+         pins.every(
+           (p) => p.dx == p.dx.roundToDouble() && p.dy == p.dy.roundToDouble(),
+         ),
+         'Pin offsets must sit on grid edges (whole grid units) — '
+         'got $pins for "$type". If a pin needs to sit on a '
+         "component's centerline, make that axis of `size` an even "
+         'number so the centerline itself lands on a grid line '
+         '(e.g. a horizontal 2-pin part needs an even height).',
+       );
 
   final String type; // display name, e.g. "Resistor"
   final Size size;
@@ -56,8 +52,8 @@ class PlacedComponent {
     this.rotationQuarterTurns = 2,
     String? label,
     Map<String, dynamic>? params,
-  })  : label = label ?? id,
-        params = params ?? Map.of(def.defaultParams);
+  }) : label = label ?? id,
+       params = params ?? Map.of(def.defaultParams);
 
   final String id;
   final ComponentDef def;
@@ -74,22 +70,19 @@ class PlacedComponent {
   Map<String, dynamic> params;
 
   /// World position (grid units) of pin [index], accounting for rotation.
-Offset pinWorldPosition(int index) {
-  final local = def.pins[index];
+  Offset pinWorldPosition(int index) {
+    final local = def.pins[index];
 
-  final center = Offset(
-    def.size.width / 2,
-    def.size.height / 2,
-  );
+    final center = Offset(def.size.width / 2, def.size.height / 2);
 
-  var p = local - center;
+    var p = local - center;
 
-  for (var i = 0; i < rotationQuarterTurns; i++) {
-    p = Offset(p.dy, -p.dx);
+    for (var i = 0; i < rotationQuarterTurns; i++) {
+      p = Offset(p.dy, -p.dx);
+    }
+
+    return gridPosition + center + p;
   }
-
-  return gridPosition + center + p;
-}
 }
 
 /// A connection between two pins. Stored as pin references, not raw
@@ -199,8 +192,7 @@ class CircuitBoard extends ChangeNotifier {
   void rotateComponent(String id) {
     final component = components[id];
     if (component == null) return;
-    component.rotationQuarterTurns =
-        (component.rotationQuarterTurns + 1) % 4;
+    component.rotationQuarterTurns = (component.rotationQuarterTurns + 1) % 4;
     notifyListeners();
   }
 
@@ -210,6 +202,56 @@ class CircuitBoard extends ChangeNotifier {
       (_, w) => w.fromRef.componentId == id || w.toRef.componentId == id,
     );
     notifyListeners();
+  }
+
+  void clearAll() {
+    if (components.isEmpty && wires.isEmpty) return;
+
+    components.clear();
+    wires.clear();
+
+    // Reset the parts drawer placement cursor.
+    _rowCursorX = 2.0;
+    _rowCursorY = 2.0;
+    _rowMaxHeightThisRow = 0.0;
+
+    notifyListeners();
+  }
+
+  String? duplicateComponent(String id) {
+    final source = components[id];
+    if (source == null) return null;
+
+    final newId = 'c${_nextId++}';
+
+    // Generate a unique label for the simulation engine.
+    var newLabel = '${source.label}_copy';
+    var suffix = 2;
+
+    while (components.values.any((c) => c.label == newLabel)) {
+      newLabel = '${source.label}_copy$suffix';
+      suffix++;
+    }
+
+    // Move the duplicate far enough to sit beside the original,
+    // including when the component is rotated.
+    final offset =
+        (source.def.size.width > source.def.size.height
+            ? source.def.size.width
+            : source.def.size.height) +
+        1.0;
+
+    components[newId] = PlacedComponent(
+      id: newId,
+      def: source.def,
+      gridPosition: source.gridPosition + Offset(offset, 0),
+      rotationQuarterTurns: source.rotationQuarterTurns,
+      label: newLabel,
+      params: Map<String, dynamic>.of(source.params),
+    );
+
+    notifyListeners();
+    return newId;
   }
 
   /// Returns null if the two pins are already connected or identical.

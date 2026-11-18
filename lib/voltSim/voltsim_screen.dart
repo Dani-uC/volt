@@ -20,6 +20,11 @@ class _VoltSimScreenState extends State<VoltSimScreen> {
   final SimController sim = SimController();
   final board = CircuitBoard();
 
+  final GlobalKey<CircuitCanvasState> _canvasKey =
+      GlobalKey<CircuitCanvasState>();
+
+  String? _selectedComponentId;
+
   // GNav selection
   int _selectedIndex = 1;
 
@@ -88,6 +93,27 @@ class _VoltSimScreenState extends State<VoltSimScreen> {
     });
   }
 
+  void _onComponentSelectionChanged(String? id) {
+    if (_selectedComponentId == id) return;
+
+    setState(() {
+      _selectedComponentId = id;
+    });
+  }
+
+  void _duplicateSelectedComponent() {
+    final id = _selectedComponentId;
+    if (id == null) return;
+
+    final newId = board.duplicateComponent(id);
+    if (newId == null) return;
+
+    sim.rebuild(board);
+
+    // Select the newly created duplicate.
+    _canvasKey.currentState?.selectComponent(newId);
+  }
+
   @override
   Widget build(BuildContext context) {
     return PopScope(
@@ -104,7 +130,12 @@ class _VoltSimScreenState extends State<VoltSimScreen> {
         // --------------------------------------------------
         // TOOLBAR (Run / Pause / Reset wired to the sim)
         // --------------------------------------------------
-        appBar: VoltSimToolbar(sim: sim, board: board),
+        appBar: VoltSimToolbar(
+          sim: sim,
+          board: board,
+          selectedComponentId: _selectedComponentId,
+          onDuplicate: _duplicateSelectedComponent,
+        ),
 
         // --------------------------------------------------
         // MAIN AREA
@@ -124,14 +155,15 @@ class _VoltSimScreenState extends State<VoltSimScreen> {
             // onTopologyChanged fires when a wire or component is
             // added/deleted INSIDE the canvas (not on drags).
             // ----------------------------------------------
-           
 
             Positioned.fill(
               child: CircuitCanvas(
+                key:_canvasKey,
                 board: board,
                 sim: sim,
                 gridType: _gridType,
                 snapToGrid: _snapToGrid,
+                 onSelectionChanged: _onComponentSelectionChanged,
                 onBackgroundTap: () {
                   if (_partsOpen || _settingsOpen) {
                     _closeDrawers();
@@ -139,15 +171,13 @@ class _VoltSimScreenState extends State<VoltSimScreen> {
                 },
                 onTopologyChanged: () => sim.rebuild(board),
               ),
-              
-            ), Positioned(
+            ),
+            Positioned(
               left: 8,
               top: 8,
               width: 220,
               child: SimOutputPanel(sim: sim),
             ),
-
-
 
             // ----------------------------------------------
             // PARTS DRAWER (slides from LEFT)

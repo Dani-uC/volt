@@ -23,6 +23,7 @@ import 'dart:async';
 import 'dart:isolate';
 import 'mna_solver.dart';
 import 'component.dart';
+import 'dart:math' as math;
 
 // =====================================================================
 // Wire protocol -- plain data only, safe to send across the isolate
@@ -74,11 +75,28 @@ class ShutdownCmd implements EngineCommand {}
 
 abstract class EngineEvent {}
 
+class ComponentCurrent {
+  final double current;
+  final List<double> terminalCurrents;
+
+  const ComponentCurrent({
+    required this.current,
+    required this.terminalCurrents,
+  });
+}
+
 class SimulationSnapshot implements EngineEvent {
   final double simTime;
-  final List<double> nodeVoltages; // index 0 == node 1
-  final Map<String, double> componentCurrents; // labeled elements only
-  SimulationSnapshot(this.simTime, this.nodeVoltages, this.componentCurrents);
+  final List<double> nodeVoltages;
+  final Map<String, double> componentCurrents;
+  final Map<String, ComponentCurrent> terminalCurrents;
+
+  SimulationSnapshot(
+    this.simTime,
+    this.nodeVoltages,
+    this.componentCurrents, {
+    this.terminalCurrents = const {},
+  });
 }
 
 class EngineErrorEvent implements EngineEvent {
@@ -112,30 +130,50 @@ Element _buildElement(Circuit c, ComponentSpec spec) {
     case 'voltageSource':
       return c.addVoltageSource(n[0], n[1], p['volts']!);
     case 'capacitor':
-      return c.addCapacitor(n[0], n[1], p['farads']!,
-          initialVoltage: p['initialVoltage'] ?? 0.0);
+      return c.addCapacitor(
+        n[0],
+        n[1],
+        p['farads']!,
+        initialVoltage: p['initialVoltage'] ?? 0.0,
+      );
     case 'inductor':
-      return c.addInductor(n[0], n[1], p['henries']!,
-          initialCurrent: p['initialCurrent'] ?? 0.0);
+      return c.addInductor(
+        n[0],
+        n[1],
+        p['henries']!,
+        initialCurrent: p['initialCurrent'] ?? 0.0,
+      );
     case 'diode':
       return c.addDiode(n[0], n[1], Is: p['Is'] ?? 1e-14, n: p['n'] ?? 1.0);
     case 'led':
       final colorIndex = (p['colorIndex'] ?? 0.0).toInt();
       return c.addLED(n[0], n[1], color: LedColor.values[colorIndex]);
     case 'zener':
-      return c.addZenerDiode(n[0], n[1], breakdownVoltage: p['breakdownVoltage']!);
+      return c.addZenerDiode(
+        n[0],
+        n[1],
+        breakdownVoltage: p['breakdownVoltage']!,
+      );
     case 'bjt':
-      return c.addBJT(n[0], n[1], n[2],
-          Is: p['Is'] ?? 1e-14,
-          BF: p['BF'] ?? 100.0,
-          BR: p['BR'] ?? 4.0,
-          isPnp: (p['isPnp'] ?? 0.0) != 0.0);
+      return c.addBJT(
+        n[0],
+        n[2],
+        n[1],
+        Is: p['Is'] ?? 1e-14,
+        BF: p['BF'] ?? 100.0,
+        BR: p['BR'] ?? 4.0,
+        isPnp: (p['isPnp'] ?? 0.0) != 0.0,
+      );
     case 'mosfet':
-      return c.addMOSFET(n[0], n[1], n[2],
-          k: p['k']!,
-          vth: p['vth']!,
-          lambda: p['lambda'] ?? 0.0,
-          isPmos: (p['isPmos'] ?? 0.0) != 0.0);
+      return c.addMOSFET(
+        n[0],
+        n[1],
+        n[2],
+        k: p['k']!,
+        vth: p['vth']!,
+        lambda: p['lambda'] ?? 0.0,
+        isPmos: (p['isPmos'] ?? 0.0) != 0.0,
+      );
     default:
       throw Exception('Unknown component type: ${spec.type}');
   }
@@ -164,6 +202,180 @@ void _applySetValue(Element e, double value) {
   }
 }
 
+double _nodeVoltage(Solution s, int node) {
+  return s.voltage(node);
+}
+
+double _safeExp(double value) {
+  return math.exp(value.clamp(-80.0, 80.0));
+}
+
+ComponentCurrent _makeCurrent(List<double> terminals) {
+  return ComponentCurrent(
+    current: terminals.isEmpty ? 0.0 : terminals.first,
+    terminalCurrents: terminals,
+  );
+}
+
+ComponentCurrent _twoTerminalCurrent(double current) {
+  return _makeCurrent([current, -current]);
+}
+
+ComponentCurrent _extractCurrent(Element e, Solution s) {
+  // --------------------------------------------------
+  // RESISTOR
+  // Positive current flows from nodeA to nodeB.
+  // --------------------------------------------------
+  if (e is Resistor) {
+    final voltage =
+        _nodeVoltage(s, e.nodeA) - _nodeVoltage(s, e.nodeB);
+
+    final current = voltage / e.resistance;
+
+    return _twoTerminalCurrent(current);
+  }
+
+  // --------------------------------------------------
+  // CURRENT SOURCE
+  // Its current flows out of nodeFrom and into nodeTo.
+  // --------------------------------------------------
+  if (e is CurrentSource) {
+    return _makeCurrent([-e.current, e.current]);
+  }
+
+  // --------------------------------------------------
+  // VOLTAGE SOURCE
+  // Branch current is positive into the positive terminal.
+  // --------------------------------------------------
+  if (e is VoltageSource) {
+    final current = s.branchCurrents[e] ?? 0.0;
+    return _twoTerminalCurrent(current);
+  }
+
+  // --------------------------------------------------
+  // CAPACITOR
+  // Current is calculated by the transient model.
+  // --------------------------------------------------
+  if (e is Capacitor) {
+    return _twoTerminalCurrent(e.current);
+  }
+
+  // --------------------------------------------------
+  // INDUCTOR
+  // Branch current flows from nodeA to nodeB.
+  // --------------------------------------------------
+  if (e is Inductor) {
+    final current = s.branchCurrents[e] ?? 0.0;
+    return _twoTerminalCurrent(current);
+  }
+
+  // --------------------------------------------------
+  // ZENER DIODE
+  // Check before Diode in case it extends Diode.
+  // --------------------------------------------------
+  if (e is ZenerDiode) {
+    final vd =
+        _nodeVoltage(s, e.anode) - _nodeVoltage(s, e.cathode);
+
+    final forward = e.Is *
+        (_safeExp(vd / (e.n * e.Vt)) - 1.0);
+
+    final reverse = -e.breakdownIs *
+        (_safeExp(
+              -(vd + e.breakdownVoltage) /
+                  (e.breakdownN * e.Vt),
+            ) -
+            1.0);
+
+    return _twoTerminalCurrent(forward + reverse);
+  }
+
+  // --------------------------------------------------
+  // DIODE / LED
+  // Positive current flows from anode to cathode.
+  // --------------------------------------------------
+  if (e is Diode) {
+    final vd =
+        _nodeVoltage(s, e.anode) - _nodeVoltage(s, e.cathode);
+
+    final current = e.Is *
+        (_safeExp(vd / (e.n * e.Vt)) - 1.0);
+
+    return _twoTerminalCurrent(current);
+  }
+
+  // --------------------------------------------------
+  // BJT
+  // Terminal order: collector, base, emitter.
+  // All currents are positive INTO the component.
+  // --------------------------------------------------
+  if (e is BJT) {
+    final sign = e.isPnp ? -1.0 : 1.0;
+
+    final vc = _nodeVoltage(s, e.nodeC);
+    final vb = _nodeVoltage(s, e.nodeB);
+    final ve = _nodeVoltage(s, e.nodeE);
+
+    final vbe = sign * (vb - ve);
+    final vbc = sign * (vb - vc);
+
+    final ebe = _safeExp(vbe / e.Vt);
+    final ebc = _safeExp(vbc / e.Vt);
+
+    final icMagnitude =
+        e.Is * (ebe - ebc) -
+        (e.Is / e.BR) * (ebc - 1.0);
+
+    final ibMagnitude =
+        (e.Is / e.BF) * (ebe - 1.0) +
+        (e.Is / e.BR) * (ebc - 1.0);
+
+    final ic = sign * icMagnitude;
+    final ib = sign * ibMagnitude;
+    final ie = -(ic + ib);
+
+    return _makeCurrent([ic, ib, ie]);
+  }
+
+  // --------------------------------------------------
+  // MOSFET
+  // Terminal order: drain, gate, source.
+  // All currents are positive INTO the component.
+  // --------------------------------------------------
+  if (e is MOSFET) {
+    final sign = e.isPmos ? -1.0 : 1.0;
+
+    final vd = _nodeVoltage(s, e.nodeD);
+    final vg = _nodeVoltage(s, e.nodeG);
+    final vs = _nodeVoltage(s, e.nodeS);
+
+    final vgs = sign * (vg - vs);
+    final vds = sign * (vd - vs);
+
+    final vov = vgs - e.vth;
+
+    double idMagnitude = 0.0;
+
+    if (vov > 0.0) {
+      if (vds < vov) {
+        idMagnitude =
+            e.k * (vov * vds - 0.5 * vds * vds);
+      } else {
+        idMagnitude =
+            0.5 * e.k * vov * vov *
+            (1.0 + e.lambda * vds);
+      }
+    }
+
+    final id = sign * idMagnitude;
+
+    return _makeCurrent([id, 0.0, -id]);
+  }
+
+  // Unsupported element.
+  return _makeCurrent([0.0]);
+}
+
 void _engineMain(SendPort mainSendPort) {
   final engineReceive = ReceivePort();
   // Handshake: hand back our inbox so the UI side can start sending commands.
@@ -172,35 +384,53 @@ void _engineMain(SendPort mainSendPort) {
   final state = _EngineState();
 
   void runFrame(int stepsPerFrame) {
-    final circuit = state.circuit;
-    if (circuit == null || !state.running) return;
-    try {
-      Solution s = circuit.step(state.dt);
+  final circuit = state.circuit;
+  if (circuit == null || !state.running) return;
+
+  try {
+    Solution s = circuit.step(state.dt);
+    state.simTime += state.dt;
+
+    for (int i = 1; i < stepsPerFrame; i++) {
+      s = circuit.step(state.dt);
       state.simTime += state.dt;
-      for (int i = 1; i < stepsPerFrame; i++) {
-        s = circuit.step(state.dt);
-        state.simTime += state.dt;
-      }
-      final currents = <String, double>{};
-      state.byLabel.forEach((label, element) {
-        final c = s.branchCurrents[element];
-        if (c != null) currents[label] = c;
-      });
-      mainSendPort.send(SimulationSnapshot(state.simTime, s.nodeVoltages, currents));
-    } catch (e) {
-      mainSendPort.send(EngineErrorEvent('Simulation step failed: $e'));
-      state.running = false;
-      state.loopTimer?.cancel();
     }
+
+    final currents = <String, double>{};
+    final terminalCurrents = <String, ComponentCurrent>{};
+
+    state.byLabel.forEach((label, element) {
+      final result = _extractCurrent(element, s);
+
+      currents[label] = result.current;
+      terminalCurrents[label] = result;
+    });
+
+    mainSendPort.send(
+      SimulationSnapshot(
+        state.simTime,
+        List<double>.from(s.nodeVoltages),
+        currents,
+        terminalCurrents: terminalCurrents,
+      ),
+    );
+  } catch (e) {
+    mainSendPort.send(
+      EngineErrorEvent('Simulation step failed: $e'),
+    );
+
+    state.running = false;
+    state.loopTimer?.cancel();
   }
+}
 
   void scheduleNextFrame(int stepsPerFrame) {
-  if (!state.running) return;
-  state.loopTimer = Timer(const Duration(milliseconds: 16), () {
-    runFrame(stepsPerFrame);
-    scheduleNextFrame(stepsPerFrame);
-  });
- }
+    if (!state.running) return;
+    state.loopTimer = Timer(const Duration(milliseconds: 16), () {
+      runFrame(stepsPerFrame);
+      scheduleNextFrame(stepsPerFrame);
+    });
+  }
 
   engineReceive.listen((message) {
     if (message is LoadCircuitCmd) {
@@ -218,14 +448,22 @@ void _engineMain(SendPort mainSendPort) {
         // Establish the correct initial operating point (like SPICE's
         // .OP) before any transient stepping starts, so capacitors/
         // inductors/diodes/transistors don't lurch on frame 1.
-        circuit.solveDC();
+        final initialSolution = circuit.solveDC();
+
+        for (final element in state.byLabel.values) {
+          if (element is TransientElement) {
+            (element as TransientElement).updateState(initialSolution);
+          }
+        }
       } catch (e) {
         mainSendPort.send(EngineErrorEvent('Failed to load circuit: $e'));
       }
     } else if (message is SetValueCmd) {
       final e = state.byLabel[message.label];
       if (e == null) {
-        mainSendPort.send(EngineErrorEvent('Unknown component label: ${message.label}'));
+        mainSendPort.send(
+          EngineErrorEvent('Unknown component label: ${message.label}'),
+        );
         return;
       }
       try {
@@ -233,11 +471,10 @@ void _engineMain(SendPort mainSendPort) {
       } catch (err) {
         mainSendPort.send(EngineErrorEvent(err.toString()));
       }
-    }  else if (message is StartCmd) {
+    } else if (message is StartCmd) {
       state.running = true;
       state.loopTimer?.cancel();
       scheduleNextFrame(message.stepsPerFrame);
-
     } else if (message is StopCmd) {
       state.running = false;
       state.loopTimer?.cancel();
@@ -278,11 +515,16 @@ class CircuitEngineHandle {
     });
   }
 
-  void loadCircuit(int nodeCount, List<ComponentSpec> components, {double dt = 1e-5}) {
+  void loadCircuit(
+    int nodeCount,
+    List<ComponentSpec> components, {
+    double dt = 1e-5,
+  }) {
     _commandPort?.send(LoadCircuitCmd(nodeCount, components, dt: dt));
   }
 
-  void setValue(String label, double value) => _commandPort?.send(SetValueCmd(label, value));
+  void setValue(String label, double value) =>
+      _commandPort?.send(SetValueCmd(label, value));
   void startSimulation({int stepsPerFrame = 50}) =>
       _commandPort?.send(StartCmd(stepsPerFrame: stepsPerFrame));
   void stopSimulation() => _commandPort?.send(StopCmd());
@@ -306,8 +548,10 @@ void main() async {
 
   final sub = engine.events.listen((event) {
     if (event is SimulationSnapshot) {
-      print('t=${event.simTime.toStringAsFixed(6)}s  '
-          'V(node2)=${event.nodeVoltages[1].toStringAsFixed(4)}');
+      print(
+        't=${event.simTime.toStringAsFixed(6)}s  '
+        'V(node2)=${event.nodeVoltages[1].toStringAsFixed(4)}',
+      );
     } else if (event is EngineErrorEvent) {
       print('ENGINE ERROR: ${event.message}');
     } else if (event is EngineStoppedEvent) {
@@ -325,7 +569,7 @@ void main() async {
   engine.startSimulation();
 
   // Simulate a user dragging a "resistance" slider mid-run.
- // await Future.delayed(const Duration(milliseconds: 500));
+  // await Future.delayed(const Duration(milliseconds: 500));
   //engine.setValue('R1', 2000);
 
   await Future.delayed(const Duration(seconds: 5));

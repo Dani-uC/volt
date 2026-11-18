@@ -9,13 +9,14 @@ class SimController extends ChangeNotifier {
   final _engine = CircuitEngineHandle();
   StreamSubscription<EngineEvent>? _sub;
   Netlist? _net;
+  final Map<String, String> _labelByComponentId = {};
   Timer? _rebuildDebounce;
 
   SimulationSnapshot? snapshot;
   List<String> errors = const [];
   String? engineError;
   bool running = false;
-  int stepsPerFrame = 500;
+  int stepsPerFrame = 50;
   double dt = 1e-5;
 
   // Scope history: node index -> samples
@@ -52,6 +53,42 @@ class SimController extends ChangeNotifier {
     _rebuildDebounce = Timer(const Duration(milliseconds: 50), () {
       final wasRunning = running;
       final net = buildNetlist(board);
+
+
+
+      debugPrint('========== NETLIST DEBUG ==========');
+      debugPrint('Node count: ${net.nodeCount}');
+      debugPrint('Pin assignments:');
+
+      net.pinNode.forEach((pin, node) {
+        debugPrint(
+          'Component: ${pin.componentId}, '
+          'Pin: ${pin.pinIndex}, '
+          'Node: $node',
+        );
+      });
+
+      for (final component in net.components) {
+        debugPrint(
+          'Element: ${component.label}, '
+          'Type: ${component.type}, '
+          'Nodes: ${component.nodes}',
+        );
+      }
+
+      debugPrint('Netlist errors: ${net.errors}');
+      debugPrint('===================================');
+
+
+
+      
+      _labelByComponentId
+        ..clear()
+        ..addEntries(
+          board.components.values
+              .where((c) => !c.def.isGround && c.def.engineType != null)
+              .map((c) => MapEntry(c.id, c.label)),
+        );
       _net = net;
       errors = net.errors;
       engineError = null;
@@ -92,8 +129,7 @@ class SimController extends ChangeNotifier {
   /// Dial drag. Live for R / V / I; everything else needs a reload.
   /// Update the component's params on the board BEFORE calling this, so a
   /// rebuild picks up the new value.
-  void setValue(
-      String label, String engineType, double v, CircuitBoard board) {
+  void setValue(String label, String engineType, double v, CircuitBoard board) {
     const liveTypes = {'resistor', 'voltageSource', 'currentSource'};
     if (liveTypes.contains(engineType)) {
       _engine.setValue(label, v);
@@ -103,14 +139,43 @@ class SimController extends ChangeNotifier {
   }
 
   // --- Read helpers for painters/panels ---
+  // --- Read helpers for painters/panels ---
+
   double? voltageAtPin(PinRef p) {
     final n = _net?.pinNode[p];
     final s = snapshot;
+
     if (n == null || s == null) return null;
-    return n == 0 ? 0.0 : s.nodeVoltages[n - 1]; // nodeVoltages[0] is node 1
+
+    return n == 0 ? 0.0 : s.nodeVoltages[n - 1];
   }
 
-  double? currentThrough(String label) => snapshot?.componentCurrents[label];
+  /// Primary component current.
+  double? currentThrough(String label) {
+    return snapshot?.componentCurrents[label];
+  }
+
+  /// Current entering an individual terminal.
+  double? terminalCurrent(String label, int terminalIndex) {
+    final terminals = snapshot?.terminalCurrents[label]?.terminalCurrents;
+
+    if (terminals == null ||
+        terminalIndex < 0 ||
+        terminalIndex >= terminals.length) {
+      return null;
+    }
+
+    return terminals[terminalIndex];
+  }
+
+  /// Current at a particular canvas pin.
+  double? currentAtPin(PinRef ref) {
+    final label = _labelByComponentId[ref.componentId];
+
+    if (label == null) return null;
+
+    return terminalCurrent(label, ref.pinIndex);
+  }
 
   @override
   void dispose() {

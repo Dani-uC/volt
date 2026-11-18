@@ -34,6 +34,7 @@ class CircuitCanvas extends StatefulWidget {
   // SIM: fired when connectivity changes (wire added, component deleted).
   // The screen responds with sim.rebuild(board). NOT fired on drags.
   final VoidCallback? onTopologyChanged;
+  final ValueChanged<String?>? onSelectionChanged;
 
   const CircuitCanvas({
     super.key,
@@ -43,13 +44,14 @@ class CircuitCanvas extends StatefulWidget {
     this.snapToGrid = true,
     this.onBackgroundTap,
     this.onTopologyChanged, // SIM:
+    this.onSelectionChanged,
   });
 
   @override
-  State<CircuitCanvas> createState() => _CircuitCanvasState();
+  State<CircuitCanvas> createState() => CircuitCanvasState();
 }
 
-class _CircuitCanvasState extends State<CircuitCanvas> {
+class CircuitCanvasState extends State<CircuitCanvas> {
   // Must match CircuitGrid's gridSize.
   static const double cellSize = 20.0;
 
@@ -80,6 +82,8 @@ class _CircuitCanvasState extends State<CircuitCanvas> {
 
   Offset _moveAccumulatedPixels = Offset.zero;
 
+  String? _selectedWireId;
+
   // ------------------------------------------------------------
   // SIM: PARAM TRACKING
   //
@@ -103,6 +107,18 @@ class _CircuitCanvasState extends State<CircuitCanvas> {
     for (final e in c.params.entries)
       if (e.value is num) e.key: (e.value as num).toDouble(),
   };
+
+  void selectComponent(String id) {
+    if (!widget.board.components.containsKey(id)) return;
+
+    setState(() {
+      _selectedComponentId = id;
+      _selectedWireId = null;
+      _selectedWirePin = null;
+    });
+
+    widget.onSelectionChanged?.call(id);
+  }
 
   void _seedParamTracking() {
     _lastParams.clear();
@@ -184,8 +200,26 @@ class _CircuitCanvasState extends State<CircuitCanvas> {
 
   void _onBoardChanged() {
     _wireRouteCache.clear(); // SIM: board changed -> routes may be stale
+    if (_selectedComponentId != null &&
+        !widget.board.components.containsKey(_selectedComponentId)) {
+      _selectedComponentId = null;
+      widget.onSelectionChanged?.call(null);
+    }
+    if (_selectedWireId != null &&
+        !widget.board.wires.containsKey(_selectedWireId)) {
+      _selectedWireId = null;
+    }
+
+    if (_selectedWirePin != null &&
+        !widget.board.components.containsKey(_selectedWirePin!.componentId)) {
+      _selectedWirePin = null;
+    }
     _syncParamsToSim(); // SIM:
 
+    if (_selectedWireId != null &&
+        !widget.board.wires.containsKey(_selectedWireId)) {
+      _selectedWireId = null;
+    }
     if (mounted) {
       setState(() {});
     }
@@ -233,17 +267,28 @@ class _CircuitCanvasState extends State<CircuitCanvas> {
   void _selectComponent(String id) {
     setState(() {
       _selectedComponentId = id;
+      _selectedWireId = null;
     });
+
+    widget.onSelectionChanged?.call(id);
   }
 
   void _deselectComponent() {
     setState(() {
       _selectedComponentId = null;
     });
+
+    widget.onSelectionChanged?.call(null);
   }
 
   void _handleBackgroundTap() {
-    _deselectComponent();
+    setState(() {
+      widget.onSelectionChanged?.call(null);
+      _selectedComponentId = null;
+      _selectedWireId = null;
+      _selectedWirePin = null;
+    });
+
     widget.onBackgroundTap?.call();
   }
 
@@ -320,12 +365,50 @@ class _CircuitCanvasState extends State<CircuitCanvas> {
     _moveAccumulatedPixels = Offset.zero;
   }
 
+  void _selectWire(String id) {
+    setState(() {
+      widget.onSelectionChanged?.call(null);
+      _selectedWireId = id;
+      _selectedComponentId = null;
+      _selectedWirePin = null;
+    });
+  }
+
+  void _deleteSelectedWire() {
+    final id = _selectedWireId;
+    if (id == null) return;
+
+    widget.board.removeWire(id);
+    widget.onTopologyChanged?.call();
+
+    setState(() {
+      _selectedWireId = null;
+      _selectedWirePin = null;
+    });
+  }
+
   // ============================================================
   // BUILD
   // ============================================================
 
   @override
   Widget build(BuildContext context) {
+    final wirePainter = WirePainter(
+      board: widget.board,
+      cellSize: cellSize,
+      sim: widget.sim,
+      routeCache: _wireRouteCache,
+      selectedWireId: _selectedWireId,
+    );
+
+    final selectedComponent = _selectedComponentId == null
+        ? null
+        : widget.board.components[_selectedComponentId];
+
+    final selectedWire = _selectedWireId == null
+        ? null
+        : widget.board.wires[_selectedWireId];
+
     return Stack(
       children: [
         ColoredBox(
@@ -340,26 +423,37 @@ class _CircuitCanvasState extends State<CircuitCanvas> {
               height: canvasSize,
               child: Stack(
                 children: [
-                  // GRID (also the background deselect target)
-                  GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: _handleBackgroundTap,
-                    child: CustomPaint(
-                      size: const Size(canvasSize, canvasSize),
-                      painter: CircuitGrid(gridType: widget.gridType),
-                    ),
+                  // GRID
+                  CustomPaint(
+                    size: const Size(canvasSize, canvasSize),
+                    painter: CircuitGrid(gridType: widget.gridType),
                   ),
 
                   // WIRES
                   IgnorePointer(
                     child: CustomPaint(
                       size: const Size(canvasSize, canvasSize),
-                      painter: WirePainter(
-                        board: widget.board,
-                        cellSize: cellSize,
-                        sim: widget.sim,
-                        routeCache: _wireRouteCache,
-                      ),
+                      painter: wirePainter,
+                    ),
+                  ),
+
+                  // WIRE SELECTION + BACKGROUND DESELECTION
+                  GestureDetector(
+                    behavior: HitTestBehavior.translucent,
+                    onTapUp: (details) {
+                      final wireId = wirePainter.hitTestWire(
+                        details.localPosition,
+                      );
+
+                      if (wireId != null) {
+                        _selectWire(wireId);
+                      } else {
+                        _handleBackgroundTap();
+                      }
+                    },
+                    child: const SizedBox(
+                      width: canvasSize,
+                      height: canvasSize,
                     ),
                   ),
 
@@ -389,22 +483,33 @@ class _CircuitCanvasState extends State<CircuitCanvas> {
           ),
         ),
 
-        // PROPERTIES PANEL
+        // DOWNWARD SELECTION PANEL
         AnimatedPositioned(
           duration: const Duration(milliseconds: 250),
           curve: Curves.easeOutCubic,
           left: 0,
           right: 0,
-          bottom: _selectedComponentId != null ? 0 : -260,
-          child:
-              _selectedComponentId != null &&
-                  widget.board.components[_selectedComponentId] != null
+          bottom: selectedComponent != null || selectedWire != null ? 0 : -260,
+          child: selectedComponent != null
               ? ComponentPropertiesPanel(
-                  key: ValueKey(_selectedComponentId),
+                  key: ValueKey(selectedComponent.id),
                   board: widget.board,
-                  component: widget.board.components[_selectedComponentId]!,
+                  component: selectedComponent,
                   onClose: _deselectComponent,
                   onDelete: _deleteSelectedComponent,
+                  onRotate: _rotateSelectedComponent,
+                )
+              : selectedWire != null
+              ? ComponentPropertiesPanel(
+                  key: ValueKey(selectedWire.id),
+                  board: widget.board,
+                  wire: selectedWire,
+                  onClose: () {
+                    setState(() {
+                      _selectedWireId = null;
+                    });
+                  },
+                  onDelete: _deleteSelectedWire,
                   onRotate: _rotateSelectedComponent,
                 )
               : const SizedBox.shrink(),
@@ -454,114 +559,155 @@ class _PlacedComponentWidget extends StatelessWidget {
     final left = component.gridPosition.dx * cellSize;
     final top = component.gridPosition.dy * cellSize;
 
-    final hitWidth = max(width, height);
-    final hitHeight = max(width, height);
+    // Independent pin hit areas: 32 x 32.
+    const pinHitRadius = 16.0;
+
+    // Square hit area accommodates all component rotations.
+    final baseWidth = max(width, height);
+    final baseHeight = max(width, height);
+
+    final hitWidth = baseWidth + pinHitRadius * 2;
+    final hitHeight = baseHeight + pinHitRadius * 2;
+
+    final symbolLeft = pinHitRadius + (baseWidth - width) / 2;
+    final symbolTop = pinHitRadius + (baseHeight - height) / 2;
+
+    // Calculate pin positions after rotation.
+    Offset rotatedPinPosition(Offset pin) {
+      final x = pin.dx * cellSize;
+      final y = pin.dy * cellSize;
+
+      final dx = x - width / 2;
+      final dy = y - height / 2;
+
+      switch (turns) {
+        case 1:
+          return Offset(width / 2 + dy, height / 2 - dx);
+        case 2:
+          return Offset(width / 2 - dx, height / 2 - dy);
+        case 3:
+          return Offset(width / 2 - dy, height / 2 + dx);
+        default:
+          return Offset(x, y);
+      }
+    }
 
     return Positioned(
-      left: left - (hitWidth - width) / 2,
-      top: top - (hitHeight - height) / 2,
+      left: left - (baseWidth - width) / 2 - pinHitRadius,
+      top: top - (baseHeight - height) / 2 - pinHitRadius,
       width: hitWidth,
       height: hitHeight,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onTap,
-        onPanStart: (_) {
-          onMoveStart();
-        },
-        onPanUpdate: (details) {
-          onMoveUpdate(details.delta);
-        },
-        onPanEnd: (_) {
-          onMoveEnd();
-        },
-        child: SizedBox(
-          width: hitWidth,
-          height: hitHeight,
-          child: Center(
-            child: Transform.rotate(
-              angle: -turns * pi / 2,
-              alignment: Alignment.center,
-              child: SizedBox(
-                width: width,
-                height: height,
-                child: Stack(
-                  clipBehavior: Clip.none,
-                  children: [
-                    // COMPONENT SYMBOL
-                    SizedBox(
-                      width: width,
-                      height: height,
-                      child: _componentSymbol(
-                        def,
-                        Size(width, height),
-                        isSelected
-                            ? const Color(0xFF5B93FF)
-                            : const Color(0xFFB8C4D0),
-                      ),
-                    ),
-
-                    // COMPONENT LABEL
-                    Positioned(
-                      left: -20,
-                      right: -20,
-                      top: height + 3,
-                      child: Transform.rotate(
-                        angle: turns * pi / 2,
-                        child: Center(
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 2,
-                            ),
-                            decoration: BoxDecoration(
-                              color: isSelected
-                                  ? const Color(0xFF5B93FF)
-                                  : const Color(0xFF26313D),
-                              borderRadius: BorderRadius.circular(5),
-                            ),
-                            child: Text(
-                              component.label,
-                              textAlign: TextAlign.center,
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 9,
-                                fontFamily: 'monospace',
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          // COMPONENT SYMBOL AND LABEL
+          //
+          // GestureDetector is deliberately OUTSIDE Transform.rotate.
+          // This preserves the original drag coordinate behaviour.
+          Positioned(
+            left: pinHitRadius,
+            top: pinHitRadius,
+            width: baseWidth,
+            height: baseHeight,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: onTap,
+              onPanStart: (_) => onMoveStart(),
+              onPanUpdate: (details) {
+                onMoveUpdate(details.delta);
+              },
+              onPanEnd: (_) => onMoveEnd(),
+              child: Center(
+                child: Transform.rotate(
+                  angle: -turns * pi / 2,
+                  alignment: Alignment.center,
+                  child: SizedBox(
+                    width: width,
+                    height: height,
+                    child: Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        // COMPONENT SYMBOL
+                        SizedBox(
+                          width: width,
+                          height: height,
+                          child: _componentSymbol(
+                            def,
+                            Size(width, height),
+                            isSelected
+                                ? const Color(0xFF5B93FF)
+                                : const Color(0xFFB8C4D0),
                           ),
                         ),
-                      ),
-                    ),
 
-                    // PINS
-                    for (var i = 0; i < def.pins.length; i++)
-                      Positioned(
-                        left: def.pins[i].dx * cellSize - 14,
-                        top: def.pins[i].dy * cellSize - 14,
-                        child: GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTap: () {
-                            onPinTap(i);
-                          },
-                          child: SizedBox(
-                            height: 28,
-                            width: 28,
+                        // COMPONENT LABEL
+                        Positioned(
+                          left: -20,
+                          right: -20,
+                          top: height + 3,
+                          child: Transform.rotate(
+                            angle: turns * pi / 2,
                             child: Center(
-                              child: _PinIndicator(
-                                selected:
-                                    selectedWirePin == PinRef(component.id, i),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: isSelected
+                                      ? const Color(0xFF5B93FF)
+                                      : const Color(0xFF26313D),
+                                  borderRadius: BorderRadius.circular(5),
+                                ),
+                                child: Text(
+                                  component.label,
+                                  textAlign: TextAlign.center,
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 9,
+                                    fontFamily: 'monospace',
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
                               ),
                             ),
                           ),
                         ),
-                      ),
-                  ],
+                      ],
+                    ),
+                  ),
                 ),
               ),
             ),
           ),
-        ),
+
+          // INDEPENDENT PIN HIT AREAS
+          //
+          // These are siblings of the component GestureDetector,
+          // so pin taps take priority over component dragging.
+          for (var i = 0; i < def.pins.length; i++)
+            Positioned(
+              left:
+                  symbolLeft +
+                  rotatedPinPosition(def.pins[i]).dx -
+                  pinHitRadius,
+              top:
+                  symbolTop + rotatedPinPosition(def.pins[i]).dy - pinHitRadius,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => onPinTap(i),
+                child: SizedBox(
+                  width: pinHitRadius * 2,
+                  height: pinHitRadius * 2,
+                  child: Center(
+                    child: _PinIndicator(
+                      selected: selectedWirePin == PinRef(component.id, i),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }

@@ -12,22 +12,29 @@ class VoltSimToolbar extends StatelessWidget implements PreferredSizeWidget {
   const VoltSimToolbar({
     super.key,
     required this.sim,
+    required this.selectedComponentId,
+    required this.onDuplicate,
     required this.board,
   });
 
   final SimController sim;
   final CircuitBoard board;
+  final String? selectedComponentId;
+  final VoidCallback onDuplicate;
 
   static const _panel = Color(0xFF1A1F29);
   static const _text = Color(0xFFE7ECF2);
   static const _textDim = Color(0xFF7C8798);
   static const _phosphor = Color(0xFF46F0A0);
 
+  /// Below this screen width the live time chip is hidden from the title
+  /// (it is still shown in the info sheet) so the title never overflows.
+  static const _narrowWidth = 400.0;
+
   @override
   Size get preferredSize => const Size.fromHeight(kToolbarHeight);
 
-  String get _simTime =>
-      '${(sim.snapshot?.simTime ?? 0).toStringAsFixed(6)}s';
+  String get _simTime => '${(sim.snapshot?.simTime ?? 0).toStringAsFixed(6)}s';
 
   String get _stepInfo =>
       'dt = ${(sim.dt * 1e6).toStringAsFixed(0)}µs · '
@@ -43,8 +50,70 @@ class VoltSimToolbar extends StatelessWidget implements PreferredSizeWidget {
     sim.start();
   }
 
+  Future<void> _confirmClear(BuildContext context) async {
+    if (board.components.isEmpty && board.wires.isEmpty) return;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: _panel,
+        title: const Text('Clear circuit?', style: TextStyle(color: _text)),
+        content: const Text(
+          'This will permanently delete all components and wires '
+          'from the current circuit.',
+          style: TextStyle(color: _textDim),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text(
+              'Clear all',
+              style: TextStyle(color: Color(0xFFFF6B6B)),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    if (!context.mounted || confirmed != true) return;
+
+    sim.stop();
+    board.clearAll();
+    sim.reset(board);
+
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(const SnackBar(content: Text('Circuit cleared')));
+  }
+
+  /// Compact icon button (40x40 instead of the default 48x48) so five
+  /// actions fit next to the title on a 360dp-wide phone.
+  Widget _action({
+    required String tooltip,
+    required IconData icon,
+    required Color color,
+    required VoidCallback? onPressed,
+  }) {
+    return IconButton(
+      tooltip: tooltip,
+      icon: Icon(icon),
+      iconSize: 22,
+      color: color,
+      padding: EdgeInsets.zero,
+      constraints: const BoxConstraints.tightFor(width: 40, height: 40),
+      visualDensity: VisualDensity.compact,
+      onPressed: onPressed,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final isNarrow = MediaQuery.sizeOf(context).width < _narrowWidth;
+
     // Rebuilds on every snapshot so the clock, play/pause icon and
     // info sheet values stay live.
     return ListenableBuilder(
@@ -55,42 +124,62 @@ class VoltSimToolbar extends StatelessWidget implements PreferredSizeWidget {
           backgroundColor: _panel,
           elevation: 0,
           scrolledUnderElevation: 0,
-          titleSpacing: 16,
+          titleSpacing: 8,
           title: Row(
             children: [
-              const Text(
-                'VoltSim',
-                style: TextStyle(
-                  fontWeight: FontWeight.w700,
-                  fontSize: 17,
-                  color: _text,
+              // Flexible + ellipsis: the title shrinks instead of overflowing.
+              const Flexible(
+                child: Text(
+                  'VoltSim',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 17,
+                    color: _text,
+                  ),
                 ),
               ),
-              const SizedBox(width: 10),
-              Flexible(
-                child: _LiveTimeChip(simTime: _simTime, isRunning: isRunning),
-              ),
+              if (!isNarrow) ...[
+                const SizedBox(width: 10),
+                Flexible(
+                  child: _LiveTimeChip(simTime: _simTime, isRunning: isRunning),
+                ),
+              ],
             ],
           ),
           actions: [
-            IconButton(
+            _action(
               tooltip: isRunning ? 'Pause' : 'Run',
-              icon: Icon(isRunning ? Icons.pause : Icons.play_arrow),
+              icon: isRunning ? Icons.pause : Icons.play_arrow,
               color: isRunning ? _phosphor : _text,
               onPressed: isRunning ? sim.stop : () => _run(context),
             ),
-            IconButton(
+            _action(
               tooltip: 'Reset',
-              icon: const Icon(Icons.restart_alt),
+              icon: Icons.restart_alt,
               color: _text,
               onPressed: () => sim.reset(board),
             ),
-            IconButton(
+            _action(
+              tooltip: 'Duplicate component',
+              icon: Icons.content_copy,
+              color: _phosphor,
+              onPressed: selectedComponentId == null ? null : onDuplicate,
+            ),
+            _action(
+              tooltip: 'Clear circuit',
+              icon: Icons.delete_sweep_outlined,
+              color: const Color(0xFFFF6B6B),
+              onPressed: () => _confirmClear(context),
+            ),
+            _action(
               tooltip: 'Sim info',
-              icon: const Icon(Icons.more_vert),
+              icon: Icons.more_vert,
               color: _textDim,
               onPressed: () => _showInfoSheet(context),
             ),
+            const SizedBox(width: 4),
           ],
         );
       },
@@ -204,8 +293,9 @@ class _LiveTimeChipState extends State<_LiveTimeChip>
 
   @override
   Widget build(BuildContext context) {
-    final dotColor =
-        widget.isRunning ? VoltSimToolbar._phosphor : VoltSimToolbar._textDim;
+    final dotColor = widget.isRunning
+        ? VoltSimToolbar._phosphor
+        : VoltSimToolbar._textDim;
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -227,6 +317,7 @@ class _LiveTimeChipState extends State<_LiveTimeChip>
         Flexible(
           child: Text(
             widget.simTime,
+            maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
               fontSize: 12,

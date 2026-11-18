@@ -1,10 +1,6 @@
 import 'mna_solver.dart';
 import 'dart:math' as math;
 
-
-
-
-
 const double _defaultVt = 0.025852; // kT/q at ~300K
 
 double _safeExp(double x, {double maxArg = 80.0}) {
@@ -91,8 +87,8 @@ class VoltageSource implements Element {
   @override
   void stamp(List<List<double>> A, List<double> b, double dt, Solution? guess) {
     final k = branchIndex!;
-    if (nodePlus != 0) A[k][nodePlus - 1] = 1;
-    if (nodeMinus != 0) A[k][nodeMinus - 1] = -1;
+    if (nodePlus != 0) A[k][nodePlus - 1] += 1;
+    if (nodeMinus != 0) A[k][nodeMinus - 1] -= 1;
     b[k] = voltage;
     if (nodePlus != 0) A[nodePlus - 1][k] += 1;
     if (nodeMinus != 0) A[nodeMinus - 1][k] -= 1;
@@ -114,8 +110,8 @@ class VCVS implements Element {
   @override
   void stamp(List<List<double>> A, List<double> b, double dt, Solution? guess) {
     final k = branchIndex!;
-    if (outPlus != 0) A[k][outPlus - 1] = 1;
-    if (outMinus != 0) A[k][outMinus - 1] = -1;
+    if (outPlus != 0) A[k][outPlus - 1] += 1;
+    if (outMinus != 0) A[k][outMinus - 1] -= 1;
     if (ctrlPlus != 0) A[k][ctrlPlus - 1] -= gain;
     if (ctrlMinus != 0) A[k][ctrlMinus - 1] += gain;
     b[k] = 0;
@@ -195,12 +191,20 @@ class CCVS implements Element {
 /// current source depending on last step's voltage. At dt==0, open
 /// circuit (correct DC steady-state for a fully-charged capacitor).
 class Capacitor implements Element, TransientElement {
+  double _current = 0.0;
+  double _lastDt = 0.0;
+
+  double get current => _current;
+  double get initialVoltage => _prevVoltage;
   final int nodeA, nodeB;
   final double capacitance; // farads
   double _prevVoltage;
-  Capacitor(this.nodeA, this.nodeB, this.capacitance,
-      {double initialVoltage = 0.0})
-      : _prevVoltage = initialVoltage;
+  Capacitor(
+    this.nodeA,
+    this.nodeB,
+    this.capacitance, {
+    double initialVoltage = 0.0,
+  }) : _prevVoltage = initialVoltage;
 
   @override
   int get extraUnknowns => 0;
@@ -209,6 +213,7 @@ class Capacitor implements Element, TransientElement {
 
   @override
   void stamp(List<List<double>> A, List<double> b, double dt, Solution? guess) {
+    _lastDt = dt;
     if (dt <= 0) return;
     final g = capacitance / dt;
     if (nodeA != 0) A[nodeA - 1][nodeA - 1] += g;
@@ -223,9 +228,16 @@ class Capacitor implements Element, TransientElement {
   }
 
   @override
-  void updateState(Solution s) {
-    _prevVoltage = s.voltage(nodeA) - s.voltage(nodeB);
-  }
+void updateState(Solution s) {
+  final voltage =
+      s.voltage(nodeA) - s.voltage(nodeB);
+
+  _current = _lastDt > 0
+      ? capacitance / _lastDt * (voltage - _prevVoltage)
+      : 0.0;
+
+  _prevVoltage = voltage;
+}
 }
 
 /// Backward-Euler companion model: resistance L/dt in series with a
@@ -235,9 +247,13 @@ class Inductor implements Element, TransientElement {
   final int nodeA, nodeB;
   final double inductance; // henries
   double _prevCurrent;
-  Inductor(this.nodeA, this.nodeB, this.inductance,
-      {double initialCurrent = 0.0})
-      : _prevCurrent = initialCurrent;
+  double get initialCurrent => _prevCurrent;
+  Inductor(
+    this.nodeA,
+    this.nodeB,
+    this.inductance, {
+    double initialCurrent = 0.0,
+  }) : _prevCurrent = initialCurrent;
 
   @override
   int get extraUnknowns => 1;
@@ -247,8 +263,8 @@ class Inductor implements Element, TransientElement {
   @override
   void stamp(List<List<double>> A, List<double> b, double dt, Solution? guess) {
     final k = branchIndex!;
-    if (nodeA != 0) A[k][nodeA - 1] = 1;
-    if (nodeB != 0) A[k][nodeB - 1] = -1;
+    if (nodeA != 0) A[k][nodeA - 1] += 1;
+    if (nodeB != 0) A[k][nodeB - 1] -= 1;
     if (dt <= 0) {
       b[k] = 0;
     } else {
@@ -279,7 +295,13 @@ class Diode implements Element, NonlinearElement {
   final double Is; // saturation current, amps
   final double n; // ideality factor
   final double Vt;
-  Diode(this.anode, this.cathode, {this.Is = 1e-14, this.n = 1.0, this.Vt = _defaultVt});
+  Diode(
+    this.anode,
+    this.cathode, {
+    this.Is = 1e-14,
+    this.n = 1.0,
+    this.Vt = _defaultVt,
+  });
 
   @override
   int get extraUnknowns => 0;
@@ -288,7 +310,9 @@ class Diode implements Element, NonlinearElement {
 
   @override
   void stamp(List<List<double>> A, List<double> b, double dt, Solution? guess) {
-    final vd0 = guess == null ? 0.0 : (guess.voltage(anode) - guess.voltage(cathode));
+    final vd0 = guess == null
+        ? 0.0
+        : (guess.voltage(anode) - guess.voltage(cathode));
     final expTerm = _safeExp(vd0 / (n * Vt));
     final id0 = Is * (expTerm - 1);
     final gd = Is / (n * Vt) * expTerm;
@@ -314,9 +338,17 @@ enum LedColor { red, orange, yellow, green, blue, white }
 /// especially at very low/high current -- not a precision optical model.
 class LED extends Diode {
   final LedColor color;
-  LED(super.anode, super.cathode, {this.color = LedColor.red, double referenceCurrent = 0.02})
-      : super(Is: referenceCurrent / (math.exp(_typicalVf(color) / (2.0 * _defaultVt)) - 1),
-            n: 2.0);
+  LED(
+    super.anode,
+    super.cathode, {
+    this.color = LedColor.red,
+    double referenceCurrent = 0.02,
+  }) : super(
+         Is:
+             referenceCurrent /
+             (math.exp(_typicalVf(color) / (2.0 * _defaultVt)) - 1),
+         n: 2.0,
+       );
 
   static double _typicalVf(LedColor c) {
     switch (c) {
@@ -346,13 +378,16 @@ class ZenerDiode implements Element, NonlinearElement {
   final double breakdownVoltage; // positive number, e.g. 5.1 for a 5.1V zener
   final double breakdownIs;
   final double breakdownN;
-  ZenerDiode(this.anode, this.cathode,
-      {this.Is = 1e-14,
-      this.n = 1.0,
-      this.Vt = _defaultVt,
-      required this.breakdownVoltage,
-      this.breakdownIs = 1e-10,
-      this.breakdownN = 1.0});
+  ZenerDiode(
+    this.anode,
+    this.cathode, {
+    this.Is = 1e-14,
+    this.n = 1.0,
+    this.Vt = _defaultVt,
+    required this.breakdownVoltage,
+    this.breakdownIs = 1e-10,
+    this.breakdownN = 1.0,
+  });
 
   @override
   int get extraUnknowns => 0;
@@ -361,7 +396,9 @@ class ZenerDiode implements Element, NonlinearElement {
 
   @override
   void stamp(List<List<double>> A, List<double> b, double dt, Solution? guess) {
-    final vd0 = guess == null ? 0.0 : (guess.voltage(anode) - guess.voltage(cathode));
+    final vd0 = guess == null
+        ? 0.0
+        : (guess.voltage(anode) - guess.voltage(cathode));
 
     // Forward branch (ordinary diode law).
     final expF = _safeExp(vd0 / (n * Vt));
@@ -403,8 +440,16 @@ class BJT implements Element, NonlinearElement {
   final int nodeC, nodeB, nodeE;
   final double Is, BF, BR, Vt;
   final bool isPnp;
-  BJT(this.nodeC, this.nodeB, this.nodeE,
-      {this.Is = 1e-14, this.BF = 100.0, this.BR = 4.0, this.Vt = _defaultVt, this.isPnp = false});
+  BJT(
+    this.nodeC,
+    this.nodeB,
+    this.nodeE, {
+    this.Is = 1e-14,
+    this.BF = 100.0,
+    this.BR = 4.0,
+    this.Vt = _defaultVt,
+    this.isPnp = false,
+  });
 
   @override
   int get extraUnknowns => 0;
@@ -424,7 +469,8 @@ class BJT implements Element, NonlinearElement {
     final ebe = _safeExp(vbe / Vt);
     final ebc = _safeExp(vbc / Vt);
     final gee = Is / Vt * ebe; // d(IC_mag)/d(vbe) and BF-scaled for IB_mag
-    final gec = Is / Vt * ebc; // d(IC_mag)/d(vbc) (unscaled) and BR-scaled for IB_mag
+    final gec =
+        Is / Vt * ebc; // d(IC_mag)/d(vbc) (unscaled) and BR-scaled for IB_mag
 
     final icMag = Is * (ebe - ebc) - Is / BR * (ebc - 1);
     final ibMag = Is / BF * (ebe - 1) + Is / BR * (ebc - 1);
@@ -491,8 +537,15 @@ class MOSFET implements Element, NonlinearElement {
   final double vth; // threshold voltage magnitude
   final double lambda; // channel-length modulation
   final bool isPmos;
-  MOSFET(this.nodeD, this.nodeG, this.nodeS,
-      {required this.k, required this.vth, this.lambda = 0.0, this.isPmos = false});
+  MOSFET(
+    this.nodeD,
+    this.nodeG,
+    this.nodeS, {
+    required this.k,
+    required this.vth,
+    this.lambda = 0.0,
+    this.isPmos = false,
+  });
 
   @override
   int get extraUnknowns => 0;

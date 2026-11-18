@@ -90,9 +90,9 @@ final List<ComponentDef> kComponentPalette = [
   ComponentDef(
     type: 'NPN_BJT',
     size: const Size(4,4),
-    pins: const [Offset(0, 2), Offset(6, 0), Offset(6, 4)],
+    pins: const [Offset(0, 2), Offset(4, 0), Offset(4, 4)],
     engineType: 'bjt',
-    defaultParams: const {'BF':100, 'isPnp':false},
+    defaultParams: const {'BF':100.00, 'isPnp':false},
   ),
   ComponentDef(
     type: 'PNP_BJT',

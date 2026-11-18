@@ -66,16 +66,20 @@ Netlist buildNetlist(CircuitBoard board) {
   }
 
   // Any ground component's pin(s) force their whole net to node 0.
-  PinRef? groundRoot;
-  for (final c in board.components.values) {
-    if (c.def.isGround) {
-      final ref = PinRef(c.id, 0);
-      groundRoot = groundRoot ?? find(ref);
-      if (parent[find(ref)] != groundRoot) {
-        parent[find(ref)] = groundRoot;
-      }
-    }
+ PinRef? groundRoot;
+
+for (final c in board.components.values) {
+  if (!c.def.isGround) continue;
+
+  final ref = PinRef(c.id, 0);
+  final root = find(ref);
+
+  if (groundRoot == null) {
+    groundRoot = root;
+  } else if (root != groundRoot) {
+    parent[root] = groundRoot;
   }
+}
 
   // Assign sequential node numbers to every remaining root (ground's
   // root, if any, is node 0 and excluded from the numbering below).
