@@ -45,11 +45,118 @@ class ComponentSpec {
   ComponentSpec(this.type, this.label, this.nodes, this.params);
 }
 
+/// Expected external terminal count for every engine factory key.
+/// Kept public so palette and integration tests can verify mappings.
+const Map<String, int> engineTerminalCounts = {
+  'resistor': 2,
+  'variableResistor': 2,
+  'ntc': 2,
+  'ptc': 2,
+  'ldr': 2,
+  'varistor': 2,
+  'crystal': 2,
+  'currentSource': 2,
+  'voltageSource': 2,
+  'acVoltageSource': 2,
+  'acCurrentSource': 2,
+  'pulseVoltageSource': 2,
+  'pulseCurrentSource': 2,
+  'squareWaveVoltageSource': 2,
+  'squareWaveCurrentSource': 2,
+  'triangleWaveSource': 2,
+  'sawtoothWaveSource': 2,
+  'sinusoidalVoltageSource': 2,
+  'sinusoidalCurrentSource': 2,
+  'capacitor': 2,
+  'inductor': 2,
+  'diode': 2,
+  'led': 2,
+  'zener': 2,
+  'schottky': 2,
+  'photodiode': 2,
+  'tvs': 2,
+  'tunnel': 2,
+  'diac': 2,
+  'triac': 3,
+  'vcvs': 4,
+  'vccs': 4,
+  'cccs': 2,
+  'ccvs': 2,
+  'bjt': 3,
+  'mosfet': 3,
+  'jfet': 3,
+  'igbt': 3,
+  'phototransistor': 3,
+  'depletionMosfet': 3,
+  'enhancementMosfet': 3,
+  'potentiometer': 3,
+  'idealOpAmp': 3,
+  'nonIdealOpAmp': 3,
+  'lm741': 3,
+  'lm358': 3,
+  'tl081': 3,
+  'railToRailOpAmp': 3,
+  'comparator': 3,
+  'schmittTrigger': 3,
+  'coupledInductors': 4,
+  'transformer': 4,
+  'relay': 4,
+  'spdtSwitch': 3,
+  'analogSwitch': 3,
+  'voltageControlledSwitch': 3,
+  'currentControlledSwitch': 3,
+  'dpdtSwitch': 6,
+  'timer555': 5,
+  'voltageRegulator': 3,
+  'adjustableVoltageRegulator': 3,
+  'differentialAmplifier': 3,
+  'instrumentationAmplifier': 3,
+  'currentMirror': 3,
+  'activeLowPassFilter': 3,
+  'activeHighPassFilter': 3,
+  'bandPassFilter': 3,
+  'bandStopFilter': 3,
+  'integrator': 3,
+  'differentiator': 3,
+  'sampleAndHold': 3,
+  'phaseLockedLoop': 4,
+  'voltageReference': 2,
+  'oscillator': 2,
+  'rectifier': 2,
+  'clipper': 2,
+  'clamper': 2,
+  'peakDetector': 2,
+  'chargePump': 2,
+  'electromagneticCoil': 2,
+  'solenoid': 2,
+  'dcMotor': 2,
+  'acMotor': 2,
+  'generator': 2,
+  'magneticCore': 2,
+  'saturableReactor': 2,
+  'electromagneticActuator': 2,
+  'spstSwitch': 2,
+  'fuse': 2,
+  'circuitBreaker': 2,
+  'battery': 2,
+  'photovoltaic': 2,
+  'electrochemicalCell': 2,
+};
+
 class LoadCircuitCmd implements EngineCommand {
+  final int requestId;
   final int nodeCount;
   final List<ComponentSpec> components;
   final double dt; // internal integration timestep, seconds
-  LoadCircuitCmd(this.nodeCount, this.components, {this.dt = 1e-5});
+  /// Preserve stored energy for ordinary topology rebuilds, not explicit reset.
+  final bool preserveTransientState;
+  LoadCircuitCmd(
+    this.nodeCount,
+    this.components, {
+    this.dt = 1e-5,
+    this.requestId = 0,
+    this.preserveTransientState = true,
+  });
 }
 
 /// Live-adjust one component's value (e.g. a potentiometer drag).
@@ -106,9 +213,37 @@ class EngineErrorEvent implements EngineEvent {
 
 class EngineStoppedEvent implements EngineEvent {}
 
+/// Result of one LoadCircuitCmd. A failed load does not replace the worker's
+/// previous valid circuit, but callers must not resume that old circuit as if
+/// the requested replacement had succeeded.
+class CircuitLoadResultEvent implements EngineEvent {
+  final int requestId;
+  final bool succeeded;
+  final String? error;
+  const CircuitLoadResultEvent(this.requestId, this.succeeded, {this.error});
+}
+
 // =====================================================================
 // Worker side -- everything below this line runs INSIDE the isolate.
 // =====================================================================
+
+class _TransientElementState {
+  final double? capacitorVoltage;
+  final double? capacitorCurrent;
+  final double? inductorCurrent;
+
+  const _TransientElementState.capacitor({
+    required double voltage,
+    required double current,
+  }) : capacitorVoltage = voltage,
+       capacitorCurrent = current,
+       inductorCurrent = null;
+
+  const _TransientElementState.inductor({required double current})
+    : capacitorVoltage = null,
+      capacitorCurrent = null,
+      inductorCurrent = current;
+}
 
 class _EngineState {
   Circuit? circuit;
@@ -153,16 +288,16 @@ void _requirePositiveParameter(ComponentSpec spec, String parameter) {
 }
 
 bool _readBooleanFlag(ComponentSpec spec, String parameter) {
-  final value = spec.params[parameter] ?? 0;
-
-  if (value is! num || !value.isFinite || (value != 0 && value != 1)) {
-    throw ArgumentError(
-      '${spec.type} (${spec.label}) requires "$parameter" '
-      'to be 0 or 1.',
-    );
+  final value = spec.params[parameter];
+  if (value == null) return false;
+  if (value is bool) return value;
+  if (value is num && value.isFinite && (value == 0 || value == 1)) {
+    return value == 1;
   }
-
-  return value == 1;
+  throw ArgumentError(
+    '${spec.type} (${spec.label}) requires "$parameter" '
+    'to be a boolean or numeric 0/1.',
+  );
 }
 
 int _readIntegerParameter(ComponentSpec spec, String parameter) {
@@ -216,42 +351,7 @@ Element _buildElement(
 ) {
   final n = spec.nodes;
   final p = spec.params;
-  final expectedNodes = switch (spec.type) {
-    'resistor' || 'variableResistor' || 'ntc' || 'ptc' || 'ldr' || 'varistor' || 'crystal' ||
-    'currentSource' ||
-    'voltageSource' ||
-    'acVoltageSource' || 'acCurrentSource' ||
-    'pulseVoltageSource' || 'pulseCurrentSource' ||
-    'squareWaveVoltageSource' || 'squareWaveCurrentSource' ||
-    'triangleWaveSource' || 'sawtoothWaveSource' ||
-    'sinusoidalVoltageSource' || 'sinusoidalCurrentSource' ||
-    'capacitor' ||
-    'inductor' ||
-    'diode' || 'led' || 'zener' || 'schottky' || 'photodiode' || 'tvs' || 'tunnel' || 'diac' => 2,
-    'triac' => 3,
-    'vcvs' || 'vccs' => 4,
-    'cccs' || 'ccvs' => 2,
-    'bjt' || 'mosfet' || 'jfet' || 'igbt' || 'phototransistor' ||
-    'depletionMosfet' || 'enhancementMosfet' || 'potentiometer' ||
-    'idealOpAmp' || 'nonIdealOpAmp' || 'lm741' || 'lm358' || 'tl081' ||
-    'railToRailOpAmp' || 'comparator' || 'schmittTrigger' => 3,
-    'coupledInductors' => 4, 'transformer' => 4,
-    'relay' => 4,
-    'spdtSwitch' || 'analogSwitch' || 'voltageControlledSwitch' || 'currentControlledSwitch' => 3,
-    'dpdtSwitch' => 6,
-    'timer555' => 5,
-    'voltageRegulator' || 'adjustableVoltageRegulator' ||
-    'differentialAmplifier' || 'instrumentationAmplifier' || 'currentMirror' ||
-    'activeLowPassFilter' || 'activeHighPassFilter' || 'bandPassFilter' ||
-    'bandStopFilter' || 'integrator' || 'differentiator' || 'sampleAndHold' => 3,
-    'phaseLockedLoop' => 4,
-    'voltageReference' || 'oscillator' || 'rectifier' || 'clipper' || 'clamper' ||
-    'peakDetector' || 'chargePump' => 2,
-    'electromagneticCoil' || 'solenoid' || 'dcMotor' || 'acMotor' || 'generator' ||
-    'magneticCore' || 'saturableReactor' || 'electromagneticActuator' ||
-    'spstSwitch' || 'fuse' || 'circuitBreaker' || 'battery' || 'photovoltaic' || 'electrochemicalCell' => 2,
-    _ => null,
-  };
+  final expectedNodes = engineTerminalCounts[spec.type];
 
   if (expectedNodes != null) {
     _validateNodeCount(spec, expectedNodes);
@@ -272,28 +372,91 @@ Element _buildElement(
         p['position']!.toDouble(),
       );
     case 'variableResistor':
-      _requirePositiveParameter(spec,'maxOhms'); _requireFiniteParameter(spec,'position');
-      return c.addVariableResistor(n[0],n[1],p['maxOhms']!.toDouble(),p['position']!.toDouble());
+      _requirePositiveParameter(spec, 'maxOhms');
+      _requireFiniteParameter(spec, 'position');
+      return c.addVariableResistor(
+        n[0],
+        n[1],
+        p['maxOhms']!.toDouble(),
+        p['position']!.toDouble(),
+      );
     case 'ntc':
-      _requirePositiveParameter(spec,'r0'); _requirePositiveParameter(spec,'beta'); _requirePositiveParameter(spec,'temperatureK');
-      return c.addNTCThermistor(n[0],n[1],p['r0']!.toDouble(),p['beta']!.toDouble(),p['temperatureK']!.toDouble(),referenceTemperature:(p['referenceTemperatureK']??298.15).toDouble());
+      _requirePositiveParameter(spec, 'r0');
+      _requirePositiveParameter(spec, 'beta');
+      _requirePositiveParameter(spec, 'temperatureK');
+      return c.addNTCThermistor(
+        n[0],
+        n[1],
+        p['r0']!.toDouble(),
+        p['beta']!.toDouble(),
+        p['temperatureK']!.toDouble(),
+        referenceTemperature: (p['referenceTemperatureK'] ?? 298.15).toDouble(),
+      );
     case 'ptc':
-      _requirePositiveParameter(spec,'r0'); _requirePositiveParameter(spec,'alpha'); _requirePositiveParameter(spec,'temperatureK');
-      return c.addPTCThermistor(n[0],n[1],p['r0']!.toDouble(),p['alpha']!.toDouble(),p['temperatureK']!.toDouble(),referenceTemperature:(p['referenceTemperatureK']??298.15).toDouble());
+      _requirePositiveParameter(spec, 'r0');
+      _requirePositiveParameter(spec, 'alpha');
+      _requirePositiveParameter(spec, 'temperatureK');
+      return c.addPTCThermistor(
+        n[0],
+        n[1],
+        p['r0']!.toDouble(),
+        p['alpha']!.toDouble(),
+        p['temperatureK']!.toDouble(),
+        referenceTemperature: (p['referenceTemperatureK'] ?? 298.15).toDouble(),
+      );
     case 'ldr':
-      _requirePositiveParameter(spec,'referenceOhms'); _requirePositiveParameter(spec,'lux');
-      return c.addPhotoresistor(n[0],n[1],p['referenceOhms']!.toDouble(),p['lux']!.toDouble(),referenceLux:(p['referenceLux']??10.0).toDouble(),gamma:(p['gamma']??0.7).toDouble());
+      _requirePositiveParameter(spec, 'referenceOhms');
+      _requirePositiveParameter(spec, 'lux');
+      return c.addPhotoresistor(
+        n[0],
+        n[1],
+        p['referenceOhms']!.toDouble(),
+        p['lux']!.toDouble(),
+        referenceLux: (p['referenceLux'] ?? 10.0).toDouble(),
+        gamma: (p['gamma'] ?? 0.7).toDouble(),
+      );
     case 'varistor':
-      return c.addVaristor(n[0],n[1],referenceVoltage:(p['referenceVoltage']??100.0).toDouble(),referenceCurrent:(p['referenceCurrent']??1e-3).toDouble(),alpha:(p['alpha']??5.0).toDouble());
+      return c.addVaristor(
+        n[0],
+        n[1],
+        referenceVoltage: (p['referenceVoltage'] ?? 100.0).toDouble(),
+        referenceCurrent: (p['referenceCurrent'] ?? 1e-3).toDouble(),
+        alpha: (p['alpha'] ?? 5.0).toDouble(),
+      );
     case 'crystal':
-      _requirePositiveParameter(spec,'motionalResistance'); _requirePositiveParameter(spec,'motionalInductance'); _requirePositiveParameter(spec,'motionalCapacitance');
-      return c.addCrystalResonator(n[0],n[1],motionalResistance:p['motionalResistance']!.toDouble(),motionalInductance:p['motionalInductance']!.toDouble(),motionalCapacitance:p['motionalCapacitance']!.toDouble(),shuntCapacitance:(p['shuntCapacitance']??1e-12).toDouble());
+      _requirePositiveParameter(spec, 'motionalResistance');
+      _requirePositiveParameter(spec, 'motionalInductance');
+      _requirePositiveParameter(spec, 'motionalCapacitance');
+      return c.addCrystalResonator(
+        n[0],
+        n[1],
+        motionalResistance: p['motionalResistance']!.toDouble(),
+        motionalInductance: p['motionalInductance']!.toDouble(),
+        motionalCapacitance: p['motionalCapacitance']!.toDouble(),
+        shuntCapacitance: (p['shuntCapacitance'] ?? 1e-12).toDouble(),
+      );
     case 'coupledInductors':
-      _requirePositiveParameter(spec,'l1'); _requirePositiveParameter(spec,'l2'); _requireFiniteParameter(spec,'coupling');
-      return c.addCoupledInductors(n[0],n[1],n[2],n[3],p['l1']!.toDouble(),p['l2']!.toDouble(),p['coupling']!.toDouble());
+      _requirePositiveParameter(spec, 'l1');
+      _requirePositiveParameter(spec, 'l2');
+      _requireFiniteParameter(spec, 'coupling');
+      return c.addCoupledInductors(
+        n[0],
+        n[1],
+        n[2],
+        n[3],
+        p['l1']!.toDouble(),
+        p['l2']!.toDouble(),
+        p['coupling']!.toDouble(),
+      );
     case 'transformer':
-      _requirePositiveParameter(spec,'turnsRatio');
-      return c.addTransformer(n[0],n[1],n[2],n[3],p['turnsRatio']!.toDouble());
+      _requirePositiveParameter(spec, 'turnsRatio');
+      return c.addTransformer(
+        n[0],
+        n[1],
+        n[2],
+        n[3],
+        p['turnsRatio']!.toDouble(),
+      );
     case 'currentSource':
       _requireFiniteParameter(spec, 'amps');
       return c.addCurrentSource(n[0], n[1], p['amps']!.toDouble());
@@ -303,39 +466,125 @@ Element _buildElement(
     case 'acVoltageSource':
       _requireFiniteParameter(spec, 'rmsVolts');
       _requirePositiveParameter(spec, 'frequencyHz');
-      return c.addACVoltageSource(n[0], n[1], p['rmsVolts']!.toDouble(), p['frequencyHz']!.toDouble(), phaseRadians: (p['phaseRadians'] ?? 0.0).toDouble(), offset: (p['offset'] ?? 0.0).toDouble());
+      return c.addACVoltageSource(
+        n[0],
+        n[1],
+        p['rmsVolts']!.toDouble(),
+        p['frequencyHz']!.toDouble(),
+        phaseRadians: (p['phaseRadians'] ?? 0.0).toDouble(),
+        offset: (p['offset'] ?? 0.0).toDouble(),
+      );
     case 'acCurrentSource':
       _requireFiniteParameter(spec, 'rmsAmps');
       _requirePositiveParameter(spec, 'frequencyHz');
-      return c.addACCurrentSource(n[0], n[1], p['rmsAmps']!.toDouble(), p['frequencyHz']!.toDouble(), phaseRadians: (p['phaseRadians'] ?? 0.0).toDouble(), offset: (p['offset'] ?? 0.0).toDouble());
+      return c.addACCurrentSource(
+        n[0],
+        n[1],
+        p['rmsAmps']!.toDouble(),
+        p['frequencyHz']!.toDouble(),
+        phaseRadians: (p['phaseRadians'] ?? 0.0).toDouble(),
+        offset: (p['offset'] ?? 0.0).toDouble(),
+      );
     case 'sinusoidalVoltageSource':
       _requireFiniteParameter(spec, 'amplitude');
       _requirePositiveParameter(spec, 'frequencyHz');
-      return c.addSinusoidalVoltageSource(n[0], n[1], p['amplitude']!.toDouble(), p['frequencyHz']!.toDouble(), phaseRadians: (p['phaseRadians'] ?? 0.0).toDouble(), offset: (p['offset'] ?? 0.0).toDouble());
+      return c.addSinusoidalVoltageSource(
+        n[0],
+        n[1],
+        p['amplitude']!.toDouble(),
+        p['frequencyHz']!.toDouble(),
+        phaseRadians: (p['phaseRadians'] ?? 0.0).toDouble(),
+        offset: (p['offset'] ?? 0.0).toDouble(),
+      );
     case 'sinusoidalCurrentSource':
       _requireFiniteParameter(spec, 'amplitude');
       _requirePositiveParameter(spec, 'frequencyHz');
-      return c.addSinusoidalCurrentSource(n[0], n[1], p['amplitude']!.toDouble(), p['frequencyHz']!.toDouble(), phaseRadians: (p['phaseRadians'] ?? 0.0).toDouble(), offset: (p['offset'] ?? 0.0).toDouble());
+      return c.addSinusoidalCurrentSource(
+        n[0],
+        n[1],
+        p['amplitude']!.toDouble(),
+        p['frequencyHz']!.toDouble(),
+        phaseRadians: (p['phaseRadians'] ?? 0.0).toDouble(),
+        offset: (p['offset'] ?? 0.0).toDouble(),
+      );
     case 'pulseVoltageSource':
-      _requireFiniteParameter(spec, 'low'); _requireFiniteParameter(spec, 'high');
-      _requirePositiveParameter(spec, 'period'); _requirePositiveParameter(spec, 'pulseWidth');
-      return c.addPulseVoltageSource(n[0], n[1], low: p['low']!.toDouble(), high: p['high']!.toDouble(), period: p['period']!.toDouble(), pulseWidth: p['pulseWidth']!.toDouble(), delay: (p['delay'] ?? 0.0).toDouble(), riseTime: (p['riseTime'] ?? 0.0).toDouble(), fallTime: (p['fallTime'] ?? 0.0).toDouble());
+      _requireFiniteParameter(spec, 'low');
+      _requireFiniteParameter(spec, 'high');
+      _requirePositiveParameter(spec, 'period');
+      _requirePositiveParameter(spec, 'pulseWidth');
+      return c.addPulseVoltageSource(
+        n[0],
+        n[1],
+        low: p['low']!.toDouble(),
+        high: p['high']!.toDouble(),
+        period: p['period']!.toDouble(),
+        pulseWidth: p['pulseWidth']!.toDouble(),
+        delay: (p['delay'] ?? 0.0).toDouble(),
+        riseTime: (p['riseTime'] ?? 0.0).toDouble(),
+        fallTime: (p['fallTime'] ?? 0.0).toDouble(),
+      );
     case 'pulseCurrentSource':
-      _requireFiniteParameter(spec, 'low'); _requireFiniteParameter(spec, 'high');
-      _requirePositiveParameter(spec, 'period'); _requirePositiveParameter(spec, 'pulseWidth');
-      return c.addPulseCurrentSource(n[0], n[1], low: p['low']!.toDouble(), high: p['high']!.toDouble(), period: p['period']!.toDouble(), pulseWidth: p['pulseWidth']!.toDouble(), delay: (p['delay'] ?? 0.0).toDouble(), riseTime: (p['riseTime'] ?? 0.0).toDouble(), fallTime: (p['fallTime'] ?? 0.0).toDouble());
+      _requireFiniteParameter(spec, 'low');
+      _requireFiniteParameter(spec, 'high');
+      _requirePositiveParameter(spec, 'period');
+      _requirePositiveParameter(spec, 'pulseWidth');
+      return c.addPulseCurrentSource(
+        n[0],
+        n[1],
+        low: p['low']!.toDouble(),
+        high: p['high']!.toDouble(),
+        period: p['period']!.toDouble(),
+        pulseWidth: p['pulseWidth']!.toDouble(),
+        delay: (p['delay'] ?? 0.0).toDouble(),
+        riseTime: (p['riseTime'] ?? 0.0).toDouble(),
+        fallTime: (p['fallTime'] ?? 0.0).toDouble(),
+      );
     case 'squareWaveVoltageSource':
-      _requireFiniteParameter(spec, 'amplitude'); _requirePositiveParameter(spec, 'frequencyHz');
-      return c.addSquareWaveVoltageSource(n[0], n[1], p['amplitude']!.toDouble(), p['frequencyHz']!.toDouble(), offset: (p['offset'] ?? 0.0).toDouble(), dutyCycle: (p['dutyCycle'] ?? 0.5).toDouble(), phaseRadians: (p['phaseRadians'] ?? 0.0).toDouble());
+      _requireFiniteParameter(spec, 'amplitude');
+      _requirePositiveParameter(spec, 'frequencyHz');
+      return c.addSquareWaveVoltageSource(
+        n[0],
+        n[1],
+        p['amplitude']!.toDouble(),
+        p['frequencyHz']!.toDouble(),
+        offset: (p['offset'] ?? 0.0).toDouble(),
+        dutyCycle: (p['dutyCycle'] ?? 0.5).toDouble(),
+        phaseRadians: (p['phaseRadians'] ?? 0.0).toDouble(),
+      );
     case 'squareWaveCurrentSource':
-      _requireFiniteParameter(spec, 'amplitude'); _requirePositiveParameter(spec, 'frequencyHz');
-      return c.addSquareWaveCurrentSource(n[0], n[1], p['amplitude']!.toDouble(), p['frequencyHz']!.toDouble(), offset: (p['offset'] ?? 0.0).toDouble(), dutyCycle: (p['dutyCycle'] ?? 0.5).toDouble(), phaseRadians: (p['phaseRadians'] ?? 0.0).toDouble());
+      _requireFiniteParameter(spec, 'amplitude');
+      _requirePositiveParameter(spec, 'frequencyHz');
+      return c.addSquareWaveCurrentSource(
+        n[0],
+        n[1],
+        p['amplitude']!.toDouble(),
+        p['frequencyHz']!.toDouble(),
+        offset: (p['offset'] ?? 0.0).toDouble(),
+        dutyCycle: (p['dutyCycle'] ?? 0.5).toDouble(),
+        phaseRadians: (p['phaseRadians'] ?? 0.0).toDouble(),
+      );
     case 'triangleWaveSource':
-      _requireFiniteParameter(spec, 'amplitude'); _requirePositiveParameter(spec, 'frequencyHz');
-      return c.addTriangleWaveSource(n[0], n[1], p['amplitude']!.toDouble(), p['frequencyHz']!.toDouble(), offset: (p['offset'] ?? 0.0).toDouble(), phaseRadians: (p['phaseRadians'] ?? 0.0).toDouble());
+      _requireFiniteParameter(spec, 'amplitude');
+      _requirePositiveParameter(spec, 'frequencyHz');
+      return c.addTriangleWaveSource(
+        n[0],
+        n[1],
+        p['amplitude']!.toDouble(),
+        p['frequencyHz']!.toDouble(),
+        offset: (p['offset'] ?? 0.0).toDouble(),
+        phaseRadians: (p['phaseRadians'] ?? 0.0).toDouble(),
+      );
     case 'sawtoothWaveSource':
-      _requireFiniteParameter(spec, 'amplitude'); _requirePositiveParameter(spec, 'frequencyHz');
-      return c.addSawtoothWaveSource(n[0], n[1], p['amplitude']!.toDouble(), p['frequencyHz']!.toDouble(), offset: (p['offset'] ?? 0.0).toDouble(), phaseRadians: (p['phaseRadians'] ?? 0.0).toDouble());
+      _requireFiniteParameter(spec, 'amplitude');
+      _requirePositiveParameter(spec, 'frequencyHz');
+      return c.addSawtoothWaveSource(
+        n[0],
+        n[1],
+        p['amplitude']!.toDouble(),
+        p['frequencyHz']!.toDouble(),
+        offset: (p['offset'] ?? 0.0).toDouble(),
+        phaseRadians: (p['phaseRadians'] ?? 0.0).toDouble(),
+      );
     case 'vcvs':
       _requireFiniteParameter(spec, 'gain');
       return c.addVCVS(n[0], n[1], n[2], n[3], p['gain']!.toDouble());
@@ -370,93 +619,190 @@ Element _buildElement(
 
     case 'idealOpAmp':
       _validateNodeCount(spec, 3);
-      for (final key in ['openLoopGain', 'inputResistance', 'outputResistance']) { if (p.containsKey(key)) _requirePositiveParameter(spec, key); }
-      for (final key in ['outputLow', 'outputHigh', 'offsetVoltage']) { if (p.containsKey(key)) _requireFiniteParameter(spec, key); }
-      return c.addIdealOpAmp(n[0], n[1], n[2],
+      for (final key in [
+        'openLoopGain',
+        'inputResistance',
+        'outputResistance',
+      ]) {
+        if (p.containsKey(key)) _requirePositiveParameter(spec, key);
+      }
+      for (final key in ['outputLow', 'outputHigh', 'offsetVoltage']) {
+        if (p.containsKey(key)) _requireFiniteParameter(spec, key);
+      }
+      return c.addIdealOpAmp(
+        n[0],
+        n[1],
+        n[2],
         openLoopGain: (p['openLoopGain'] ?? 1e6).toDouble(),
         inputResistance: (p['inputResistance'] ?? 1e12).toDouble(),
         outputResistance: (p['outputResistance'] ?? 1e-3).toDouble(),
         outputLow: (p['outputLow'] ?? -15.0).toDouble(),
         outputHigh: (p['outputHigh'] ?? 15.0).toDouble(),
-        offsetVoltage: (p['offsetVoltage'] ?? 0.0).toDouble());
+        offsetVoltage: (p['offsetVoltage'] ?? 0.0).toDouble(),
+      );
     case 'nonIdealOpAmp':
       _validateNodeCount(spec, 3);
-      for (final key in ['openLoopGain', 'inputResistance', 'outputResistance']) { if (p.containsKey(key)) _requirePositiveParameter(spec, key); }
-      for (final key in ['outputLow', 'outputHigh', 'offsetVoltage']) { if (p.containsKey(key)) _requireFiniteParameter(spec, key); }
-      return c.addNonIdealOpAmp(n[0], n[1], n[2],
+      for (final key in [
+        'openLoopGain',
+        'inputResistance',
+        'outputResistance',
+      ]) {
+        if (p.containsKey(key)) _requirePositiveParameter(spec, key);
+      }
+      for (final key in ['outputLow', 'outputHigh', 'offsetVoltage']) {
+        if (p.containsKey(key)) _requireFiniteParameter(spec, key);
+      }
+      return c.addNonIdealOpAmp(
+        n[0],
+        n[1],
+        n[2],
         openLoopGain: (p['openLoopGain'] ?? 100000.0).toDouble(),
         inputResistance: (p['inputResistance'] ?? 2e6).toDouble(),
         outputResistance: (p['outputResistance'] ?? 75.0).toDouble(),
         outputLow: (p['outputLow'] ?? -12.0).toDouble(),
         outputHigh: (p['outputHigh'] ?? 12.0).toDouble(),
-        offsetVoltage: (p['offsetVoltage'] ?? 0.0).toDouble());
+        offsetVoltage: (p['offsetVoltage'] ?? 0.0).toDouble(),
+      );
     case 'lm741':
       _validateNodeCount(spec, 3);
-      for (final key in ['openLoopGain', 'inputResistance', 'outputResistance']) { if (p.containsKey(key)) _requirePositiveParameter(spec, key); }
-      for (final key in ['outputLow', 'outputHigh', 'offsetVoltage']) { if (p.containsKey(key)) _requireFiniteParameter(spec, key); }
-      return c.addLM741(n[0], n[1], n[2],
+      for (final key in [
+        'openLoopGain',
+        'inputResistance',
+        'outputResistance',
+      ]) {
+        if (p.containsKey(key)) _requirePositiveParameter(spec, key);
+      }
+      for (final key in ['outputLow', 'outputHigh', 'offsetVoltage']) {
+        if (p.containsKey(key)) _requireFiniteParameter(spec, key);
+      }
+      return c.addLM741(
+        n[0],
+        n[1],
+        n[2],
         openLoopGain: (p['openLoopGain'] ?? 200000.0).toDouble(),
         inputResistance: (p['inputResistance'] ?? 2e6).toDouble(),
         outputResistance: (p['outputResistance'] ?? 75.0).toDouble(),
         outputLow: (p['outputLow'] ?? -13.0).toDouble(),
         outputHigh: (p['outputHigh'] ?? 13.0).toDouble(),
-        offsetVoltage: (p['offsetVoltage'] ?? 0.0).toDouble());
+        offsetVoltage: (p['offsetVoltage'] ?? 0.0).toDouble(),
+      );
     case 'lm358':
       _validateNodeCount(spec, 3);
-      for (final key in ['openLoopGain', 'inputResistance', 'outputResistance']) { if (p.containsKey(key)) _requirePositiveParameter(spec, key); }
-      for (final key in ['outputLow', 'outputHigh', 'offsetVoltage']) { if (p.containsKey(key)) _requireFiniteParameter(spec, key); }
-      return c.addLM358(n[0], n[1], n[2],
+      for (final key in [
+        'openLoopGain',
+        'inputResistance',
+        'outputResistance',
+      ]) {
+        if (p.containsKey(key)) _requirePositiveParameter(spec, key);
+      }
+      for (final key in ['outputLow', 'outputHigh', 'offsetVoltage']) {
+        if (p.containsKey(key)) _requireFiniteParameter(spec, key);
+      }
+      return c.addLM358(
+        n[0],
+        n[1],
+        n[2],
         openLoopGain: (p['openLoopGain'] ?? 100000.0).toDouble(),
         inputResistance: (p['inputResistance'] ?? 2e6).toDouble(),
         outputResistance: (p['outputResistance'] ?? 50.0).toDouble(),
         outputLow: (p['outputLow'] ?? 0.0).toDouble(),
         outputHigh: (p['outputHigh'] ?? 28.0).toDouble(),
-        offsetVoltage: (p['offsetVoltage'] ?? 0.0).toDouble());
+        offsetVoltage: (p['offsetVoltage'] ?? 0.0).toDouble(),
+      );
     case 'tl081':
       _validateNodeCount(spec, 3);
-      for (final key in ['openLoopGain', 'inputResistance', 'outputResistance']) { if (p.containsKey(key)) _requirePositiveParameter(spec, key); }
-      for (final key in ['outputLow', 'outputHigh', 'offsetVoltage']) { if (p.containsKey(key)) _requireFiniteParameter(spec, key); }
-      return c.addTL081(n[0], n[1], n[2],
+      for (final key in [
+        'openLoopGain',
+        'inputResistance',
+        'outputResistance',
+      ]) {
+        if (p.containsKey(key)) _requirePositiveParameter(spec, key);
+      }
+      for (final key in ['outputLow', 'outputHigh', 'offsetVoltage']) {
+        if (p.containsKey(key)) _requireFiniteParameter(spec, key);
+      }
+      return c.addTL081(
+        n[0],
+        n[1],
+        n[2],
         openLoopGain: (p['openLoopGain'] ?? 200000.0).toDouble(),
         inputResistance: (p['inputResistance'] ?? 1e12).toDouble(),
         outputResistance: (p['outputResistance'] ?? 100.0).toDouble(),
         outputLow: (p['outputLow'] ?? -13.5).toDouble(),
         outputHigh: (p['outputHigh'] ?? 13.5).toDouble(),
-        offsetVoltage: (p['offsetVoltage'] ?? 0.0).toDouble());
+        offsetVoltage: (p['offsetVoltage'] ?? 0.0).toDouble(),
+      );
     case 'railToRailOpAmp':
       _validateNodeCount(spec, 3);
-      for (final key in ['openLoopGain', 'inputResistance', 'outputResistance']) { if (p.containsKey(key)) _requirePositiveParameter(spec, key); }
-      for (final key in ['outputLow', 'outputHigh', 'offsetVoltage']) { if (p.containsKey(key)) _requireFiniteParameter(spec, key); }
-      return c.addRailToRailOpAmp(n[0], n[1], n[2],
+      for (final key in [
+        'openLoopGain',
+        'inputResistance',
+        'outputResistance',
+      ]) {
+        if (p.containsKey(key)) _requirePositiveParameter(spec, key);
+      }
+      for (final key in ['outputLow', 'outputHigh', 'offsetVoltage']) {
+        if (p.containsKey(key)) _requireFiniteParameter(spec, key);
+      }
+      return c.addRailToRailOpAmp(
+        n[0],
+        n[1],
+        n[2],
         openLoopGain: (p['openLoopGain'] ?? 100000.0).toDouble(),
         inputResistance: (p['inputResistance'] ?? 10e6).toDouble(),
         outputResistance: (p['outputResistance'] ?? 20.0).toDouble(),
         outputLow: (p['outputLow'] ?? 0.0).toDouble(),
         outputHigh: (p['outputHigh'] ?? 5.0).toDouble(),
-        offsetVoltage: (p['offsetVoltage'] ?? 0.0).toDouble());
+        offsetVoltage: (p['offsetVoltage'] ?? 0.0).toDouble(),
+      );
     case 'comparator':
       _validateNodeCount(spec, 3);
-      for (final key in ['openLoopGain', 'inputResistance', 'outputResistance']) { if (p.containsKey(key)) _requirePositiveParameter(spec, key); }
-      for (final key in ['outputLow', 'outputHigh', 'offsetVoltage']) { if (p.containsKey(key)) _requireFiniteParameter(spec, key); }
-      return c.addGeneralPurposeComparator(n[0], n[1], n[2],
+      for (final key in [
+        'openLoopGain',
+        'inputResistance',
+        'outputResistance',
+      ]) {
+        if (p.containsKey(key)) _requirePositiveParameter(spec, key);
+      }
+      for (final key in ['outputLow', 'outputHigh', 'offsetVoltage']) {
+        if (p.containsKey(key)) _requireFiniteParameter(spec, key);
+      }
+      return c.addGeneralPurposeComparator(
+        n[0],
+        n[1],
+        n[2],
         openLoopGain: (p['openLoopGain'] ?? 1e6).toDouble(),
         inputResistance: (p['inputResistance'] ?? 1e9).toDouble(),
         outputResistance: (p['outputResistance'] ?? 50.0).toDouble(),
         outputLow: (p['outputLow'] ?? 0.0).toDouble(),
         outputHigh: (p['outputHigh'] ?? 5.0).toDouble(),
-        offsetVoltage: (p['offsetVoltage'] ?? 0.0).toDouble());
+        offsetVoltage: (p['offsetVoltage'] ?? 0.0).toDouble(),
+      );
     case 'schmittTrigger':
       _validateNodeCount(spec, 3);
-      for (final key in ['inputResistance', 'outputResistance']) { if (p.containsKey(key)) _requirePositiveParameter(spec, key); }
-      for (final key in ['upperThreshold', 'lowerThreshold', 'outputLow', 'outputHigh']) { if (p.containsKey(key)) _requireFiniteParameter(spec, key); }
+      for (final key in ['inputResistance', 'outputResistance']) {
+        if (p.containsKey(key)) _requirePositiveParameter(spec, key);
+      }
+      for (final key in [
+        'upperThreshold',
+        'lowerThreshold',
+        'outputLow',
+        'outputHigh',
+      ]) {
+        if (p.containsKey(key)) _requireFiniteParameter(spec, key);
+      }
 
-      return c.addSchmittTrigger(n[0], n[1], n[2],
+      return c.addSchmittTrigger(
+        n[0],
+        n[1],
+        n[2],
         upperThreshold: (p['upperThreshold'] ?? 0.1).toDouble(),
         lowerThreshold: (p['lowerThreshold'] ?? -0.1).toDouble(),
         inputResistance: (p['inputResistance'] ?? 1e9).toDouble(),
         outputResistance: (p['outputResistance'] ?? 50.0).toDouble(),
         outputLow: (p['outputLow'] ?? 0.0).toDouble(),
-        outputHigh: (p['outputHigh'] ?? 5.0).toDouble());
+        outputHigh: (p['outputHigh'] ?? 5.0).toDouble(),
+      );
 
     case 'capacitor':
       _requirePositiveParameter(spec, 'farads');
@@ -516,26 +862,64 @@ Element _buildElement(
         breakdownVoltage: p['breakdownVoltage']!.toDouble(),
       );
     case 'schottky':
-      if (p.containsKey('Is')) _requirePositiveParameter(spec,'Is');
-      if (p.containsKey('n')) _requirePositiveParameter(spec,'n');
-      return c.addSchottkyDiode(n[0],n[1],Is:(p['Is']??2e-8).toDouble(),n:(p['n']??1.05).toDouble());
+      if (p.containsKey('Is')) _requirePositiveParameter(spec, 'Is');
+      if (p.containsKey('n')) _requirePositiveParameter(spec, 'n');
+      return c.addSchottkyDiode(
+        n[0],
+        n[1],
+        Is: (p['Is'] ?? 2e-8).toDouble(),
+        n: (p['n'] ?? 1.05).toDouble(),
+      );
     case 'photodiode':
-      _requirePositiveParameter(spec,'Is'); _requirePositiveParameter(spec,'n');
-      _requireFiniteParameter(spec,'photocurrent');
-      if (p['photocurrent'] < 0) throw ArgumentError('Photodiode photocurrent must be non-negative.');
-      return c.addPhotodiode(n[0],n[1],Is:p['Is'].toDouble(),n:p['n'].toDouble(),photocurrent:p['photocurrent'].toDouble());
+      _requirePositiveParameter(spec, 'Is');
+      _requirePositiveParameter(spec, 'n');
+      _requireFiniteParameter(spec, 'photocurrent');
+      if (p['photocurrent'] < 0)
+        throw ArgumentError('Photodiode photocurrent must be non-negative.');
+      return c.addPhotodiode(
+        n[0],
+        n[1],
+        Is: p['Is'].toDouble(),
+        n: p['n'].toDouble(),
+        photocurrent: p['photocurrent'].toDouble(),
+      );
     case 'tvs':
-      _requirePositiveParameter(spec,'breakdownVoltage');
-      return c.addTVSDiode(n[0],n[1],breakdownVoltage:p['breakdownVoltage'].toDouble());
+      _requirePositiveParameter(spec, 'breakdownVoltage');
+      return c.addTVSDiode(
+        n[0],
+        n[1],
+        breakdownVoltage: p['breakdownVoltage'].toDouble(),
+      );
     case 'tunnel':
-      _requirePositiveParameter(spec,'peakCurrent'); _requirePositiveParameter(spec,'peakVoltage'); _requirePositiveParameter(spec,'valleyConductance');
-      return c.addTunnelDiode(n[0],n[1],peakCurrent:p['peakCurrent'].toDouble(),peakVoltage:p['peakVoltage'].toDouble(),valleyConductance:p['valleyConductance'].toDouble());
+      _requirePositiveParameter(spec, 'peakCurrent');
+      _requirePositiveParameter(spec, 'peakVoltage');
+      _requirePositiveParameter(spec, 'valleyConductance');
+      return c.addTunnelDiode(
+        n[0],
+        n[1],
+        peakCurrent: p['peakCurrent'].toDouble(),
+        peakVoltage: p['peakVoltage'].toDouble(),
+        valleyConductance: p['valleyConductance'].toDouble(),
+      );
     case 'diac':
-      _requirePositiveParameter(spec,'breakoverVoltage');
-      return c.addDIAC(n[0],n[1],breakoverVoltage:p['breakoverVoltage'].toDouble());
+      _requirePositiveParameter(spec, 'breakoverVoltage');
+      return c.addDIAC(
+        n[0],
+        n[1],
+        breakoverVoltage: p['breakoverVoltage'].toDouble(),
+      );
     case 'triac':
-      _requirePositiveParameter(spec,'onConductance'); _requirePositiveParameter(spec,'offConductance'); _requirePositiveParameter(spec,'gateTriggerVoltage');
-      return c.addTRIAC(n[0],n[1],n[2],onConductance:p['onConductance'].toDouble(),offConductance:p['offConductance'].toDouble(),gateTriggerVoltage:p['gateTriggerVoltage'].toDouble());
+      _requirePositiveParameter(spec, 'onConductance');
+      _requirePositiveParameter(spec, 'offConductance');
+      _requirePositiveParameter(spec, 'gateTriggerVoltage');
+      return c.addTRIAC(
+        n[0],
+        n[1],
+        n[2],
+        onConductance: p['onConductance'].toDouble(),
+        offConductance: p['offConductance'].toDouble(),
+        gateTriggerVoltage: p['gateTriggerVoltage'].toDouble(),
+      );
     case 'bjt':
       if (p.containsKey('Is')) {
         _requirePositiveParameter(spec, 'Is');
@@ -584,39 +968,87 @@ Element _buildElement(
       _requirePositiveParameter(spec, 'idss');
       _requirePositiveParameter(spec, 'pinchOffVoltage');
       if (p.containsKey('lambda')) _requireFiniteParameter(spec, 'lambda');
-      if ((p['lambda'] ?? 0.0) < 0) throw ArgumentError('JFET lambda must be non-negative.');
-      return c.addJFET(n[0], n[1], n[2], idss: p['idss']!.toDouble(), pinchOffVoltage: p['pinchOffVoltage']!.toDouble(), isPchannel: _readBooleanFlag(spec, 'isPchannel'), lambda: (p['lambda'] ?? 0.0).toDouble());
+      if ((p['lambda'] ?? 0.0) < 0)
+        throw ArgumentError('JFET lambda must be non-negative.');
+      return c.addJFET(
+        n[0],
+        n[1],
+        n[2],
+        idss: p['idss']!.toDouble(),
+        pinchOffVoltage: p['pinchOffVoltage']!.toDouble(),
+        isPchannel: _readBooleanFlag(spec, 'isPchannel'),
+        lambda: (p['lambda'] ?? 0.0).toDouble(),
+      );
     case 'igbt':
       _requirePositiveParameter(spec, 'k');
       _requirePositiveParameter(spec, 'vth');
       if (p.containsKey('lambda')) _requireFiniteParameter(spec, 'lambda');
-      if ((p['lambda'] ?? 0.0) < 0) throw ArgumentError('IGBT lambda must be non-negative.');
-      return c.addIGBT(n[0], n[1], n[2], k: p['k']!.toDouble(), vth: p['vth']!.toDouble(), lambda: (p['lambda'] ?? 0.0).toDouble());
+      if ((p['lambda'] ?? 0.0) < 0)
+        throw ArgumentError('IGBT lambda must be non-negative.');
+      return c.addIGBT(
+        n[0],
+        n[1],
+        n[2],
+        k: p['k']!.toDouble(),
+        vth: p['vth']!.toDouble(),
+        lambda: (p['lambda'] ?? 0.0).toDouble(),
+      );
     case 'phototransistor':
       if (p.containsKey('Is')) _requirePositiveParameter(spec, 'Is');
       if (p.containsKey('BF')) _requirePositiveParameter(spec, 'BF');
       if (p.containsKey('BR')) _requirePositiveParameter(spec, 'BR');
       _requireFiniteParameter(spec, 'photocurrent');
-      if (p['photocurrent'] < 0) throw ArgumentError('Phototransistor photocurrent must be non-negative.');
-      return c.addPhototransistor(n[0], n[1], n[2], Is: (p['Is'] ?? 1e-14).toDouble(), BF: (p['BF'] ?? 100.0).toDouble(), BR: (p['BR'] ?? 4.0).toDouble(), isPnp: _readBooleanFlag(spec, 'isPnp'), photocurrent: p['photocurrent']!.toDouble());
+      if (p['photocurrent'] < 0)
+        throw ArgumentError(
+          'Phototransistor photocurrent must be non-negative.',
+        );
+      return c.addPhototransistor(
+        n[0],
+        n[1],
+        n[2],
+        Is: (p['Is'] ?? 1e-14).toDouble(),
+        BF: (p['BF'] ?? 100.0).toDouble(),
+        BR: (p['BR'] ?? 4.0).toDouble(),
+        isPnp: _readBooleanFlag(spec, 'isPnp'),
+        photocurrent: p['photocurrent']!.toDouble(),
+      );
     case 'depletionMosfet':
       _requirePositiveParameter(spec, 'k');
       _requirePositiveParameter(spec, 'thresholdMagnitude');
       if (p.containsKey('lambda')) _requireFiniteParameter(spec, 'lambda');
-      if ((p['lambda'] ?? 0.0) < 0) throw ArgumentError('Depletion MOSFET lambda must be non-negative.');
-      return c.addDepletionModeMOSFET(n[0], n[1], n[2], k: p['k']!.toDouble(), thresholdMagnitude: p['thresholdMagnitude']!.toDouble(), lambda: (p['lambda'] ?? 0.0).toDouble(), isPmos: _readBooleanFlag(spec, 'isPmos'));
+      if ((p['lambda'] ?? 0.0) < 0)
+        throw ArgumentError('Depletion MOSFET lambda must be non-negative.');
+      return c.addDepletionModeMOSFET(
+        n[0],
+        n[1],
+        n[2],
+        k: p['k']!.toDouble(),
+        thresholdMagnitude: p['thresholdMagnitude']!.toDouble(),
+        lambda: (p['lambda'] ?? 0.0).toDouble(),
+        isPmos: _readBooleanFlag(spec, 'isPmos'),
+      );
     case 'enhancementMosfet':
       _requirePositiveParameter(spec, 'k');
       _requirePositiveParameter(spec, 'thresholdMagnitude');
       if (p.containsKey('lambda')) _requireFiniteParameter(spec, 'lambda');
-      if ((p['lambda'] ?? 0.0) < 0) throw ArgumentError('Enhancement MOSFET lambda must be non-negative.');
-      return c.addEnhancementModeMOSFET(n[0], n[1], n[2], k: p['k']!.toDouble(), thresholdMagnitude: p['thresholdMagnitude']!.toDouble(), lambda: (p['lambda'] ?? 0.0).toDouble(), isPmos: _readBooleanFlag(spec, 'isPmos'));
+      if ((p['lambda'] ?? 0.0) < 0)
+        throw ArgumentError('Enhancement MOSFET lambda must be non-negative.');
+      return c.addEnhancementModeMOSFET(
+        n[0],
+        n[1],
+        n[2],
+        k: p['k']!.toDouble(),
+        thresholdMagnitude: p['thresholdMagnitude']!.toDouble(),
+        lambda: (p['lambda'] ?? 0.0).toDouble(),
+        isPmos: _readBooleanFlag(spec, 'isPmos'),
+      );
     // Category 7: electromechanical and magnetic equivalents.
     case 'relay':
       final coilR = _modelNumber(spec, 'coilResistance', 120.0);
       final contactR = _modelNumber(spec, 'contactResistance', 0.05);
       final openR = _modelNumber(spec, 'openResistance', 1e9);
-      if (coilR <= 0 || contactR <= 0 || openR <= 0) throw ArgumentError('Relay resistances must be positive.');
+      if (coilR <= 0 || contactR <= 0 || openR <= 0)
+        throw ArgumentError('Relay resistances must be positive.');
       return _network(c, n, 'relay (static contact state)', [
         NetworkBranch(0, 1, coilR),
         NetworkBranch(2, 3, _modelFlag(spec, 'closed') ? contactR : openR),
@@ -625,29 +1057,47 @@ Element _buildElement(
     case 'solenoid':
     case 'electromagneticActuator':
       final windingR = _modelNumber(spec, 'windingResistance', 20.0);
-      if (windingR <= 0) throw ArgumentError('windingResistance must be positive.');
+      if (windingR <= 0)
+        throw ArgumentError('windingResistance must be positive.');
       return _network(c, n, spec.type, [NetworkBranch(0, 1, windingR)]);
     case 'dcMotor':
       final r = _modelNumber(spec, 'armatureResistance', 2.0);
       final emf = _modelNumber(spec, 'backEmfVolts', 0.0);
       if (r <= 0) throw ArgumentError('armatureResistance must be positive.');
-      return _network(c, n, 'dc motor (fixed back-EMF equivalent)', [NetworkBranch(0, 1, r)],
-        injections: [NetworkInjection(1, 0, emf / r)]);
+      return _network(
+        c,
+        n,
+        'dc motor (fixed back-EMF equivalent)',
+        [NetworkBranch(0, 1, r)],
+        injections: [NetworkInjection(1, 0, emf / r)],
+      );
     case 'acMotor':
       final r = _modelNumber(spec, 'equivalentResistance', 20.0);
       if (r <= 0) throw ArgumentError('equivalentResistance must be positive.');
-      return _network(c, n, 'ac motor (resistive steady-state equivalent)', [NetworkBranch(0, 1, r)]);
+      return _network(c, n, 'ac motor (resistive steady-state equivalent)', [
+        NetworkBranch(0, 1, r),
+      ]);
     case 'generator':
       final r = _modelNumber(spec, 'internalResistance', 1.0);
       final emf = _modelNumber(spec, 'generatedVoltage', 12.0);
       if (r <= 0) throw ArgumentError('internalResistance must be positive.');
-      return _network(c, n, 'generator (fixed Thevenin/Norton equivalent)', [NetworkBranch(0, 1, r)],
-        injections: [NetworkInjection(1, 0, emf / r)]);
+      return _network(
+        c,
+        n,
+        'generator (fixed Thevenin/Norton equivalent)',
+        [NetworkBranch(0, 1, r)],
+        injections: [NetworkInjection(1, 0, emf / r)],
+      );
     case 'magneticCore':
     case 'saturableReactor':
       final r = _modelNumber(spec, 'equivalentResistance', 100.0);
       if (r <= 0) throw ArgumentError('equivalentResistance must be positive.');
-      return _network(c, n, '${spec.type} (DC resistive equivalent; no flux state)', [NetworkBranch(0, 1, r)]);
+      return _network(
+        c,
+        n,
+        '${spec.type} (DC resistive equivalent; no flux state)',
+        [NetworkBranch(0, 1, r)],
+      );
 
     // Category 8: switches and electrochemical equivalents.
     case 'spstSwitch':
@@ -655,16 +1105,25 @@ Element _buildElement(
     case 'circuitBreaker':
       final onR = _modelNumber(spec, 'onResistance', 1e-3);
       final offR = _modelNumber(spec, 'offResistance', 1e9);
-      if (onR <= 0 || offR <= 0) throw ArgumentError('Switch resistances must be positive.');
-      final closed = spec.type == 'fuse' ? !_modelFlag(spec, 'blown') :
-          spec.type == 'circuitBreaker' ? _modelFlag(spec, 'closed', fallback: true) : _modelFlag(spec, 'closed');
-      return _network(c, n, '${spec.type} (static state)', [NetworkBranch(0, 1, closed ? onR : offR)]);
+      if (onR <= 0 || offR <= 0)
+        throw ArgumentError('Switch resistances must be positive.');
+      final closed = spec.type == 'fuse'
+          ? !_modelFlag(spec, 'blown')
+          : spec.type == 'circuitBreaker'
+          ? _modelFlag(spec, 'closed', fallback: true)
+          : _modelFlag(spec, 'closed');
+      return _network(c, n, '${spec.type} (static state)', [
+        NetworkBranch(0, 1, closed ? onR : offR),
+      ]);
     case 'spdtSwitch':
       final r = _modelNumber(spec, 'onResistance', 1e-3);
       final openR = _modelNumber(spec, 'offResistance', 1e9);
-      if (r <= 0 || openR <= 0) throw ArgumentError('Switch resistances must be positive.');
-      final position = spec.params['position'] ?? 0;
-      if (position is! int || (position != 0 && position != 1)) throw ArgumentError('position must be 0 or 1.');
+      if (r <= 0 || openR <= 0)
+        throw ArgumentError('Switch resistances must be positive.');
+      final position = _readIntegerParameter(spec, 'position');
+      if (position != 0 && position != 1) {
+        throw ArgumentError('position must be 0 or 1.');
+      }
       return _network(c, n, 'spdt switch (static position)', [
         NetworkBranch(0, 1, position == 0 ? r : openR),
         NetworkBranch(0, 2, position == 1 ? r : openR),
@@ -672,9 +1131,12 @@ Element _buildElement(
     case 'dpdtSwitch':
       final r = _modelNumber(spec, 'onResistance', 1e-3);
       final openR = _modelNumber(spec, 'offResistance', 1e9);
-      if (r <= 0 || openR <= 0) throw ArgumentError('Switch resistances must be positive.');
-      final position = spec.params['position'] ?? 0;
-      if (position is! int || (position != 0 && position != 1)) throw ArgumentError('position must be 0 or 1.');
+      if (r <= 0 || openR <= 0)
+        throw ArgumentError('Switch resistances must be positive.');
+      final position = _readIntegerParameter(spec, 'position');
+      if (position != 0 && position != 1) {
+        throw ArgumentError('position must be 0 or 1.');
+      }
       return _network(c, n, 'dpdt switch (static position)', [
         NetworkBranch(0, position == 0 ? 1 : 2, r),
         NetworkBranch(3, position == 0 ? 4 : 5, r),
@@ -686,31 +1148,58 @@ Element _buildElement(
     case 'currentControlledSwitch':
       final onR = _modelNumber(spec, 'onResistance', 10.0);
       final offR = _modelNumber(spec, 'offResistance', 1e9);
-      if (onR <= 0 || offR <= 0) throw ArgumentError('Switch resistances must be positive.');
+      if (onR <= 0 || offR <= 0)
+        throw ArgumentError('Switch resistances must be positive.');
       // The control pin is retained as a terminal, but switching state is
       // deliberately supplied as a parameter until a dynamic control law is added.
-      return _network(c, n, '${spec.type} (parameter-controlled static state)', [
-        NetworkBranch(0, 1, _modelFlag(spec, 'closed') ? onR : offR),
-        NetworkBranch(2, 1, 1e12), // high-impedance control input reference
-      ]);
+      return _network(
+        c,
+        n,
+        '${spec.type} (parameter-controlled static state)',
+        [
+          NetworkBranch(0, 1, _modelFlag(spec, 'closed') ? onR : offR),
+          NetworkBranch(2, 1, 1e12), // high-impedance control input reference
+        ],
+      );
     case 'battery':
       final emf = _modelNumber(spec, 'voltage', 9.0);
       final r = _modelNumber(spec, 'internalResistance', 0.5);
       if (r <= 0) throw ArgumentError('internalResistance must be positive.');
-      return _network(c, n, 'battery (fixed Thevenin equivalent)', [NetworkBranch(0, 1, r)],
-        injections: [NetworkInjection(1, 0, emf / r)]);
+      return _network(
+        c,
+        n,
+        'battery (fixed Thevenin equivalent)',
+        [NetworkBranch(0, 1, r)],
+        injections: [NetworkInjection(1, 0, emf / r)],
+      );
     case 'photovoltaic':
       final photocurrent = _modelNumber(spec, 'photocurrent', 0.02);
       final shuntR = _modelNumber(spec, 'shuntResistance', 1000.0);
-      if (photocurrent < 0 || shuntR <= 0) throw ArgumentError('photocurrent must be non-negative and shuntResistance positive.');
-      return _network(c, n, 'photovoltaic (Norton photocurrent/shunt equivalent)', [NetworkBranch(0, 1, shuntR)],
-        injections: [NetworkInjection(1, 0, photocurrent)]);
+      if (photocurrent < 0 || shuntR <= 0)
+        throw ArgumentError(
+          'photocurrent must be non-negative and shuntResistance positive.',
+        );
+      return _network(
+        c,
+        n,
+        'photovoltaic (Norton photocurrent/shunt equivalent)',
+        [NetworkBranch(0, 1, shuntR)],
+        injections: [NetworkInjection(1, 0, photocurrent)],
+      );
     case 'electrochemicalCell':
       final emf = _modelNumber(spec, 'openCircuitVoltage', 1.5);
-      final r = _modelNumber(spec, 'internalResistance', 0.2) + _modelNumber(spec, 'polarizationResistance', 0.1);
-      if (r <= 0) throw ArgumentError('Total cell resistance must be positive.');
-      return _network(c, n, 'electrochemical cell (static polarization resistance)', [NetworkBranch(0, 1, r)],
-        injections: [NetworkInjection(1, 0, emf / r)]);
+      final r =
+          _modelNumber(spec, 'internalResistance', 0.2) +
+          _modelNumber(spec, 'polarizationResistance', 0.1);
+      if (r <= 0)
+        throw ArgumentError('Total cell resistance must be positive.');
+      return _network(
+        c,
+        n,
+        'electrochemical cell (static polarization resistance)',
+        [NetworkBranch(0, 1, r)],
+        injections: [NetworkInjection(1, 0, emf / r)],
+      );
 
     // Category 9: advanced analog building blocks.
     // These are explicit educational equivalents. Blocks whose behaviour
@@ -720,119 +1209,200 @@ Element _buildElement(
       final vcc = _modelNumber(spec, 'supplyVoltage', 5.0);
       final output = _modelNumber(spec, 'outputVoltage', 0.0);
       final rout = _modelNumber(spec, 'outputResistance', 50.0);
-      if (vcc <= 0 || rout <= 0) throw ArgumentError('555 supplyVoltage and outputResistance must be positive.');
-      if (output < 0 || output > vcc) throw ArgumentError('555 outputVoltage must be between 0 V and supplyVoltage.');
-      return _network(c, n, '555 timer (static output-state/divider equivalent)', [
-        NetworkBranch(0, 1, 1e6),
-        NetworkBranch(2, 1, 1e9),
-        NetworkBranch(3, 1, 1e9),
-        NetworkBranch(4, 1, rout),
-      ], injections: [NetworkInjection(1, 4, output / rout)]);
+      if (vcc <= 0 || rout <= 0)
+        throw ArgumentError(
+          '555 supplyVoltage and outputResistance must be positive.',
+        );
+      if (output < 0 || output > vcc)
+        throw ArgumentError(
+          '555 outputVoltage must be between 0 V and supplyVoltage.',
+        );
+      return _network(
+        c,
+        n,
+        '555 timer (static output-state/divider equivalent)',
+        [
+          NetworkBranch(0, 1, 1e6),
+          NetworkBranch(2, 1, 1e9),
+          NetworkBranch(3, 1, 1e9),
+          NetworkBranch(4, 1, rout),
+        ],
+        injections: [NetworkInjection(1, 4, output / rout)],
+      );
     case 'voltageRegulator':
     case 'adjustableVoltageRegulator':
-      final target = _modelNumber(spec, 'outputVoltage', spec.type == 'voltageRegulator' ? 5.0 : 3.3);
+      final target = _modelNumber(
+        spec,
+        'outputVoltage',
+        spec.type == 'voltageRegulator' ? 5.0 : 3.3,
+      );
       final rout = _modelNumber(spec, 'outputResistance', 0.1);
-      if (target < 0 || rout <= 0) throw ArgumentError('Regulator outputVoltage must be non-negative and outputResistance positive.');
-      return _network(c, n, '${spec.type} (fixed set-point Thevenin equivalent)', [
-        NetworkBranch(0, 2, 1e6),
-        NetworkBranch(1, 2, rout),
-      ], injections: [NetworkInjection(2, 1, target / rout)]);
+      if (target < 0 || rout <= 0)
+        throw ArgumentError(
+          'Regulator outputVoltage must be non-negative and outputResistance positive.',
+        );
+      return _network(
+        c,
+        n,
+        '${spec.type} (fixed set-point Thevenin equivalent)',
+        [NetworkBranch(0, 2, 1e6), NetworkBranch(1, 2, rout)],
+        injections: [NetworkInjection(2, 1, target / rout)],
+      );
     case 'differentialAmplifier':
       final gain = _modelNumber(spec, 'openLoopGain', 100.0);
       final rout = _modelNumber(spec, 'outputResistance', 10.0);
       final commonModeR = _modelNumber(spec, 'commonModeResistance', 1e12);
       if (gain <= 0 || rout <= 0 || commonModeR <= 0) {
-        throw ArgumentError('Amplifier gain, outputResistance, and commonModeResistance must be positive.');
+        throw ArgumentError(
+          'Amplifier gain, outputResistance, and commonModeResistance must be positive.',
+        );
       }
       // The differential input resistance alone leaves the common-mode input
       // voltage floating. Add a very high-value bias path from each input to
       // ground so the MNA system has a defined common-mode reference.
       c.addResistor(n[0], 0, commonModeR);
       c.addResistor(n[1], 0, commonModeR);
-      return c.addNonIdealOpAmp(n[0], n[1], n[2],
+      return c.addNonIdealOpAmp(
+        n[0],
+        n[1],
+        n[2],
         openLoopGain: gain,
         inputResistance: _modelNumber(spec, 'inputResistance', 1e9),
         outputResistance: rout,
         outputLow: _modelNumber(spec, 'outputLow', -12.0),
-        outputHigh: _modelNumber(spec, 'outputHigh', 12.0));
+        outputHigh: _modelNumber(spec, 'outputHigh', 12.0),
+      );
     case 'instrumentationAmplifier':
       final gain = _modelNumber(spec, 'gain', 100.0);
       final commonModeR = _modelNumber(spec, 'commonModeResistance', 1e12);
       if (gain <= 0 || commonModeR <= 0) {
-        throw ArgumentError('Instrumentation amplifier gain and commonModeResistance must be positive.');
+        throw ArgumentError(
+          'Instrumentation amplifier gain and commonModeResistance must be positive.',
+        );
       }
       // Real amplifier inputs have finite bias-current paths. These weak
       // common-mode paths prevent an otherwise floating differential pair.
       c.addResistor(n[0], 0, commonModeR);
       c.addResistor(n[1], 0, commonModeR);
-      return c.addIdealOpAmp(n[0], n[1], n[2],
+      return c.addIdealOpAmp(
+        n[0],
+        n[1],
+        n[2],
         openLoopGain: gain,
         inputResistance: _modelNumber(spec, 'inputResistance', 1e12),
         outputResistance: _modelNumber(spec, 'outputResistance', 0.01),
         outputLow: _modelNumber(spec, 'outputLow', -12.0),
-        outputHigh: _modelNumber(spec, 'outputHigh', 12.0));
+        outputHigh: _modelNumber(spec, 'outputHigh', 12.0),
+      );
     case 'currentMirror':
       final referenceR = _modelNumber(spec, 'referenceResistance', 1000.0);
       final outputR = _modelNumber(spec, 'outputResistance', 1e6);
-      if (referenceR <= 0 || outputR <= 0) throw ArgumentError('Current mirror resistances must be positive.');
-      return _network(c, n, 'current mirror (resistive reference/output approximation)', [
-        NetworkBranch(0, 2, referenceR),
-        NetworkBranch(1, 2, outputR),
-      ]);
+      if (referenceR <= 0 || outputR <= 0)
+        throw ArgumentError('Current mirror resistances must be positive.');
+      return _network(
+        c,
+        n,
+        'current mirror (resistive reference/output approximation)',
+        [NetworkBranch(0, 2, referenceR), NetworkBranch(1, 2, outputR)],
+      );
     case 'voltageReference':
       final voltage = _modelNumber(spec, 'referenceVoltage', 2.5);
       final rout = _modelNumber(spec, 'outputResistance', 1.0);
-      if (rout <= 0) throw ArgumentError('Voltage reference outputResistance must be positive.');
-      return _network(c, n, 'voltage reference (fixed Thevenin equivalent)', [NetworkBranch(0, 1, rout)],
-        injections: [NetworkInjection(1, 0, voltage / rout)]);
+      if (rout <= 0)
+        throw ArgumentError(
+          'Voltage reference outputResistance must be positive.',
+        );
+      return _network(
+        c,
+        n,
+        'voltage reference (fixed Thevenin equivalent)',
+        [NetworkBranch(0, 1, rout)],
+        injections: [NetworkInjection(1, 0, voltage / rout)],
+      );
     case 'oscillator':
       final amplitude = _modelNumber(spec, 'amplitude', 2.5);
       final frequency = _modelNumber(spec, 'frequencyHz', 1000.0);
       final offset = _modelNumber(spec, 'offset', 2.5);
-      if (frequency <= 0) throw ArgumentError('Oscillator frequencyHz must be positive.');
-      return c.addSquareWaveVoltageSource(n[0], n[1], amplitude, frequency, offset: offset,
-        dutyCycle: _modelNumber(spec, 'dutyCycle', 0.5));
+      if (frequency <= 0)
+        throw ArgumentError('Oscillator frequencyHz must be positive.');
+      return c.addSquareWaveVoltageSource(
+        n[0],
+        n[1],
+        amplitude,
+        frequency,
+        offset: offset,
+        dutyCycle: _modelNumber(spec, 'dutyCycle', 0.5),
+      );
     case 'activeLowPassFilter':
       final seriesR = _modelNumber(spec, 'resistance', 1000.0);
       final shuntR = _modelNumber(spec, 'dcLeakResistance', 1e9);
-      if (seriesR <= 0 || shuntR <= 0) throw ArgumentError('Filter resistances must be positive.');
-      return _network(c, n, 'active low-pass filter (DC resistive equivalent; capacitor dynamics omitted)', [
-        NetworkBranch(0, 1, seriesR), NetworkBranch(1, 2, shuntR),
-      ]);
+      if (seriesR <= 0 || shuntR <= 0)
+        throw ArgumentError('Filter resistances must be positive.');
+      return _network(
+        c,
+        n,
+        'active low-pass filter (DC resistive equivalent; capacitor dynamics omitted)',
+        [NetworkBranch(0, 1, seriesR), NetworkBranch(1, 2, shuntR)],
+      );
     case 'activeHighPassFilter':
       final loadR = _modelNumber(spec, 'loadResistance', 10000.0);
       final inputR = _modelNumber(spec, 'dcInputResistance', 1e9);
-      if (loadR <= 0 || inputR <= 0) throw ArgumentError('Filter resistances must be positive.');
-      return _network(c, n, 'active high-pass filter (DC resistive equivalent; capacitor dynamics omitted)', [
-        NetworkBranch(0, 1, inputR), NetworkBranch(1, 2, loadR),
-      ]);
+      if (loadR <= 0 || inputR <= 0)
+        throw ArgumentError('Filter resistances must be positive.');
+      return _network(
+        c,
+        n,
+        'active high-pass filter (DC resistive equivalent; capacitor dynamics omitted)',
+        [NetworkBranch(0, 1, inputR), NetworkBranch(1, 2, loadR)],
+      );
     case 'bandPassFilter':
     case 'bandStopFilter':
       final r1 = _modelNumber(spec, 'inputResistance', 1000.0);
       final r2 = _modelNumber(spec, 'outputResistance', 1000.0);
-      final bridge = _modelNumber(spec, 'bridgeResistance', spec.type == 'bandPassFilter' ? 10000.0 : 100.0);
-      if (r1 <= 0 || r2 <= 0 || bridge <= 0) throw ArgumentError('Filter resistances must be positive.');
-      return _network(c, n, '${spec.type} (three-terminal resistive equivalent)', [
-        NetworkBranch(0, 1, r1), NetworkBranch(1, 2, r2), NetworkBranch(0, 2, bridge),
-      ]);
+      final bridge = _modelNumber(
+        spec,
+        'bridgeResistance',
+        spec.type == 'bandPassFilter' ? 10000.0 : 100.0,
+      );
+      if (r1 <= 0 || r2 <= 0 || bridge <= 0)
+        throw ArgumentError('Filter resistances must be positive.');
+      return _network(
+        c,
+        n,
+        '${spec.type} (three-terminal resistive equivalent)',
+        [
+          NetworkBranch(0, 1, r1),
+          NetworkBranch(1, 2, r2),
+          NetworkBranch(0, 2, bridge),
+        ],
+      );
     case 'integrator':
       final inputR = _modelNumber(spec, 'inputResistance', 10000.0);
       final feedbackR = _modelNumber(spec, 'dcFeedbackResistance', 1e9);
-      if (inputR <= 0 || feedbackR <= 0) throw ArgumentError('Integrator resistances must be positive.');
-      return _network(c, n, 'integrator (DC leakage equivalent; no ideal integration state)', [
-        NetworkBranch(0, 1, inputR), NetworkBranch(1, 2, feedbackR),
-      ]);
+      if (inputR <= 0 || feedbackR <= 0)
+        throw ArgumentError('Integrator resistances must be positive.');
+      return _network(
+        c,
+        n,
+        'integrator (DC leakage equivalent; no ideal integration state)',
+        [NetworkBranch(0, 1, inputR), NetworkBranch(1, 2, feedbackR)],
+      );
     case 'differentiator':
       final inputR = _modelNumber(spec, 'dcInputResistance', 1e9);
       final feedbackR = _modelNumber(spec, 'feedbackResistance', 10000.0);
-      if (inputR <= 0 || feedbackR <= 0) throw ArgumentError('Differentiator resistances must be positive.');
-      return _network(c, n, 'differentiator (DC resistive equivalent; no ideal differentiation state)', [
-        NetworkBranch(0, 1, inputR), NetworkBranch(1, 2, feedbackR),
-      ]);
+      if (inputR <= 0 || feedbackR <= 0)
+        throw ArgumentError('Differentiator resistances must be positive.');
+      return _network(
+        c,
+        n,
+        'differentiator (DC resistive equivalent; no ideal differentiation state)',
+        [NetworkBranch(0, 1, inputR), NetworkBranch(1, 2, feedbackR)],
+      );
     case 'rectifier':
       final forwardR = _modelNumber(spec, 'forwardResistance', 1.0);
       final reverseR = _modelNumber(spec, 'reverseResistance', 1e9);
-      if (forwardR <= 0 || reverseR <= 0) throw ArgumentError('Rectifier resistances must be positive.');
+      if (forwardR <= 0 || reverseR <= 0)
+        throw ArgumentError('Rectifier resistances must be positive.');
       final forward = _modelFlag(spec, 'forwardBiased', fallback: true);
       return _network(c, n, 'rectifier (static polarity-selected equivalent)', [
         NetworkBranch(0, 1, forward ? forwardR : reverseR),
@@ -841,36 +1411,66 @@ Element _buildElement(
     case 'clamper':
       final level = _modelNumber(spec, 'clampVoltage', 0.0);
       final rout = _modelNumber(spec, 'equivalentResistance', 100.0);
-      if (rout <= 0) throw ArgumentError('Clipper/clamper equivalentResistance must be positive.');
-      return _network(c, n, '${spec.type} (fixed clamp-level Thevenin equivalent)', [NetworkBranch(0, 1, rout)],
-        injections: [NetworkInjection(0, 1, level / rout)]);
+      if (rout <= 0)
+        throw ArgumentError(
+          'Clipper/clamper equivalentResistance must be positive.',
+        );
+      return _network(
+        c,
+        n,
+        '${spec.type} (fixed clamp-level Thevenin equivalent)',
+        [NetworkBranch(0, 1, rout)],
+        injections: [NetworkInjection(0, 1, level / rout)],
+      );
     case 'peakDetector':
       final held = _modelNumber(spec, 'heldVoltage', 0.0);
       final leakage = _modelNumber(spec, 'leakageResistance', 1e9);
-      if (leakage <= 0) throw ArgumentError('Peak detector leakageResistance must be positive.');
-      return _network(c, n, 'peak detector (fixed held-voltage/leakage equivalent; no acquisition state)', [NetworkBranch(0, 1, leakage)],
-        injections: [NetworkInjection(0, 1, held / leakage)]);
+      if (leakage <= 0)
+        throw ArgumentError(
+          'Peak detector leakageResistance must be positive.',
+        );
+      return _network(
+        c,
+        n,
+        'peak detector (fixed held-voltage/leakage equivalent; no acquisition state)',
+        [NetworkBranch(0, 1, leakage)],
+        injections: [NetworkInjection(0, 1, held / leakage)],
+      );
     case 'sampleAndHold':
       final held = _modelNumber(spec, 'heldVoltage', 0.0);
       final holdR = _modelNumber(spec, 'holdResistance', 1e9);
       final inputR = _modelNumber(spec, 'inputResistance', 1e9);
-      if (holdR <= 0 || inputR <= 0) throw ArgumentError('Sample-and-hold resistances must be positive.');
-      return _network(c, n, 'sample-and-hold (fixed held-value equivalent; sampling switch omitted)', [
-        NetworkBranch(0, 1, inputR), NetworkBranch(1, 2, holdR),
-      ], injections: [NetworkInjection(2, 1, held / holdR)]);
+      if (holdR <= 0 || inputR <= 0)
+        throw ArgumentError('Sample-and-hold resistances must be positive.');
+      return _network(
+        c,
+        n,
+        'sample-and-hold (fixed held-value equivalent; sampling switch omitted)',
+        [NetworkBranch(0, 1, inputR), NetworkBranch(1, 2, holdR)],
+        injections: [NetworkInjection(2, 1, held / holdR)],
+      );
     case 'chargePump':
       final voltage = _modelNumber(spec, 'outputVoltage', 5.0);
       final rout = _modelNumber(spec, 'outputResistance', 10.0);
-      if (rout <= 0) throw ArgumentError('Charge pump outputResistance must be positive.');
-      return _network(c, n, 'charge pump (fixed DC output equivalent; switching ripple omitted)', [NetworkBranch(0, 1, rout)],
-        injections: [NetworkInjection(1, 0, voltage / rout)]);
+      if (rout <= 0)
+        throw ArgumentError('Charge pump outputResistance must be positive.');
+      return _network(
+        c,
+        n,
+        'charge pump (fixed DC output equivalent; switching ripple omitted)',
+        [NetworkBranch(0, 1, rout)],
+        injections: [NetworkInjection(1, 0, voltage / rout)],
+      );
     case 'phaseLockedLoop':
       final gain = _modelNumber(spec, 'phaseDetectorGain', 1e-3);
       final inputR = _modelNumber(spec, 'inputResistance', 1e9);
       final outputR = _modelNumber(spec, 'outputResistance', 1e9);
-      if (gain < 0) throw ArgumentError('PLL phaseDetectorGain must be non-negative.');
+      if (gain < 0)
+        throw ArgumentError('PLL phaseDetectorGain must be non-negative.');
       if (inputR <= 0 || outputR <= 0) {
-        throw ArgumentError('PLL inputResistance and outputResistance must be positive.');
+        throw ArgumentError(
+          'PLL inputResistance and outputResistance must be positive.',
+        );
       }
       // A transconductance element by itself has no DC path at either port.
       // Weak shunts provide finite input/output impedances and make its DC
@@ -950,17 +1550,34 @@ ComponentCurrent _twoTerminalCurrent(double current) {
 
 ComponentCurrent _extractCurrent(Element e, Solution s) {
   if (e is NetworkElement) return _makeCurrent(e.terminalCurrents(s));
-  if (e is VariableResistor) return _twoTerminalCurrent((_nodeVoltage(s,e.nodeA)-_nodeVoltage(s,e.nodeB))/e.resistance);
-  if (e is NTCThermistor) return _twoTerminalCurrent((_nodeVoltage(s,e.nodeA)-_nodeVoltage(s,e.nodeB))/e.resistance);
-  if (e is PTCThermistor) return _twoTerminalCurrent((_nodeVoltage(s,e.nodeA)-_nodeVoltage(s,e.nodeB))/e.resistance);
-  if (e is Photoresistor) return _twoTerminalCurrent((_nodeVoltage(s,e.nodeA)-_nodeVoltage(s,e.nodeB))/e.resistance);
+  if (e is VariableResistor)
+    return _twoTerminalCurrent(
+      (_nodeVoltage(s, e.nodeA) - _nodeVoltage(s, e.nodeB)) / e.resistance,
+    );
+  if (e is NTCThermistor)
+    return _twoTerminalCurrent(
+      (_nodeVoltage(s, e.nodeA) - _nodeVoltage(s, e.nodeB)) / e.resistance,
+    );
+  if (e is PTCThermistor)
+    return _twoTerminalCurrent(
+      (_nodeVoltage(s, e.nodeA) - _nodeVoltage(s, e.nodeB)) / e.resistance,
+    );
+  if (e is Photoresistor)
+    return _twoTerminalCurrent(
+      (_nodeVoltage(s, e.nodeA) - _nodeVoltage(s, e.nodeB)) / e.resistance,
+    );
   if (e is Varistor) return _twoTerminalCurrent(e.calculateCurrent(s));
   if (e is CrystalResonator) return _twoTerminalCurrent(e.current);
-  if (e is CoupledInductors) { final currents=s.branchCurrentsFor(e); return _makeCurrent([currents[0],-currents[0],currents[1],-currents[1]]); }
-  if (e is Transformer) { final currents=s.branchCurrentsFor(e); return _makeCurrent([currents[0],-currents[0],currents[1],-currents[1]]); }
+  if (e is CoupledInductors) {
+    final currents = s.branchCurrentsFor(e);
+    return _makeCurrent([currents[0], -currents[0], currents[1], -currents[1]]);
+  }
+  if (e is Transformer) {
+    final currents = s.branchCurrentsFor(e);
+    return _makeCurrent([currents[0], -currents[0], currents[1], -currents[1]]);
+  }
 
-
-    // --------------------------------------------------
+  // --------------------------------------------------
   // POTENTIOMETER
   // Terminal order: A, W (wiper), B.
   // All terminal currents are positive INTO the component.
@@ -1062,18 +1679,11 @@ ComponentCurrent _extractCurrent(Element e, Solution s) {
 
   // --------------------------------------------------
   // ZENER DIODE
-  // Check before Diode in case it extends Diode.
+  // Reuse the model's piecewise current law so reverse breakdown contributes
+  // only when the breakdown branch is actually active.
   // --------------------------------------------------
   if (e is ZenerDiode) {
-    final vd = _nodeVoltage(s, e.anode) - _nodeVoltage(s, e.cathode);
-
-    final forward = e.Is * (_safeExp(vd / (e.n * e.Vt)) - 1.0);
-
-    final reverse =
-        -e.breakdownIs *
-        (_safeExp(-(vd + e.breakdownVoltage) / (e.breakdownN * e.Vt)) - 1.0);
-
-    return _twoTerminalCurrent(forward + reverse);
+    return _twoTerminalCurrent(e.calculateCurrent(s));
   }
 
   // --------------------------------------------------
@@ -1093,18 +1703,21 @@ ComponentCurrent _extractCurrent(Element e, Solution s) {
   // Terminal order: collector, base, emitter.
   // All currents are positive INTO the component.
   // --------------------------------------------------
-  if (e is Diode) return _twoTerminalCurrent(e.calculateCurrent(s));
-  if (e is ZenerDiode) return _twoTerminalCurrent(e.calculateCurrent(s));
   if (e is Photodiode) return _twoTerminalCurrent(e.calculateCurrent(s));
   if (e is TunnelDiode) return _twoTerminalCurrent(e.calculateCurrent(s));
   if (e is DIAC) return _twoTerminalCurrent(e.calculateCurrent(s));
   if (e is TRIAC) {
-    final im=e.mainCurrent(s); final ig=e.gateCurrent(s);
-    return _makeCurrent([-im-ig,im,ig]);
+    final im = e.mainCurrent(s);
+    final ig = e.gateCurrent(s);
+    return _makeCurrent([-im - ig, im, ig]);
   }
   if (e is Phototransistor) {
     final currents = e.calculateCurrents(s);
-    return _makeCurrent([currents['collector']!, currents['base']!, currents['emitter']!]);
+    return _makeCurrent([
+      currents['collector']!,
+      currents['base']!,
+      currents['emitter']!,
+    ]);
   }
   if (e is BJT) {
     final sign = e.isPnp ? -1.0 : 1.0;
@@ -1138,7 +1751,11 @@ ComponentCurrent _extractCurrent(Element e, Solution s) {
   // --------------------------------------------------
   if (e is IGBT) {
     final currents = e.calculateCurrents(s);
-    return _makeCurrent([currents['collector']!, currents['gate']!, currents['emitter']!]);
+    return _makeCurrent([
+      currents['collector']!,
+      currents['gate']!,
+      currents['emitter']!,
+    ]);
   }
   if (e is MOSFET) {
     final sign = e.isPmos ? -1.0 : 1.0;
@@ -1255,9 +1872,31 @@ void _engineMain(SendPort mainSendPort) {
           }
         }
 
+        // Preserve energy-storage state across topology changes. Explicit
+        // reset skips this snapshot so stored energy can be cleared.
+        final previousTransientStates = <String, _TransientElementState>{};
+        if (message.preserveTransientState) {
+          for (final entry in state.byLabel.entries) {
+            final element = entry.value;
+            if (element is Capacitor) {
+              previousTransientStates[entry.key] =
+                  _TransientElementState.capacitor(
+                    voltage: element.initialVoltage,
+                    current: element.current,
+                  );
+            } else if (element is Inductor) {
+              previousTransientStates[entry.key] =
+                  _TransientElementState.inductor(
+                    current: element.initialCurrent,
+                  );
+            }
+          }
+        }
+
         // Build into temporary objects. Do not modify engine state yet.
         final circuit = Circuit(message.nodeCount);
         final newByLabel = <String, Element>{};
+        final restoredTransientElements = Set<Element>.identity();
 
         // Pass 1: Build all components except CCCS and CCVS.
         for (final spec in message.components) {
@@ -1280,9 +1919,46 @@ void _engineMain(SendPort mainSendPort) {
         // Validate the operating point before committing the new circuit.
         final initialSolution = circuit.solveDC();
 
-        // Initialize transient elements.
+        // Restore matching storage elements by stable component label on
+        // ordinary topology rebuilds. Explicit reset deliberately skips this.
+        for (final entry in newByLabel.entries) {
+          final element = entry.value;
+          final previous = previousTransientStates[entry.key];
+          if (element is Capacitor &&
+              previous != null &&
+              previous.capacitorVoltage != null) {
+            element.restoreTransientState(
+              voltage: previous.capacitorVoltage!,
+              current: previous.capacitorCurrent ?? 0.0,
+            );
+            restoredTransientElements.add(element);
+          } else if (element is Inductor &&
+              previous != null &&
+              previous.inductorCurrent != null) {
+            element.restoreTransientState(previous.inductorCurrent!);
+            restoredTransientElements.add(element);
+          }
+        }
+
+        // Explicit reset clears all stored energy, even if the DC operating
+        // point would otherwise initialize a capacitor to a nonzero voltage.
+        if (!message.preserveTransientState) {
+          for (final element in newByLabel.values) {
+            if (element is Capacitor) {
+              element.restoreTransientState(voltage: 0.0, current: 0.0);
+              restoredTransientElements.add(element);
+            } else if (element is Inductor) {
+              element.restoreTransientState(0.0);
+              restoredTransientElements.add(element);
+            }
+          }
+        }
+
+        // Initialize genuinely new storage elements from the DC operating
+        // point. Reset storage elements were explicitly initialized to zero.
         for (final element in newByLabel.values) {
-          if (element is TransientElement) {
+          if (element is TransientElement &&
+              !restoredTransientElements.contains(element)) {
             (element as TransientElement).updateState(initialSolution);
           }
         }
@@ -1293,9 +1969,16 @@ void _engineMain(SendPort mainSendPort) {
           ..clear()
           ..addAll(newByLabel);
         state.dt = message.dt;
+        // A newly loaded circuit starts a fresh simulation clock.
+        // Capacitor voltage and inductor current are restored separately.
         state.simTime = 0.0;
+        mainSendPort.send(CircuitLoadResultEvent(message.requestId, true));
       } catch (e) {
-        mainSendPort.send(EngineErrorEvent('Failed to load circuit: $e'));
+        final error = 'Failed to load circuit: $e';
+        mainSendPort.send(EngineErrorEvent(error));
+        mainSendPort.send(
+          CircuitLoadResultEvent(message.requestId, false, error: error),
+        );
       }
     } else if (message is SetValueCmd) {
       final e = state.byLabel[message.label];
@@ -1349,6 +2032,9 @@ class CircuitEngineHandle {
   ReceivePort? _mainReceive;
   final _events = StreamController<EngineEvent>.broadcast();
   final _readyCompleter = Completer<void>();
+  final Map<int, Completer<bool>> _pendingLoads = {};
+  int _nextLoadRequestId = 0;
+  bool _disposed = false;
 
   /// Broadcast so multiple widgets (a voltmeter, a scope trace, an LED
   /// glow) can each listen independently.
@@ -1356,25 +2042,59 @@ class CircuitEngineHandle {
   Future<void> get ready => _readyCompleter.future;
 
   Future<void> start() async {
+    if (_disposed) return;
+    if (_mainReceive != null) {
+      await _readyCompleter.future;
+      return;
+    }
     final mainReceive = ReceivePort();
     _mainReceive = mainReceive;
-    _isolate = await Isolate.spawn(_engineMain, mainReceive.sendPort);
+    final isolate = await Isolate.spawn(_engineMain, mainReceive.sendPort);
+    if (_disposed) {
+      isolate.kill(priority: Isolate.immediate);
+      mainReceive.close();
+      if (!_readyCompleter.isCompleted) _readyCompleter.complete();
+      return;
+    }
+    _isolate = isolate;
     mainReceive.listen((message) {
       if (message is SendPort) {
         _commandPort = message;
         if (!_readyCompleter.isCompleted) _readyCompleter.complete();
       } else if (message is EngineEvent) {
+        if (message is CircuitLoadResultEvent) {
+          final completer = _pendingLoads.remove(message.requestId);
+          if (completer != null && !completer.isCompleted) {
+            completer.complete(message.succeeded);
+          }
+        }
         if (!_events.isClosed) _events.add(message);
       }
     });
   }
 
-  void loadCircuit(
+  Future<bool> loadCircuit(
     int nodeCount,
     List<ComponentSpec> components, {
     double dt = 1e-5,
+    bool preserveTransientState = true,
   }) {
-    _commandPort?.send(LoadCircuitCmd(nodeCount, components, dt: dt));
+    final port = _commandPort;
+    if (_disposed || port == null) return Future<bool>.value(false);
+
+    final requestId = ++_nextLoadRequestId;
+    final completer = Completer<bool>();
+    _pendingLoads[requestId] = completer;
+    port.send(
+      LoadCircuitCmd(
+        nodeCount,
+        components,
+        dt: dt,
+        requestId: requestId,
+        preserveTransientState: preserveTransientState,
+      ),
+    );
+    return completer.future;
   }
 
   void setValue(String label, double value) =>
@@ -1384,6 +2104,13 @@ class CircuitEngineHandle {
   void stopSimulation() => _commandPort?.send(StopCmd());
 
   void dispose() {
+    if (_disposed) return;
+    _disposed = true;
+    if (!_readyCompleter.isCompleted) _readyCompleter.complete();
+    for (final completer in _pendingLoads.values) {
+      if (!completer.isCompleted) completer.complete(false);
+    }
+    _pendingLoads.clear();
     _commandPort?.send(ShutdownCmd());
     _isolate?.kill(priority: Isolate.immediate);
     _mainReceive?.close();

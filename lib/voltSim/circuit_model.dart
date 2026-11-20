@@ -19,6 +19,24 @@ class ComponentDef {
          "component's centerline, make that axis of `size` an even "
          'number so the centerline itself lands on a grid line '
          '(e.g. a horizontal 2-pin part needs an even height).',
+       ),
+       assert(
+         size.width.isFinite &&
+             size.height.isFinite &&
+             size.width > 0 &&
+             size.height > 0,
+         'Component footprint must have positive width and height.',
+       ),
+       assert(
+         pins.isNotEmpty &&
+             pins.every(
+               (p) =>
+                   p.dx >= 0 &&
+                   p.dx <= size.width &&
+                   p.dy >= 0 &&
+                   p.dy <= size.height,
+             ),
+         'Every pin must lie within the component footprint.',
        );
 
   final String type; // display name, e.g. "Resistor"
@@ -78,7 +96,7 @@ class PlacedComponent {
     var p = local - center;
 
     for (var i = 0; i < rotationQuarterTurns; i++) {
-      p = Offset(p.dy, -p.dx);
+      p = Offset(-p.dy, p.dx);
     }
 
     return gridPosition + center + p;
@@ -113,6 +131,24 @@ class PinRef {
 /// Board state: every placed component + every wire. A ChangeNotifier
 /// so the canvas can just listen and repaint.
 class CircuitBoard extends ChangeNotifier {
+  /// Physical canvas dimensions. Keep these aligned with CircuitCanvas.
+  static const double cellSize = 20.0;
+  static const double canvasSize = 4000.0;
+  static const double gridExtent = canvasSize / cellSize;
+
+  /// Minimum clear space between the outer edges of placed components, in grid cells.
+  static const double componentSpacing = 1.5;
+  static const int _maxHistoryEntries = 100;
+
+  final List<_BoardState> _undoHistory = [];
+  final List<_BoardState> _redoHistory = [];
+  _BoardState? _transactionStart;
+
+  bool get canUndo => _undoHistory.isNotEmpty;
+  bool get canRedo => _redoHistory.isNotEmpty;
+  int get undoCount => _undoHistory.length;
+  int get redoCount => _redoHistory.length;
+
   final Map<String, PlacedComponent> components = {};
   final Map<String, Wire> wires = {};
   int _nextId = 0;
@@ -131,12 +167,269 @@ class CircuitBoard extends ChangeNotifier {
   // flush against the far edge.
   static const double _rowWrapWidth = 190.0;
 
+  /// Axis-aligned occupied rectangle after applying the component rotation.
+  /// gridPosition remains the unrotated top-left anchor used by pin geometry;
+  /// rotating around the component centre can therefore shift this rectangle.
+  Rect _componentBounds(
+    PlacedComponent component, {
+    Offset? position,
+    int? rotationQuarterTurns,
+  }) {
+    final anchor = position ?? component.gridPosition;
+    final turns = (rotationQuarterTurns ?? component.rotationQuarterTurns) % 4;
+    final width = turns.isOdd
+        ? component.def.size.height
+        : component.def.size.width;
+    final height = turns.isOdd
+        ? component.def.size.width
+        : component.def.size.height;
+    final center = Offset(
+      anchor.dx + component.def.size.width / 2,
+      anchor.dy + component.def.size.height / 2,
+    );
+    return Rect.fromCenter(center: center, width: width, height: height);
+  }
+
+  Offset _constrainPosition(PlacedComponent component, Offset position) {
+    final bounds = _componentBounds(component, position: position);
+    var dx = 0.0;
+    var dy = 0.0;
+    if (bounds.left < 0) dx = -bounds.left;
+    if (bounds.right > gridExtent) dx -= bounds.right - gridExtent;
+    if (bounds.top < 0) dy = -bounds.top;
+    if (bounds.bottom > gridExtent) dy -= bounds.bottom - gridExtent;
+    return position + Offset(dx, dy);
+  }
+
+  bool _insideCanvas(Rect bounds) =>
+      bounds.left >= -1e-9 &&
+      bounds.top >= -1e-9 &&
+      bounds.right <= gridExtent + 1e-9 &&
+      bounds.bottom <= gridExtent + 1e-9;
+
+  bool _hasCollision(Rect bounds, {String? ignoreId}) {
+    for (final other in components.values) {
+      if (other.id == ignoreId) continue;
+      // Rect.overlaps treats edge-touching footprints as non-overlapping.
+      if (bounds.overlaps(_componentBounds(other))) return true;
+    }
+    return false;
+  }
+
+  bool _hasPlacementClearance(Rect bounds, {String? ignoreId}) {
+    final spacedBounds = bounds.inflate(componentSpacing);
+    for (final other in components.values) {
+      if (other.id == ignoreId) continue;
+      if (spacedBounds.overlaps(_componentBounds(other))) return false;
+    }
+    return true;
+  }
+
+  bool _canOccupy(
+    PlacedComponent component,
+    Offset position, {
+    int? rotationQuarterTurns,
+    String? ignoreId,
+  }) {
+    final bounds = _componentBounds(
+      component,
+      position: position,
+      rotationQuarterTurns: rotationQuarterTurns,
+    );
+    return _insideCanvas(bounds) &&
+        !_hasCollision(bounds, ignoreId: ignoreId ?? component.id);
+  }
+
+  /// Finds the closest free grid location. This keeps the existing non-null
+  /// addComponent API while ensuring a newly placed part never overlaps.
+  Offset? _findFreePosition(
+    ComponentDef def,
+    Offset requested, {
+    int rotationQuarterTurns = 2,
+    String? ignoreId,
+  }) {
+    final candidate = PlacedComponent(
+      id: '__placement_candidate__',
+      def: def,
+      gridPosition: requested,
+      rotationQuarterTurns: rotationQuarterTurns,
+    );
+    final origin = _constrainPosition(candidate, requested);
+    if (_canOccupy(
+          candidate,
+          origin,
+          rotationQuarterTurns: rotationQuarterTurns,
+          ignoreId: ignoreId ?? candidate.id,
+        ) &&
+        _hasPlacementClearance(
+          _componentBounds(
+            candidate,
+            position: origin,
+            rotationQuarterTurns: rotationQuarterTurns,
+          ),
+          ignoreId: ignoreId ?? candidate.id,
+        )) {
+      return origin;
+    }
+
+    // Search outward in square rings, checking only each ring's perimeter.
+    for (var radius = 1; radius <= gridExtent.ceil(); radius++) {
+      for (var dx = -radius; dx <= radius; dx++) {
+        for (var dy = -radius; dy <= radius; dy++) {
+          if (dx.abs() != radius && dy.abs() != radius) continue;
+          final position = _constrainPosition(
+            candidate,
+            origin + Offset(dx.toDouble(), dy.toDouble()),
+          );
+          if (_canOccupy(
+                candidate,
+                position,
+                rotationQuarterTurns: rotationQuarterTurns,
+                ignoreId: ignoreId ?? candidate.id,
+              ) &&
+              _hasPlacementClearance(
+                _componentBounds(
+                  candidate,
+                  position: position,
+                  rotationQuarterTurns: rotationQuarterTurns,
+                ),
+                ignoreId: ignoreId ?? candidate.id,
+              )) {
+            return position;
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  _BoardState _captureState() => _BoardState(
+    components: {
+      for (final entry in components.entries)
+        entry.key: _copyComponent(entry.value),
+    },
+    wires: {
+      for (final entry in wires.entries)
+        entry.key: Wire(
+          id: entry.value.id,
+          fromRef: entry.value.fromRef,
+          toRef: entry.value.toRef,
+        ),
+    },
+    nextId: _nextId,
+    rowCursorX: _rowCursorX,
+    rowCursorY: _rowCursorY,
+    rowMaxHeightThisRow: _rowMaxHeightThisRow,
+  );
+
+  PlacedComponent _copyComponent(PlacedComponent component) => PlacedComponent(
+    id: component.id,
+    def: component.def,
+    gridPosition: component.gridPosition,
+    rotationQuarterTurns: component.rotationQuarterTurns,
+    label: component.label,
+    params: Map<String, dynamic>.of(component.params),
+  );
+
+  void _recordBeforeMutation() {
+    if (_transactionStart != null) return;
+    _undoHistory.add(_captureState());
+    if (_undoHistory.length > _maxHistoryEntries) {
+      _undoHistory.removeAt(0);
+    }
+    _redoHistory.clear();
+  }
+
+  /// Groups a sequence of mutations (such as pointer-move events during a
+  /// component drag) into one undoable operation.
+  void beginHistoryTransaction() {
+    _transactionStart ??= _captureState();
+  }
+
+  void endHistoryTransaction() {
+    final start = _transactionStart;
+    if (start == null) return;
+    _transactionStart = null;
+    if (start.matches(_captureState())) return;
+    _undoHistory.add(start);
+    if (_undoHistory.length > _maxHistoryEntries) {
+      _undoHistory.removeAt(0);
+    }
+    _redoHistory.clear();
+    notifyListeners();
+  }
+
+  bool undo() {
+    if (!canUndo || _transactionStart != null) return false;
+    _redoHistory.add(_captureState());
+    _restoreState(_undoHistory.removeLast());
+    notifyListeners();
+    return true;
+  }
+
+  bool redo() {
+    if (!canRedo || _transactionStart != null) return false;
+    _undoHistory.add(_captureState());
+    if (_undoHistory.length > _maxHistoryEntries) {
+      _undoHistory.removeAt(0);
+    }
+    _restoreState(_redoHistory.removeLast());
+    notifyListeners();
+    return true;
+  }
+
+  void _restoreState(_BoardState state) {
+    components
+      ..clear()
+      ..addAll({
+        for (final entry in state.components.entries)
+          entry.key: _copyComponent(entry.value),
+      });
+    wires
+      ..clear()
+      ..addAll({
+        for (final entry in state.wires.entries)
+          entry.key: Wire(
+            id: entry.value.id,
+            fromRef: entry.value.fromRef,
+            toRef: entry.value.toRef,
+          ),
+      });
+    // IDs are intentionally monotonic across undo/redo. Restoring an older
+    // snapshot must not reuse IDs from edits that were undone, because a new
+    // edit after undo discards the redo branch and may otherwise collide with
+    // an object that existed in that discarded branch.
+    if (state.nextId > _nextId) {
+      _nextId = state.nextId;
+    }
+    _rowCursorX = state.rowCursorX;
+    _rowCursorY = state.rowCursorY;
+    _rowMaxHeightThisRow = state.rowMaxHeightThisRow;
+  }
+
+  /// Places a new component near the centre of the currently visible canvas
+  /// region. [visibleCenter] is expressed in grid units; the component's
+  /// footprint is centred on that point before the collision search begins.
+  String addComponentNear(ComponentDef def, Offset visibleCenter) {
+    final requestedTopLeft = Offset(
+      visibleCenter.dx - def.size.width / 2,
+      visibleCenter.dy - def.size.height / 2,
+    );
+    return addComponent(def, requestedTopLeft);
+  }
+
   String addComponent(ComponentDef def, Offset gridPosition) {
+    final freePosition = _findFreePosition(def, gridPosition);
+    if (freePosition == null) {
+      throw StateError('The circuit canvas has no free space for ${def.type}.');
+    }
+    _recordBeforeMutation();
     final id = 'c${_nextId++}';
     components[id] = PlacedComponent(
       id: id,
       def: def,
-      gridPosition: gridPosition,
+      gridPosition: freePosition,
+      label: _nextReferenceDesignator(def),
     );
     notifyListeners();
     return id;
@@ -146,6 +439,7 @@ class CircuitBoard extends ChangeNotifier {
   /// the parts drawer) instead of at a tapped canvas position. Wraps
   /// to a new row once the current one would overflow the canvas.
   String addComponentInRow(ComponentDef def) {
+    beginHistoryTransaction();
     if (_rowCursorX + def.size.width > _rowWrapWidth) {
       _rowCursorX = 2.0;
       _rowCursorY += _rowMaxHeightThisRow + _rowSpacing;
@@ -153,25 +447,212 @@ class CircuitBoard extends ChangeNotifier {
     }
 
     final id = addComponent(def, Offset(_rowCursorX, _rowCursorY));
+    final placed = components[id]!;
 
-    _rowCursorX += def.size.width + _rowSpacing;
+    _rowCursorX = placed.gridPosition.dx + def.size.width + _rowSpacing;
+    _rowCursorY = placed.gridPosition.dy;
     if (def.size.height > _rowMaxHeightThisRow) {
       _rowMaxHeightThisRow = def.size.height;
     }
 
+    endHistoryTransaction();
     return id;
   }
 
+  String _referencePrefix(ComponentDef def) {
+    final type = def.type.trim().toUpperCase().replaceAll(RegExp(r'\s+'), '_');
+    switch (type) {
+      case 'RESISTOR':
+      case 'VARIABLE_RESISTOR_(RHEOSTAT)':
+      case 'THERMISTOR_(NTC)':
+      case 'THERMISTOR_(PTC)':
+      case 'PHOTORESISTOR_(LDR)':
+        return 'R';
+      case 'POTENTIOMETER':
+        return 'RV';
+      case 'CAPACITOR':
+        return 'C';
+      case 'INDUCTOR':
+      case 'COUPLED_INDUCTORS':
+      case 'ELECTROMAGNETIC_COIL':
+      case 'SOLENOID':
+      case 'MAGNETIC_CORE_WITH_SATURATION':
+      case 'SATURABLE_REACTOR':
+      case 'ELECTROMAGNETIC_ACTUATOR':
+        return 'L';
+      case 'TRANSFORMER':
+        return 'T';
+      case 'VARISTOR_(MOV)':
+        return 'RV';
+      case 'CRYSTAL_RESONATOR':
+        return 'Y';
+      case 'DC_VOLTAGE_SOURCE':
+      case 'AC_VOLTAGE_SOURCE':
+      case 'PULSE_VOLTAGE_SOURCE':
+      case 'SQUARE-WAVE_VOLTAGE_SOURCE':
+      case 'SINUSOIDAL_VOLTAGE_SOURCE':
+      case 'TRIANGLE-WAVE_SOURCE':
+      case 'SAWTOOTH-WAVE_SOURCE':
+        return 'V';
+      case 'DC_CURRENT_SOURCE':
+      case 'AC_CURRENT_SOURCE':
+      case 'PULSE_CURRENT_SOURCE':
+      case 'SQUARE-WAVE_CURRENT_SOURCE':
+      case 'SINUSOIDAL_CURRENT_SOURCE':
+        return 'I';
+      case 'LED':
+        return 'LED';
+      case 'PN_JUNCTION_DIODE':
+      case 'SCHOTTKY_DIODE':
+      case 'PHOTODIODE':
+      case 'TVS_DIODE':
+      case 'TUNNEL_DIODE':
+      case 'DIAC':
+      case 'TRIAC':
+        return 'D';
+      case 'ZENER_DIODE':
+        return 'DZ';
+      case 'NPN_BJT':
+      case 'PNP_BJT':
+      case 'N-CHANNEL_MOSFET':
+      case 'P-CHANNEL_MOSFET':
+      case 'N-CHANNEL_JFET':
+      case 'P-CHANNEL_JFET':
+      case 'IGBT':
+      case 'PHOTOTRANSISTOR':
+      case 'DEPLETION-MODE_MOSFET':
+      case 'ENHANCEMENT-MODE_MOSFET':
+        return type.replaceAll(RegExp(r'[^A-Z0-9_]+'), '_');
+      case 'VCVS':
+        return 'E';
+      case 'VCCS':
+        return 'G';
+      case 'CCCS':
+        return 'F';
+      case 'CCVS':
+        return 'H';
+      case 'IDEAL_OP-AMP':
+      case 'NON-IDEAL_OP-AMP':
+      case 'LM741':
+      case 'LM358':
+      case 'TL081':
+      case 'RAIL-TO-RAIL_OP-AMP':
+      case 'GENERAL-PURPOSE_COMPARATOR':
+      case 'SCHMITT_TRIGGER':
+        return 'U';
+      case 'RELAY':
+        return 'K';
+      case 'DC_MOTOR_EQUIVALENT_MODEL':
+      case 'AC_MOTOR_EQUIVALENT_MODEL':
+        return 'M';
+      case 'GENERATOR_EQUIVALENT_MODEL':
+        return 'G';
+      case 'SPST_SWITCH':
+      case 'SPDT_SWITCH':
+      case 'DPDT_SWITCH':
+      case 'ANALOG_SWITCH':
+      case 'VOLTAGE-CONTROLLED_SWITCH':
+      case 'CURRENT-CONTROLLED_SWITCH':
+        return 'S';
+      case 'FUSE':
+        return 'F';
+      case 'CIRCUIT_BREAKER':
+        return 'CB';
+      case 'BATTERY_MODEL':
+      case 'ELECTROCHEMICAL_CELL_MODEL':
+        return 'BAT';
+      case 'PHOTOVOLTAIC_MODEL':
+        return 'PV';
+      case 'GROUND':
+        return 'GND';
+      case 'DC_MOTOR':
+      case 'AC_MOTOR':
+        return 'M';
+      default:
+        return type.replaceAll(RegExp(r'[^A-Z0-9_]+'), '_');
+    }
+  }
+
+  String _nextReferenceDesignator(ComponentDef def) {
+    final prefix = _referencePrefix(def);
+    var number = 1;
+    final used = components.values.map((c) => c.label).toSet();
+    while (used.contains('$prefix$number')) {
+      number++;
+    }
+    return '$prefix$number';
+  }
+
   void moveComponent(String id, Offset newGridPosition) {
-    components[id]?.gridPosition = newGridPosition;
+    final component = components[id];
+    if (component == null) return;
+    final constrained = _constrainPosition(component, newGridPosition);
+    if (component.gridPosition == constrained ||
+        !_canOccupy(component, constrained, ignoreId: id))
+      return;
+    _recordBeforeMutation();
+    component.gridPosition = constrained;
+    notifyListeners();
+  }
+
+  /// Starts one undoable drag transaction. During the drag, overlap is
+  /// permitted as a preview; the component is resolved to a free position
+  /// when [finishComponentDrag] is called.
+  void beginComponentDrag() => beginHistoryTransaction();
+
+  void previewComponentDrag(String id, Offset newGridPosition) {
+    final component = components[id];
+    if (component == null) return;
+    final constrained = _constrainPosition(component, newGridPosition);
+    if (component.gridPosition == constrained) return;
+    component.gridPosition = constrained;
+    notifyListeners();
+  }
+
+  Set<String> collidingComponentIds(String movingId) {
+    final moving = components[movingId];
+    if (moving == null) return const {};
+    final bounds = _componentBounds(moving);
+    return {
+      for (final other in components.values)
+        if (other.id != movingId && bounds.overlaps(_componentBounds(other)))
+          other.id,
+    };
+  }
+
+  /// Snaps the dragged component to the nearest free grid location, then
+  /// commits the entire gesture as one undoable edit.
+  void finishComponentDrag(String id, {bool snapToGrid = true}) {
+    final component = components[id];
+    if (component != null) {
+      var requested = component.gridPosition;
+      if (snapToGrid) {
+        requested = Offset(
+          requested.dx.roundToDouble(),
+          requested.dy.roundToDouble(),
+        );
+      }
+      final free = _findFreePosition(
+        component.def,
+        requested,
+        rotationQuarterTurns: component.rotationQuarterTurns,
+        ignoreId: id,
+      );
+      if (free != null) component.gridPosition = free;
+    }
+    endHistoryTransaction();
     notifyListeners();
   }
 
   /// Updates one param on a placed component (e.g. 'ohms', 'farads')
   /// and notifies listeners — used by the parameter-editing panel.
-  void setComponentParam(String id, String key, double value) {
+  void setComponentParam(String id, String key, double value) =>
+      setComponentParamValue(id, key, value);
+
+  void setComponentParamValue(String id, String key, Object? value) {
     final component = components[id];
-    if (component == null) return;
+    if (component == null || component.params[key] == value) return;
+    _recordBeforeMutation();
     component.params[key] = value;
     notifyListeners();
   }
@@ -179,7 +660,8 @@ class CircuitBoard extends ChangeNotifier {
   /// Renames a placed component's user-facing label (e.g. "R1").
   void renameComponent(String id, String newLabel) {
     final component = components[id];
-    if (component == null) return;
+    if (component == null || component.label == newLabel) return;
+    _recordBeforeMutation();
     component.label = newLabel;
     notifyListeners();
   }
@@ -192,11 +674,23 @@ class CircuitBoard extends ChangeNotifier {
   void rotateComponent(String id) {
     final component = components[id];
     if (component == null) return;
-    component.rotationQuarterTurns = (component.rotationQuarterTurns + 1) % 4;
+    final nextRotation = (component.rotationQuarterTurns + 1) % 4;
+    if (!_canOccupy(
+      component,
+      component.gridPosition,
+      rotationQuarterTurns: nextRotation,
+      ignoreId: id,
+    )) {
+      return;
+    }
+    _recordBeforeMutation();
+    component.rotationQuarterTurns = nextRotation;
     notifyListeners();
   }
 
   void removeComponent(String id) {
+    if (!components.containsKey(id)) return;
+    _recordBeforeMutation();
     components.remove(id);
     wires.removeWhere(
       (_, w) => w.fromRef.componentId == id || w.toRef.componentId == id,
@@ -206,6 +700,7 @@ class CircuitBoard extends ChangeNotifier {
 
   void clearAll() {
     if (components.isEmpty && wires.isEmpty) return;
+    _recordBeforeMutation();
 
     components.clear();
     wires.clear();
@@ -222,29 +717,26 @@ class CircuitBoard extends ChangeNotifier {
     final source = components[id];
     if (source == null) return null;
 
-    final newId = 'c${_nextId++}';
-
-    // Generate a unique label for the simulation engine.
-    var newLabel = '${source.label}_copy';
-    var suffix = 2;
-
-    while (components.values.any((c) => c.label == newLabel)) {
-      newLabel = '${source.label}_copy$suffix';
-      suffix++;
-    }
-
-    // Move the duplicate far enough to sit beside the original,
-    // including when the component is rotated.
+    // Try beside the source first, then find the nearest available footprint.
     final offset =
         (source.def.size.width > source.def.size.height
             ? source.def.size.width
             : source.def.size.height) +
         1.0;
+    final freePosition = _findFreePosition(
+      source.def,
+      source.gridPosition + Offset(offset, 0),
+      rotationQuarterTurns: source.rotationQuarterTurns,
+    );
+    if (freePosition == null) return null;
 
+    _recordBeforeMutation();
+    final newId = 'c${_nextId++}';
+    final newLabel = _nextReferenceDesignator(source.def);
     components[newId] = PlacedComponent(
       id: newId,
       def: source.def,
-      gridPosition: source.gridPosition + Offset(offset, 0),
+      gridPosition: freePosition,
       rotationQuarterTurns: source.rotationQuarterTurns,
       label: newLabel,
       params: Map<String, dynamic>.of(source.params),
@@ -263,6 +755,7 @@ class CircuitBoard extends ChangeNotifier {
           (w.fromRef == to && w.toRef == from),
     );
     if (exists) return null;
+    _recordBeforeMutation();
     final id = 'w${_nextId++}';
     wires[id] = Wire(id: id, fromRef: from, toRef: to);
     notifyListeners();
@@ -270,10 +763,72 @@ class CircuitBoard extends ChangeNotifier {
   }
 
   void removeWire(String id) {
+    if (!wires.containsKey(id)) return;
+    _recordBeforeMutation();
     wires.remove(id);
     notifyListeners();
   }
 
   Offset pinWorldPosition(PinRef ref) =>
       components[ref.componentId]!.pinWorldPosition(ref.pinIndex);
+}
+
+class _BoardState {
+  const _BoardState({
+    required this.components,
+    required this.wires,
+    required this.nextId,
+    required this.rowCursorX,
+    required this.rowCursorY,
+    required this.rowMaxHeightThisRow,
+  });
+
+  final Map<String, PlacedComponent> components;
+  final Map<String, Wire> wires;
+  final int nextId;
+  final double rowCursorX;
+  final double rowCursorY;
+  final double rowMaxHeightThisRow;
+
+  bool matches(_BoardState other) {
+    if (nextId != other.nextId ||
+        rowCursorX != other.rowCursorX ||
+        rowCursorY != other.rowCursorY ||
+        rowMaxHeightThisRow != other.rowMaxHeightThisRow ||
+        components.length != other.components.length ||
+        wires.length != other.wires.length) {
+      return false;
+    }
+    for (final entry in components.entries) {
+      final a = entry.value;
+      final b = other.components[entry.key];
+      if (b == null ||
+          a.def != b.def ||
+          a.gridPosition != b.gridPosition ||
+          a.rotationQuarterTurns != b.rotationQuarterTurns ||
+          a.label != b.label ||
+          !_mapsEqual(a.params, b.params)) {
+        return false;
+      }
+    }
+    for (final entry in wires.entries) {
+      final otherWire = other.wires[entry.key];
+      if (otherWire == null ||
+          entry.value.fromRef != otherWire.fromRef ||
+          entry.value.toRef != otherWire.toRef) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  static bool _mapsEqual(Map<String, dynamic> a, Map<String, dynamic> b) {
+    if (a.length != b.length) return false;
+    for (final entry in a.entries) {
+      if (!b.containsKey(entry.key) || b[entry.key] != entry.value) {
+        return false;
+      }
+    }
+    return true;
+  }
 }

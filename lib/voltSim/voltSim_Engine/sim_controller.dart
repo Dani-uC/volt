@@ -11,6 +11,10 @@ class SimController extends ChangeNotifier {
   Netlist? _net;
   final Map<String, String> _labelByComponentId = {};
   Timer? _rebuildDebounce;
+  int _rebuildGeneration = 0;
+  bool _loadingCircuit = false;
+  bool _circuitLoaded = false;
+  bool _resumeAfterLoad = false;
 
   SimulationSnapshot? snapshot;
   List<String> errors = const [];
@@ -31,6 +35,9 @@ class SimController extends ChangeNotifier {
 
   void _onEvent(EngineEvent e) {
     if (e is SimulationSnapshot) {
+      // A frame queued by the previous circuit can arrive while a replacement
+      // is loading. Never let that stale frame repopulate a cleared snapshot.
+      if (_loadingCircuit || !_circuitLoaded) return;
       snapshot = e;
       for (var i = 0; i < e.nodeVoltages.length; i++) {
         final buf = scope.putIfAbsent(i + 1, () => <double>[]);
@@ -40,6 +47,7 @@ class SimController extends ChangeNotifier {
     } else if (e is EngineErrorEvent) {
       engineError = e.message;
       running = false;
+      if (!_loadingCircuit) _resumeAfterLoad = false;
     } else if (e is EngineStoppedEvent) {
       running = false;
     }
@@ -48,13 +56,16 @@ class SimController extends ChangeNotifier {
 
   /// Call when connectivity or the component set changes (add/delete
   /// part or wire). NOT on drags or value edits.
-  void rebuild(CircuitBoard board) {
+  void rebuild(CircuitBoard board, {bool preserveTransientState = true}) {
     _rebuildDebounce?.cancel();
-    _rebuildDebounce = Timer(const Duration(milliseconds: 50), () {
-      final wasRunning = running;
+    final generation = ++_rebuildGeneration;
+
+    _rebuildDebounce = Timer(const Duration(milliseconds: 50), () async {
+      // Keep a pending run request if another rebuild superseded an in-flight
+      // load. A user Stop explicitly clears this request.
+      final shouldResume = running || _resumeAfterLoad;
+      _resumeAfterLoad = shouldResume;
       final net = buildNetlist(board);
-
-
 
       debugPrint('========== NETLIST DEBUG ==========');
       debugPrint('Node count: ${net.nodeCount}');
@@ -79,9 +90,6 @@ class SimController extends ChangeNotifier {
       debugPrint('Netlist errors: ${net.errors}');
       debugPrint('===================================');
 
-
-
-      
       _labelByComponentId
         ..clear()
         ..addEntries(
@@ -94,28 +102,70 @@ class SimController extends ChangeNotifier {
       engineError = null;
       scope.clear();
       snapshot = null;
+
       if (errors.isNotEmpty) {
+        _loadingCircuit = false;
+        _circuitLoaded = false;
+        _resumeAfterLoad = false;
         _engine.stopSimulation();
         running = false;
         notifyListeners();
         return;
       }
-      _engine.loadCircuit(net.nodeCount, net.components, dt: dt);
-      // The worker halts on LoadCircuitCmd without telling us, so resume explicitly
+
+      // The worker stops the old simulation when it receives LoadCircuitCmd.
+      // Wait for its explicit result before allowing Run or resuming playback.
+      _loadingCircuit = true;
+      _circuitLoaded = false;
       running = false;
-      if (wasRunning) start();
+      notifyListeners();
+
+      final loaded = await _engine.loadCircuit(
+        net.nodeCount,
+        net.components,
+        dt: dt,
+        preserveTransientState: preserveTransientState,
+      );
+
+      // A newer rebuild may have been requested while this load was pending.
+      // Its completion must not resume or otherwise mutate the newer request.
+      if (generation != _rebuildGeneration) return;
+
+      if (!loaded) {
+        _loadingCircuit = false;
+        _circuitLoaded = false;
+        _resumeAfterLoad = false;
+        running = false;
+        snapshot = null;
+        notifyListeners();
+        return;
+      }
+
+      _loadingCircuit = false;
+      _circuitLoaded = true;
+      final resume = _resumeAfterLoad;
+      _resumeAfterLoad = false;
+      running = false;
+      if (resume) start();
       notifyListeners();
     });
   }
 
   void start() {
-    if (_net == null || errors.isNotEmpty) return;
+    if (_loadingCircuit) {
+      _resumeAfterLoad = true;
+      return;
+    }
+    if (!_circuitLoaded || _net == null || errors.isNotEmpty) return;
+    _resumeAfterLoad = false;
     running = true;
     _engine.startSimulation(stepsPerFrame: stepsPerFrame);
     notifyListeners();
   }
 
   void stop() {
+    // Stop also cancels an automatic resume waiting for a circuit load.
+    _resumeAfterLoad = false;
     _engine.stopSimulation();
     running = false;
     notifyListeners();
@@ -123,7 +173,8 @@ class SimController extends ChangeNotifier {
 
   void reset(CircuitBoard board) {
     stop(); // running = false first, so rebuild won't auto-resume
-    rebuild(board);
+    // Unlike a switch/topology change, an explicit reset clears stored energy.
+    rebuild(board, preserveTransientState: false);
   }
 
   /// Dial drag. Live for R / V / I; everything else needs a reload.
@@ -179,6 +230,8 @@ class SimController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _rebuildGeneration++;
+    _resumeAfterLoad = false;
     _rebuildDebounce?.cancel();
     _sub?.cancel();
     _engine.dispose();

@@ -102,8 +102,10 @@ class WirePainter extends CustomPainter {
 
     final speed = _speedForCurrent(current);
 
-    // Positive terminal current flows towards fromRef.
-    final reverse = current > 0;
+    // The synthetic wire resistor is ordered [fromRef, toRef]. Its positive
+    // current is (Vfrom - Vto) / R, so particles move from fromRef to toRef.
+    // Negative current means the actual voltage gradient is reversed.
+    final reverse = current < 0;
 
     final travel = simTime * speed;
 
@@ -181,6 +183,40 @@ class WirePainter extends CustomPainter {
 
     return closestWireId;
   }
+
+  void _drawWireCurrentLabel(Canvas canvas, Path path, double current) {
+    final metrics = path.computeMetrics().toList();
+    if (metrics.isEmpty) return;
+    final metric = metrics.first;
+    final tangent = metric.getTangentForOffset(metric.length / 2);
+    if (tangent == null) return;
+
+    final magnitude = current.abs();
+    final value = magnitude >= 1.0
+        ? '${current.toStringAsFixed(3)} A'
+        : magnitude >= 1e-3
+        ? '${(current * 1e3).toStringAsFixed(2)} mA'
+        : '${(current * 1e6).toStringAsFixed(2)} µA';
+    final textPainter = TextPainter(
+      text: TextSpan(
+        text: value,
+        style: const TextStyle(
+          color: Color(0xFFE7ECF2),
+          fontSize: 10,
+          fontWeight: FontWeight.w600,
+          shadows: [Shadow(color: Color(0xCC0B0E13), blurRadius: 3)],
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    // Offset the text slightly above the wire; deliberately no label box.
+    textPainter.paint(
+      canvas,
+      tangent.position +
+          Offset(-textPainter.width / 2, -textPainter.height - 5),
+    );
+  }
+
   // ---------------------------------------------------------------
   // PAINT
   // ---------------------------------------------------------------
@@ -241,16 +277,10 @@ class WirePainter extends CustomPainter {
       canvas.drawPath(path, wirePaint);
 
       // Current-flow animation.
-      final fromCurrent = sim?.currentAtPin(wire.fromRef);
-
-      final current =
-          fromCurrent ??
-          (sim?.currentAtPin(wire.toRef) != null
-              ? -sim!.currentAtPin(wire.toRef)!
-              : null);
-
+      final current = sim?.currentThroughWire(wire.id);
       if (current != null && snap != null) {
         _drawCurrentAnimation(canvas, path, current, simTime, voltageIntensity);
+        _drawWireCurrentLabel(canvas, path, current);
       }
     }
   }

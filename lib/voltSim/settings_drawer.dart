@@ -55,8 +55,7 @@ class SettingsDrawer extends StatelessWidget {
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               activeThumbColor: _phosphor,
-              title:
-                  const Text('Snap to grid', style: TextStyle(color: _text)),
+              title: const Text('Snap to grid', style: TextStyle(color: _text)),
               value: snapToGrid,
               onChanged: onSnapToGridChanged,
             ),

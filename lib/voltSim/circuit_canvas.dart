@@ -9,12 +9,6 @@ import 'dart:math';
 
 /// Draws a palette component directly with CustomPainter so the symbol
 /// stays vector-sharp while the whole canvas is zoomed by InteractiveViewer.
-Widget _componentSymbol(ComponentDef def, Size boxSize, Color color) {
-  return CustomPaint(
-    size: boxSize,
-    painter: CircuitSymbolPainter(definition: def, strokeColor: color),
-  );
-}
 
 class CircuitCanvas extends StatefulWidget {
   final bool gridType;
@@ -53,9 +47,30 @@ class CircuitCanvas extends StatefulWidget {
 
 class CircuitCanvasState extends State<CircuitCanvas> {
   // Must match CircuitGrid's gridSize.
-  static const double cellSize = 20.0;
+  static const double cellSize = CircuitBoard.cellSize;
 
-  static const double canvasSize = 4000.0;
+  static const double canvasSize = CircuitBoard.canvasSize;
+
+  final TransformationController _transformationController =
+      TransformationController();
+  final GlobalKey _viewportKey = GlobalKey();
+
+  /// Centre of the visible viewport converted into circuit-grid coordinates.
+  /// This lets the parts drawer add components where the user is looking,
+  /// including after zooming and panning the canvas.
+  Offset visibleCanvasCenterGrid({double obscuredLeft = 0}) {
+    final renderObject = _viewportKey.currentContext?.findRenderObject();
+    if (renderObject is! RenderBox || !renderObject.hasSize) {
+      return Offset(CircuitBoard.gridExtent / 2, CircuitBoard.gridExtent / 2);
+    }
+    final visibleLeft = obscuredLeft.clamp(0.0, renderObject.size.width);
+    final visibleCenter = Offset(
+      visibleLeft + (renderObject.size.width - visibleLeft) / 2,
+      renderObject.size.height / 2,
+    );
+    final sceneCenter = _transformationController.toScene(visibleCenter);
+    return sceneCenter / cellSize;
+  }
 
   // ------------------------------------------------------------
   // WIRING STATE
@@ -88,7 +103,7 @@ class CircuitCanvasState extends State<CircuitCanvas> {
   // SIM: PARAM TRACKING
   //
   // The board notifies on every change (including drags), so we diff
-  // each component's numeric params against the last values we saw.
+  // each component's params against the last values we saw.
   // That catches dial/panel edits without touching the panel code:
   //   - live-adjustable value (R / V / I)  -> SetValueCmd, no reload
   //   - any other param or a label change  -> reload the circuit
@@ -100,13 +115,11 @@ class CircuitCanvasState extends State<CircuitCanvas> {
     'currentSource': 'amps',
   };
 
-  final Map<String, Map<String, double>> _lastParams = {};
+  final Map<String, Map<String, Object?>> _lastParams = {};
   final Map<String, String> _lastLabels = {};
 
-  Map<String, double> _numericParams(PlacedComponent c) => {
-    for (final e in c.params.entries)
-      if (e.value is num) e.key: (e.value as num).toDouble(),
-  };
+  Map<String, Object?> _trackedParams(PlacedComponent c) =>
+      Map<String, Object?>.of(c.params);
 
   void selectComponent(String id) {
     if (!widget.board.components.containsKey(id)) return;
@@ -124,7 +137,7 @@ class CircuitCanvasState extends State<CircuitCanvas> {
     _lastParams.clear();
     _lastLabels.clear();
     for (final c in widget.board.components.values) {
-      _lastParams[c.id] = _numericParams(c);
+      _lastParams[c.id] = _trackedParams(c);
       _lastLabels[c.id] = c.label;
     }
   }
@@ -141,7 +154,7 @@ class CircuitCanvasState extends State<CircuitCanvas> {
       final type = c.def.engineType;
       if (type == null) continue; // ground etc.
 
-      final current = _numericParams(c);
+      final current = _trackedParams(c);
       final prev = _lastParams[c.id];
       final prevLabel = _lastLabels[c.id];
       _lastParams[c.id] = current;
@@ -152,13 +165,26 @@ class CircuitCanvasState extends State<CircuitCanvas> {
       if (prev == null) continue;
 
       // The engine keys everything by label, so a rename needs a reload.
-      if (prevLabel != c.label) needsRebuild = true;
+      final labelChanged = prevLabel != c.label;
+      if (labelChanged) needsRebuild = true;
 
-      for (final entry in current.entries) {
-        if (prev[entry.key] == entry.value) continue;
-        if (_liveParamKey[type] == entry.key) {
-          widget.sim.setValue(c.label, type, entry.value, board);
+      final changedKeys = <String>{...prev.keys, ...current.keys};
+      for (final key in changedKeys) {
+        final existedBefore = prev.containsKey(key);
+        final existsNow = current.containsKey(key);
+        if (existedBefore == existsNow && prev[key] == current[key]) {
+          continue;
+        }
+
+        final value = current[key];
+        if (!labelChanged &&
+            existsNow &&
+            value is num &&
+            _liveParamKey[type] == key) {
+          widget.sim.setValue(c.label, type, value.toDouble(), board);
         } else {
+          // Boolean flags and parameter additions/removals require a full
+          // rebuild just like any other non-live model parameter.
           needsRebuild = true;
         }
       }
@@ -194,6 +220,7 @@ class CircuitCanvasState extends State<CircuitCanvas> {
   @override
   void dispose() {
     widget.board.removeListener(_onBoardChanged);
+    _transformationController.dispose();
 
     super.dispose();
   }
@@ -320,6 +347,7 @@ class CircuitCanvasState extends State<CircuitCanvas> {
     }
 
     _movingComponentId = componentId;
+    widget.board.beginComponentDrag();
 
     _moveStartGridPos = component.gridPosition;
 
@@ -339,23 +367,14 @@ class CircuitCanvasState extends State<CircuitCanvas> {
 
     final newGridPosition = start + (_moveAccumulatedPixels / cellSize);
 
-    widget.board.moveComponent(id, newGridPosition);
+    widget.board.previewComponentDrag(id, newGridPosition);
   }
 
   void _endMove() {
     final id = _movingComponentId;
 
-    if (id != null && widget.snapToGrid) {
-      final component = widget.board.components[id];
-
-      if (component != null) {
-        final current = component.gridPosition;
-
-        widget.board.moveComponent(
-          id,
-          Offset(current.dx.roundToDouble(), current.dy.roundToDouble()),
-        );
-      }
+    if (id != null) {
+      widget.board.finishComponentDrag(id, snapToGrid: widget.snapToGrid);
     }
 
     _movingComponentId = null;
@@ -414,6 +433,8 @@ class CircuitCanvasState extends State<CircuitCanvas> {
         ColoredBox(
           color: const Color(0xFF0B0E13),
           child: InteractiveViewer(
+            key: _viewportKey,
+            transformationController: _transformationController,
             minScale: 0.2,
             maxScale: 5.0,
             constrained: false,
@@ -458,13 +479,26 @@ class CircuitCanvasState extends State<CircuitCanvas> {
                   ),
 
                   // COMPONENTS
-                  for (final component in widget.board.components.values)
+                  for (final component in [
+                    ...widget.board.components.values.where(
+                      (c) => c.id != _movingComponentId,
+                    ),
+                    ...widget.board.components.values.where(
+                      (c) => c.id == _movingComponentId,
+                    ),
+                  ])
                     _PlacedComponentWidget(
                       key: ValueKey(component.id),
                       component: component,
+                      sim: widget.sim,
                       cellSize: cellSize,
                       selectedWirePin: _selectedWirePin,
                       isSelected: component.id == _selectedComponentId,
+                      isCollisionTarget:
+                          _movingComponentId != null &&
+                          widget.board
+                              .collidingComponentIds(_movingComponentId!)
+                              .contains(component.id),
                       onTap: () {
                         _selectComponent(component.id);
                       },
@@ -495,6 +529,7 @@ class CircuitCanvasState extends State<CircuitCanvas> {
                   key: ValueKey(selectedComponent.id),
                   board: widget.board,
                   component: selectedComponent,
+                  sim: widget.sim,
                   onClose: _deselectComponent,
                   onDelete: _deleteSelectedComponent,
                   onRotate: _rotateSelectedComponent,
@@ -504,6 +539,7 @@ class CircuitCanvasState extends State<CircuitCanvas> {
                   key: ValueKey(selectedWire.id),
                   board: widget.board,
                   wire: selectedWire,
+                  sim: widget.sim,
                   onClose: () {
                     setState(() {
                       _selectedWireId = null;
@@ -523,13 +559,192 @@ class CircuitCanvasState extends State<CircuitCanvas> {
 // PLACED COMPONENT  (unchanged)
 // ==================================================================
 
+class _AnimatedComponentSymbol extends StatefulWidget {
+  const _AnimatedComponentSymbol({
+    required this.component,
+    required this.sim,
+    required this.size,
+    required this.strokeColor,
+  });
+
+  final PlacedComponent component;
+  final SimController sim;
+  final Size size;
+  final Color strokeColor;
+
+  @override
+  State<_AnimatedComponentSymbol> createState() =>
+      _AnimatedComponentSymbolState();
+}
+
+class _AnimatedComponentSymbolState extends State<_AnimatedComponentSymbol>
+    with TickerProviderStateMixin {
+  AnimationController? _rotor;
+  AnimationController? _ledPulse;
+
+  static const _ledColors = <Color>[
+    Color(0xFFFF3B30),
+    Color(0xFFFF9500),
+    Color(0xFFFFCC00),
+    Color(0xFF34C759),
+    Color(0xFF007AFF),
+    Color(0xFFFFFFFF),
+  ];
+
+  bool get _isMotor =>
+      widget.component.def.engineType == 'dcMotor' ||
+      widget.component.def.engineType == 'acMotor';
+  bool get _isLed => widget.component.def.engineType == 'led';
+  bool get _needsSimulationUpdates => _isMotor || _isLed;
+
+  // LED conventional current is positive from anode to cathode. Reverse
+  // leakage must not illuminate the LED.
+  double get _current =>
+      widget.sim.currentThroughComponent(widget.component) ?? 0.0;
+
+  double get _forwardLedCurrent => _current > 1e-7 ? _current : 0.0;
+
+  void _syncAnimation() {
+    final rotor = _rotor;
+    if (_isMotor &&
+        rotor != null &&
+        widget.sim.running &&
+        _current.abs() > 0.001) {
+      final periodMs = (1000.0 / (1.0 + _current.abs() * 2.0))
+          .clamp(180.0, 1000.0)
+          .toInt();
+      rotor.duration = Duration(milliseconds: periodMs);
+      if (!rotor.isAnimating) rotor.repeat();
+    } else if (rotor != null && rotor.isAnimating) {
+      rotor.stop();
+      rotor.value = 0;
+    }
+
+    final pulse = _ledPulse;
+    if (_isLed &&
+        pulse != null &&
+        widget.sim.running &&
+        _forwardLedCurrent > 0) {
+      if (!pulse.isAnimating) pulse.repeat(reverse: true);
+    } else if (pulse != null && pulse.isAnimating) {
+      pulse.stop();
+      pulse.value = 1.0;
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    if (_isMotor) {
+      _rotor = AnimationController(
+        vsync: this,
+        duration: const Duration(milliseconds: 700),
+      );
+    }
+    if (_isLed) {
+      _ledPulse = AnimationController(
+        vsync: this,
+        duration: const Duration(milliseconds: 520),
+        value: 1.0,
+      );
+    }
+    if (_needsSimulationUpdates) widget.sim.addListener(_onSimulationChanged);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _syncAnimation();
+    });
+  }
+
+  void _onSimulationChanged() {
+    _syncAnimation();
+    if (_isLed && mounted) setState(() {});
+  }
+
+  @override
+  void didUpdateWidget(covariant _AnimatedComponentSymbol oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final oldType = oldWidget.component.def.engineType;
+    final newType = widget.component.def.engineType;
+    if (oldWidget.sim != widget.sim || oldType != newType) {
+      if (oldType == 'led' || oldType == 'dcMotor' || oldType == 'acMotor') {
+        oldWidget.sim.removeListener(_onSimulationChanged);
+      }
+      if (_needsSimulationUpdates) widget.sim.addListener(_onSimulationChanged);
+    }
+    if (oldType != newType) {
+      if (_ledPulse != null && !_isLed) {
+        _ledPulse!.dispose();
+        _ledPulse = null;
+      } else if (_ledPulse == null && _isLed) {
+        _ledPulse = AnimationController(
+          vsync: this,
+          duration: const Duration(milliseconds: 520),
+          value: 1.0,
+        );
+      }
+      if (_rotor != null && !_isMotor) {
+        _rotor!.dispose();
+        _rotor = null;
+      } else if (_rotor == null && _isMotor) {
+        _rotor = AnimationController(
+          vsync: this,
+          duration: const Duration(milliseconds: 700),
+        );
+      }
+    }
+    _syncAnimation();
+  }
+
+  @override
+  void dispose() {
+    if (_needsSimulationUpdates)
+      widget.sim.removeListener(_onSimulationChanged);
+    _rotor?.dispose();
+    _ledPulse?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final def = widget.component.def;
+    final colorIndex =
+        (widget.component.params['colorIndex'] as num?)?.toInt() ?? 0;
+    final ledColor =
+        _ledColors[colorIndex.clamp(0, _ledColors.length - 1).toInt()];
+    final baseLedIntensity = def.engineType == 'led'
+        ? (_forwardLedCurrent / 0.012).clamp(0.0, 1.0).toDouble()
+        : 0.0;
+    final pulse = _ledPulse;
+    final pulseFactor = pulse == null ? 1.0 : 0.82 + pulse.value * 0.18;
+    final ledIntensity = baseLedIntensity * pulseFactor;
+    Widget buildSymbol() => CustomPaint(
+      size: widget.size,
+      painter: CircuitSymbolPainter(
+        definition: def,
+        strokeColor: widget.strokeColor,
+        ledColor: ledColor,
+        ledIntensity: ledIntensity,
+        rotorPhase: _rotor?.value ?? 0.0,
+      ),
+    );
+    final rotor = _rotor;
+    final animation = rotor ?? _ledPulse;
+    if (animation == null) return buildSymbol();
+    return AnimatedBuilder(
+      animation: animation,
+      builder: (context, _) => buildSymbol(),
+    );
+  }
+}
+
 class _PlacedComponentWidget extends StatelessWidget {
   const _PlacedComponentWidget({
     super.key,
     required this.component,
+    required this.sim,
     required this.cellSize,
     required this.selectedWirePin,
     required this.isSelected,
+    required this.isCollisionTarget,
     required this.onTap,
     required this.onPinTap,
     required this.onMoveStart,
@@ -538,9 +753,11 @@ class _PlacedComponentWidget extends StatelessWidget {
   });
 
   final PlacedComponent component;
+  final SimController sim;
   final double cellSize;
   final PinRef? selectedWirePin;
   final bool isSelected;
+  final bool isCollisionTarget;
   final VoidCallback onTap;
   final void Function(int pinIndex) onPinTap;
   final VoidCallback onMoveStart;
@@ -582,11 +799,11 @@ class _PlacedComponentWidget extends StatelessWidget {
 
       switch (turns) {
         case 1:
-          return Offset(width / 2 + dy, height / 2 - dx);
+          return Offset(width / 2 - dy, height / 2 + dx);
         case 2:
           return Offset(width / 2 - dx, height / 2 - dy);
         case 3:
-          return Offset(width / 2 - dy, height / 2 + dx);
+          return Offset(width / 2 + dy, height / 2 - dx);
         default:
           return Offset(x, y);
       }
@@ -619,7 +836,7 @@ class _PlacedComponentWidget extends StatelessWidget {
               onPanEnd: (_) => onMoveEnd(),
               child: Center(
                 child: Transform.rotate(
-                  angle: -turns * pi / 2,
+                  angle: turns * pi / 2,
                   alignment: Alignment.center,
                   child: SizedBox(
                     width: width,
@@ -631,10 +848,13 @@ class _PlacedComponentWidget extends StatelessWidget {
                         SizedBox(
                           width: width,
                           height: height,
-                          child: _componentSymbol(
-                            def,
-                            Size(width, height),
-                            isSelected
+                          child: _AnimatedComponentSymbol(
+                            component: component,
+                            sim: sim,
+                            size: Size(width, height),
+                            strokeColor: isCollisionTarget
+                                ? const Color(0xFFFF3B45)
+                                : isSelected
                                 ? const Color(0xFF5B93FF)
                                 : const Color(0xFFB8C4D0),
                           ),
@@ -646,7 +866,7 @@ class _PlacedComponentWidget extends StatelessWidget {
                           right: -20,
                           top: height + 3,
                           child: Transform.rotate(
-                            angle: turns * pi / 2,
+                            angle: -turns * pi / 2,
                             child: Center(
                               child: Container(
                                 padding: const EdgeInsets.symmetric(
@@ -654,7 +874,9 @@ class _PlacedComponentWidget extends StatelessWidget {
                                   vertical: 2,
                                 ),
                                 decoration: BoxDecoration(
-                                  color: isSelected
+                                  color: isCollisionTarget
+                                      ? const Color(0xFFB4232C)
+                                      : isSelected
                                       ? const Color(0xFF5B93FF)
                                       : const Color(0xFF26313D),
                                   borderRadius: BorderRadius.circular(5),

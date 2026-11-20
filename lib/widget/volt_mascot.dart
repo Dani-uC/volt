@@ -12,6 +12,7 @@ enum VoltEmotion {
   sleepy,
   sad,
   wink,
+  engineering,
 }
 
 class VoltMascot extends StatefulWidget {
@@ -98,7 +99,7 @@ class _VoltMascotState extends State<VoltMascot>
 // smooth instead of snapping.
 // ============================================================
 
-enum _Sym { none, sparkles, question, exclaim, zzz, dots, tear }
+enum _Sym { none, sparkles, question, exclaim, zzz, dots, tear, gear }
 
 class _Face {
   final Color accent;
@@ -122,6 +123,7 @@ class _Face {
   final double bobA, bobB; // float amplitude at 1x and 2x per loop
   final double handUp; // 1 = thumbs-up, 0 = arm resting
   final double energy; // glow strength
+  final double outfit; // 0..1 engineering gear (hard hat, vest, wrench)
   final _Sym symbol;
 
   const _Face({
@@ -152,6 +154,7 @@ class _Face {
     this.bobB = 0,
     this.handUp = 0,
     this.energy = 1,
+    this.outfit = 0,
     this.symbol = _Sym.none,
   });
 
@@ -293,6 +296,25 @@ class _Face {
     symbol: _Sym.sparkles,
   );
 
+  static const _engineering = _Face(
+    accent: Color(0xFF2FD6E8),
+    openL: 0.95,
+    openR: 0.95,
+    lookY: 1.5,
+    browA: 1,
+    browTilt: -2.5,
+    mouthW: 6.5,
+    mouthCurve: 5,
+    mouthY: 77,
+    mouthSkew: 1.5,
+    headTilt: 0.03,
+    sway: 0.02,
+    bobA: 1.4,
+    energy: 1.1,
+    outfit: 1,
+    symbol: _Sym.gear,
+  );
+
   static _Face of(VoltEmotion e) {
     switch (e) {
       case VoltEmotion.happy:
@@ -311,6 +333,8 @@ class _Face {
         return _sad;
       case VoltEmotion.wink:
         return _wink;
+      case VoltEmotion.engineering:
+        return _engineering;
     }
   }
 
@@ -344,6 +368,7 @@ class _Face {
       bobB: l(a.bobB, b.bobB),
       handUp: l(a.handUp, b.handUp),
       energy: l(a.energy, b.energy),
+      outfit: l(a.outfit, b.outfit),
       symbol: b.symbol,
     );
   }
@@ -669,6 +694,8 @@ class _MascotPainter extends CustomPainter {
       );
     }
 
+    _drawVest(canvas);
+
     // Lower panel seam.
     canvas.drawLine(
       const Offset(60, 165),
@@ -677,6 +704,110 @@ class _MascotPainter extends CustomPainter {
         ..color = Colors.white.withValues(alpha: 0.08)
         ..strokeWidth = 1,
     );
+  }
+
+  // ----------------------------------------------------------
+  // ENGINEERING GEAR: hi-vis vest
+  // Orange vest with reflective tape; the chest window keeps the
+  // V emblem visible.
+  // ----------------------------------------------------------
+
+  void _drawVest(Canvas canvas) {
+    final o = _f.outfit;
+    if (o < 0.01) return;
+
+    final torso = RRect.fromRectAndCorners(
+      const Rect.fromLTWH(50, 114, 60, 58),
+      topLeft: const Radius.circular(24),
+      topRight: const Radius.circular(24),
+      bottomLeft: const Radius.circular(16),
+      bottomRight: const Radius.circular(16),
+    );
+    final window = RRect.fromRectAndRadius(
+      const Rect.fromLTWH(58.5, 120.5, 43, 43),
+      const Radius.circular(15),
+    );
+
+    final vest = Path()
+      ..fillType = PathFillType.evenOdd
+      ..addRRect(torso)
+      ..addRRect(window);
+
+    canvas.saveLayer(
+      const Rect.fromLTWH(40, 105, 80, 75),
+      Paint()..color = Colors.white.withValues(alpha: o),
+    );
+
+    // Fabric.
+    canvas.drawPath(
+      vest,
+      Paint()
+        ..shader = const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFFFFA64D), Color(0xFFFF6B00), Color(0xFFC94700)],
+          stops: [0.0, 0.5, 1.0],
+        ).createShader(torso.outerRect),
+    );
+
+    canvas.save();
+    canvas.clipPath(vest);
+
+    // Shading at the outer edge and around the chest window.
+    canvas.drawRRect(
+      torso,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 8
+        ..color = const Color(0xFF7A2A00).withValues(alpha: 0.35)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4),
+    );
+    canvas.drawRRect(
+      window,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 5
+        ..color = Colors.black.withValues(alpha: 0.4)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3),
+    );
+
+    // Reflective tape: two vertical bands and one around the waist.
+    const tape = [
+      Rect.fromLTWH(52.4, 120, 3.8, 46),
+      Rect.fromLTWH(103.8, 120, 3.8, 46),
+      Rect.fromLTWH(48, 164.6, 64, 3.6),
+    ];
+    for (final r in tape) {
+      canvas.drawRect(
+        r,
+        Paint()
+          ..shader = const LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [Color(0xFFF7FAFF), Color(0xFFB9C6DA)],
+          ).createShader(r),
+      );
+      canvas.drawRect(
+        r,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 0.6
+          ..color = const Color(0xFF5A2A10).withValues(alpha: 0.35),
+      );
+    }
+
+    canvas.restore();
+
+    // Window rim.
+    canvas.drawRRect(
+      window,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 0.8
+        ..color = const Color(0xFFFFC38A).withValues(alpha: 0.55),
+    );
+
+    canvas.restore();
   }
 
   // ----------------------------------------------------------
@@ -811,7 +942,64 @@ class _MascotPainter extends CustomPainter {
       ..quadraticBezierTo(33, 140, 38, 156);
 
     _limb(canvas, arm, 11);
+    _drawWrench(canvas);
     _restingFist(canvas, const Offset(39, 162));
+  }
+
+  // ----------------------------------------------------------
+  // ENGINEERING GEAR: wrench held in the left fist
+  // ----------------------------------------------------------
+
+  void _drawWrench(Canvas canvas) {
+    final o = _f.outfit;
+    if (o < 0.01) return;
+
+    final twirl = math.sin(_t * math.pi * 4) * 0.05;
+
+    canvas.saveLayer(
+      const Rect.fromLTWH(0, 100, 90, 90),
+      Paint()..color = Colors.white.withValues(alpha: o),
+    );
+    canvas.translate(41, 161);
+    canvas.rotate(-0.55 + twirl);
+
+    final handle = RRect.fromRectAndRadius(
+      const Rect.fromLTWH(-3.4, -27, 6.8, 38),
+      const Radius.circular(3.4),
+    );
+    final head = Path.combine(
+      PathOperation.difference,
+      Path()..addOval(const Rect.fromLTWH(-8, -39, 16, 16)),
+      Path()..addRect(const Rect.fromLTWH(-3.2, -42, 6.4, 10)),
+    );
+
+    final shadow = Paint()
+      ..color = Colors.black.withValues(alpha: 0.35)
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2);
+    canvas.save();
+    canvas.translate(1, 2);
+    canvas.drawRRect(handle, shadow);
+    canvas.drawPath(head, shadow);
+    canvas.restore();
+
+    final metal = Paint()
+      ..shader = const LinearGradient(
+        begin: Alignment.centerLeft,
+        end: Alignment.centerRight,
+        colors: [Color(0xFFF4F8FF), Color(0xFFAFC0D8), Color(0xFF6F84A6)],
+      ).createShader(const Rect.fromLTWH(-8, -40, 16, 52));
+    final edge = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 0.9
+      ..strokeJoin = StrokeJoin.round
+      ..color = const Color(0xFF3A4C6B).withValues(alpha: 0.8);
+
+    canvas.drawRRect(handle, metal);
+    canvas.drawRRect(handle, edge);
+    canvas.drawPath(head, metal);
+    canvas.drawPath(head, edge);
+
+    canvas.restore();
   }
 
   void _restingFist(Canvas canvas, Offset c) {
@@ -1023,6 +1211,8 @@ class _MascotPainter extends CustomPainter {
 
     _drawVisor(canvas, blink);
 
+    _drawHat(canvas);
+
     // Near ear cup in front.
     _drawEarCup(canvas, const Offset(23, 65), shaded: false);
   }
@@ -1103,6 +1293,174 @@ class _MascotPainter extends CustomPainter {
   // ----------------------------------------------------------
   // FACE
   // ----------------------------------------------------------
+
+  // ----------------------------------------------------------
+  // ENGINEERING GEAR: hard hat
+  // Drops onto the head when engineering mode starts.
+  // ----------------------------------------------------------
+
+  void _drawHat(Canvas canvas) {
+    final o = _f.outfit;
+    if (o < 0.01) return;
+
+    canvas.saveLayer(
+      const Rect.fromLTWH(-20, -60, 200, 140),
+      Paint()..color = Colors.white.withValues(alpha: (o * 3).clamp(0.0, 1.0)),
+    );
+    canvas.translate(0, -(1 - o) * 34);
+
+    final dome = Path()
+      ..moveTo(26, 37)
+      ..cubicTo(26, 12, 50, 5, 78, 5)
+      ..cubicTo(106, 5, 130, 12, 130, 37)
+      ..close();
+
+    final brim = RRect.fromRectAndRadius(
+      const Rect.fromLTWH(21, 32, 114, 9),
+      const Radius.circular(4.5),
+    );
+
+    // Shadow the brim casts onto the visor.
+    canvas.drawRRect(
+      brim.shift(const Offset(0, 4)),
+      Paint()
+        ..color = Colors.black.withValues(alpha: 0.45)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3.5),
+    );
+
+    // Dome.
+    canvas.drawPath(
+      dome,
+      Paint()
+        ..shader = const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            Color(0xFFFFF3A6),
+            Color(0xFFFFC82A),
+            Color(0xFFE59A06),
+            Color(0xFFB87400),
+          ],
+          stops: [0.0, 0.35, 0.75, 1.0],
+        ).createShader(dome.getBounds()),
+    );
+
+    canvas.save();
+    canvas.clipPath(dome);
+
+    // Edge shading so the dome reads as curved.
+    canvas.drawPath(
+      dome,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 10
+        ..color = const Color(0xFF7A4A00).withValues(alpha: 0.35)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5),
+    );
+
+    // Centre ridge.
+    const ridge = Rect.fromLTWH(70, 4, 16, 32);
+    canvas.drawRect(
+      ridge,
+      Paint()
+        ..shader = const LinearGradient(
+          colors: [Color(0xFFE29B08), Color(0xFFFFE27A), Color(0xFFE29B08)],
+        ).createShader(ridge),
+    );
+    final ridgeEdge = Paint()
+      ..color = const Color(0xFF7A4A00).withValues(alpha: 0.35)
+      ..strokeWidth = 0.8;
+    canvas.drawLine(const Offset(70, 5), const Offset(70, 34), ridgeEdge);
+    canvas.drawLine(const Offset(86, 5), const Offset(86, 34), ridgeEdge);
+
+    // Side ribs.
+    final rib = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.1
+      ..color = const Color(0xFF7A4A00).withValues(alpha: 0.25);
+    canvas.drawPath(
+      Path()
+        ..moveTo(55, 8)
+        ..quadraticBezierTo(50, 22, 50, 34),
+      rib,
+    );
+    canvas.drawPath(
+      Path()
+        ..moveTo(101, 8)
+        ..quadraticBezierTo(106, 22, 106, 34),
+      rib,
+    );
+
+    // Specular.
+    canvas.drawArc(
+      const Rect.fromLTWH(30, 8, 96, 60),
+      3.5,
+      1.15,
+      false,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 3
+        ..strokeCap = StrokeCap.round
+        ..color = Colors.white.withValues(alpha: 0.8)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 1.5),
+    );
+
+    canvas.restore();
+
+    // Brim.
+    canvas.drawRRect(
+      brim,
+      Paint()
+        ..shader = const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0xFFFFD84A), Color(0xFFD98E04)],
+        ).createShader(brim.outerRect),
+    );
+    canvas.drawRRect(
+      brim,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 0.8
+        ..color = const Color(0xFF7A4A00).withValues(alpha: 0.5),
+    );
+    canvas.drawLine(
+      const Offset(28, 33.6),
+      const Offset(128, 33.6),
+      Paint()
+        ..color = Colors.white.withValues(alpha: 0.45)
+        ..strokeWidth = 1
+        ..strokeCap = StrokeCap.round,
+    );
+
+    // Small badge with a mini V.
+    final badge = RRect.fromRectAndRadius(
+      const Rect.fromLTWH(70, 15, 16, 11),
+      const Radius.circular(3),
+    );
+    canvas.drawRRect(badge, Paint()..color = _graphite);
+    canvas.drawRRect(
+      badge,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 0.8
+        ..color = const Color(0xFFB8C8E0).withValues(alpha: 0.6),
+    );
+    canvas.drawPath(
+      Path()
+        ..moveTo(74, 18)
+        ..lineTo(76.8, 18)
+        ..lineTo(78, 21.2)
+        ..lineTo(79.2, 18)
+        ..lineTo(82, 18)
+        ..lineTo(78.8, 24)
+        ..lineTo(77.2, 24)
+        ..close(),
+      Paint()..color = green,
+    );
+
+    canvas.restore();
+  }
 
   void _drawFace(Canvas canvas, double blink) {
     _drawEyes(canvas, blink);
@@ -1412,12 +1770,13 @@ class _MascotPainter extends CustomPainter {
 
   void _drawAntenna(Canvas canvas, double t, double glow) {
     final sway = math.sin(t * math.pi * 2 + 0.6) * 1.8;
-    const base = Offset(96, 18);
-    final tip = Offset(104 + sway, 4);
+    final o = _f.outfit;
+    final base = Offset(96, 18 - 10 * o);
+    final tip = Offset(104 + sway, base.dy - (14 - 5 * o));
 
     // Collar.
     final collar = RRect.fromRectAndRadius(
-      const Rect.fromLTWH(91, 14, 10, 5),
+      Rect.fromLTWH(91, 14 - 10 * o, 10, 5),
       const Radius.circular(2.5),
     );
     canvas.drawRRect(collar, Paint()..shader = _silver(collar.outerRect));
@@ -1470,6 +1829,9 @@ class _MascotPainter extends CustomPainter {
 
     final d = _symAlpha(_Sym.dots);
     if (d > 0.01) _drawDots(canvas, d);
+
+    final g = _symAlpha(_Sym.gear);
+    if (g > 0.01) _drawGears(canvas, g);
   }
 
   void _strokeGlow(Canvas canvas, Path path, double a, double width) {
@@ -1591,6 +1953,53 @@ class _MascotPainter extends CustomPainter {
         ..lineTo(x + s, y + s);
 
       _strokeGlow(canvas, z, alpha, 1.5 + p);
+    }
+  }
+
+  Path _gearPath(Offset c, double rIn, double rOut, int teeth, double rot) {
+    final p = Path();
+    final step = 2 * math.pi / teeth;
+    const offs = [-0.30, -0.16, 0.16, 0.30];
+    final radii = [rIn, rOut, rOut, rIn];
+    var first = true;
+
+    for (int i = 0; i < teeth; i++) {
+      final a = rot + i * step;
+      for (int j = 0; j < 4; j++) {
+        final ang = a + offs[j] * step;
+        final pt = Offset(
+          c.dx + math.cos(ang) * radii[j],
+          c.dy + math.sin(ang) * radii[j],
+        );
+        if (first) {
+          p.moveTo(pt.dx, pt.dy);
+          first = false;
+        } else {
+          p.lineTo(pt.dx, pt.dy);
+        }
+      }
+    }
+    p.close();
+    p.addOval(Rect.fromCircle(center: c, radius: rIn * 0.38));
+    return p;
+  }
+
+  void _drawGears(Canvas canvas, double a) {
+    const cA = Offset(146, 40);
+    final cB = cA + Offset(math.cos(-2.18), math.sin(-2.18)) * 12.1;
+
+    final rotA = _t * math.pi * 2;
+    final rotB = -rotA * 8 / 6 + math.pi / 6;
+
+    final gearA = _gearPath(cA, 6, 8.4, 8, rotA);
+    final gearB = _gearPath(cB, 4, 5.8, 6, rotB);
+
+    for (final g in [gearA, gearB]) {
+      canvas.drawPath(
+        g,
+        Paint()..color = _accent.withValues(alpha: 0.12 * a),
+      );
+      _strokeGlow(canvas, g, a, 1.3);
     }
   }
 

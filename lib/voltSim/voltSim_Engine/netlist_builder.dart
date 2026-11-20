@@ -3,86 +3,120 @@ import 'circuit_isolate.dart' show ComponentSpec;
 
 /// Result of flattening a CircuitBoard into what LoadCircuitCmd needs.
 class Netlist {
-  Netlist(this.nodeCount, this.components, this.pinNode, this.errors);
+  Netlist(
+    this.nodeCount,
+    this.components,
+    this.pinNode,
+    this.errors, {
+    this.wireLabelById = const {},
+    this.monitorNodeIds = const [],
+  });
 
   final int nodeCount;
   final List<ComponentSpec> components;
-
-  /// Node index for every pin on the board (ground pins map to 0).
-  /// Used by painters to look up voltages: sim.voltageAtPin(ref).
   final Map<PinRef, int> pinNode;
-
-  /// Human-readable problems that would stop the sim from running
-  /// (no ground, floating pins, duplicate labels). Empty == OK to run.
   final List<String> errors;
+  final Map<String, String> wireLabelById;
+
+  /// Raw solver node IDs representing user-visible electrical junctions.
+  /// Pins joined by canvas wires are collapsed to one monitor entry even
+  /// though each physical wire remains a 1 mOhm branch in the solver.
+  final List<int> monitorNodeIds;
 }
 
-/// Converts your canvas graph (placed components + wires) into the
-/// engine's netlist format.
-///
-/// How node numbering works:
-///  - Every pin starts as its own electrical node.
-///  - Each Wire merges the two pins it connects into the same node
-///    (union-find / disjoint-set).
-///  - Any pin touching a Ground component's pin gets forced to node 0.
-///  - Remaining node groups are numbered 1..nodeCount in a stable order.
+/// Converts the canvas graph into engine nodes and component specifications.
+/// Invalid wire references are reported and excluded rather than creating
+/// phantom electrical nodes in the generated netlist.
 Netlist buildNetlist(CircuitBoard board) {
+  final errors = <String>[];
   final parent = <PinRef, PinRef>{};
 
-  PinRef find(PinRef p) {
-    var root = p;
+  bool isValidPin(PinRef ref) {
+    final component = board.components[ref.componentId];
+    return component != null &&
+        ref.pinIndex >= 0 &&
+        ref.pinIndex < component.def.pins.length;
+  }
+
+  String describePin(PinRef ref) => '${ref.componentId}.pin${ref.pinIndex + 1}';
+
+  PinRef find(PinRef pin) {
+    var root = pin;
     while (parent[root] != null && parent[root] != root) {
       root = parent[root]!;
     }
-    // path compression
-    var cur = p;
-    while (parent[cur] != null && parent[cur] != root) {
-      final next = parent[cur]!;
-      parent[cur] = root;
-      cur = next;
+    var current = pin;
+    while (parent[current] != null && parent[current] != root) {
+      final next = parent[current]!;
+      parent[current] = root;
+      current = next;
     }
     return root;
   }
 
-  void union(PinRef a, PinRef b) {
-    parent.putIfAbsent(a, () => a);
-    parent.putIfAbsent(b, () => b);
-    final ra = find(a);
-    final rb = find(b);
-    if (ra != rb) parent[rb] = ra;
-  }
-
-  // Register every pin of every component as its own node initially.
-  for (final c in board.components.values) {
-    for (var i = 0; i < c.def.pins.length; i++) {
-      final ref = PinRef(c.id, i);
-      parent.putIfAbsent(ref, () => ref);
+  // Register only actual component pins.
+  for (final component in board.components.values) {
+    if (component.def.pins.isEmpty) {
+      errors.add('${component.label}: component has no electrical pins.');
+    }
+    for (var index = 0; index < component.def.pins.length; index++) {
+      final ref = PinRef(component.id, index);
+      parent[ref] = ref;
+    }
+    if (component.def.isGround && component.def.pins.length != 1) {
+      errors.add('${component.label}: ground must have exactly one pin.');
+    }
+    if (!component.def.isGround && component.def.engineType != null) {
+      if (component.label.trim().isEmpty) {
+        errors.add('Engine components must have a non-empty label.');
+      } else if (component.label != component.label.trim()) {
+        errors.add(
+          '${component.label}: remove leading or trailing label spaces.',
+        );
+      }
     }
   }
 
-  // Merge nodes joined by wires.
-  for (final w in board.wires.values) {
-    union(w.fromRef, w.toRef);
+  // Validate before unioning. Invalid references must not become phantom pins.
+  final validWires = <Wire>[];
+  for (final wire in board.wires.values) {
+    final fromValid = isValidPin(wire.fromRef);
+    final toValid = isValidPin(wire.toRef);
+    if (!fromValid || !toValid) {
+      final fromDescription = fromValid
+          ? describePin(wire.fromRef)
+          : 'invalid ${describePin(wire.fromRef)}';
+      final toDescription = toValid
+          ? describePin(wire.toRef)
+          : 'invalid ${describePin(wire.toRef)}';
+      errors.add(
+        'Wire ${wire.id} references an unknown pin '
+        '($fromDescription to $toDescription).',
+      );
+      continue;
+    }
+    if (wire.fromRef == wire.toRef) {
+      errors.add('Wire ${wire.id} connects a pin to itself.');
+      continue;
+    }
+    validWires.add(wire);
   }
 
-  // Any ground component's pin(s) force their whole net to node 0.
- PinRef? groundRoot;
-
-for (final c in board.components.values) {
-  if (!c.def.isGround) continue;
-
-  final ref = PinRef(c.id, 0);
-  final root = find(ref);
-
-  if (groundRoot == null) {
-    groundRoot = root;
-  } else if (root != groundRoot) {
-    parent[root] = groundRoot;
+  // Merge every ground pin into one common reference node.
+  PinRef? groundRoot;
+  for (final component in board.components.values) {
+    if (!component.def.isGround || component.def.pins.isEmpty) continue;
+    final root = find(PinRef(component.id, 0));
+    if (groundRoot == null) {
+      groundRoot = root;
+    } else {
+      final currentGroundRoot = find(groundRoot);
+      final otherRoot = find(root);
+      if (currentGroundRoot != otherRoot) parent[otherRoot] = currentGroundRoot;
+      groundRoot = currentGroundRoot;
+    }
   }
-}
 
-  // Assign sequential node numbers to every remaining root (ground's
-  // root, if any, is node 0 and excluded from the numbering below).
   final nodeNumber = <PinRef, int>{};
   var next = 1;
   if (groundRoot != null) nodeNumber[find(groundRoot)] = 0;
@@ -94,48 +128,147 @@ for (final c in board.components.values) {
 
   int nodeOf(PinRef ref) => nodeNumber[find(ref)]!;
 
-  // Build engine specs + the pin -> node lookup for the UI.
   final specs = <ComponentSpec>[];
   final pinNode = <PinRef, int>{};
-  for (final c in board.components.values) {
+  for (final component in board.components.values) {
     final nodes = [
-      for (var i = 0; i < c.def.pins.length; i++) nodeOf(PinRef(c.id, i)),
+      for (var index = 0; index < component.def.pins.length; index++)
+        nodeOf(PinRef(component.id, index)),
     ];
-    for (var i = 0; i < nodes.length; i++) {
-      pinNode[PinRef(c.id, i)] = nodes[i];
+    for (var index = 0; index < nodes.length; index++) {
+      pinNode[PinRef(component.id, index)] = nodes[index];
     }
-    if (c.def.isGround || c.def.engineType == null) continue;
-    specs.add(ComponentSpec(c.def.engineType!, c.label, nodes, c.params));
+    if (component.def.isGround || component.def.engineType == null) continue;
+    specs.add(
+      ComponentSpec(
+        component.def.engineType!,
+        component.label,
+        nodes,
+        Map<String, dynamic>.of(component.params),
+      ),
+    );
   }
 
-  // Validation: catch things that would make the MNA matrix singular
-  // or make labels collide, before anything reaches the solver.
-  final errors = <String>[];
+  // Every canvas wire is represented by a small, explicit resistor so
+  // the engine can report its individual branch current. The 1 mOhm value
+  // is intentionally small but non-zero; wire endpoints are therefore not
+  // unioned into one ideal node.
+  final wireLabelById = <String, String>{};
+  final usedLabels = <String>{for (final spec in specs) spec.label};
+  for (final wire in validWires) {
+    var label = '__WIRE_${wire.id}';
+    var suffix = 2;
+    while (!usedLabels.add(label)) {
+      label = '__WIRE_${wire.id}_$suffix';
+      suffix++;
+    }
+    wireLabelById[wire.id] = label;
+    specs.add(
+      ComponentSpec(
+        'resistor',
+        label,
+        [nodeOf(wire.fromRef), nodeOf(wire.toRef)],
+        const {'ohms': 0.001},
+      ),
+    );
+  }
 
   if (groundRoot == null) {
     errors.add('Add a ground to the circuit.');
-  } else if (!specs.any((s) => s.nodes.contains(0))) {
+  } else if (!specs.any((spec) => spec.nodes.contains(0))) {
     errors.add('Ground is not connected to any component.');
   }
 
-  final wired = <PinRef>{
-    for (final w in board.wires.values) ...[w.fromRef, w.toRef],
+  // Build a separate, ideal-connectivity view for the monitor. The solver
+  // keeps wire endpoints separate so it can calculate the 1 mOhm wire drop
+  // and current, but the monitor should show one logical node per connected
+  // wire junction rather than exposing every internal wire endpoint.
+  final displayParent = <PinRef, PinRef>{
+    for (final ref in parent.keys) ref: ref,
   };
-  for (final c in board.components.values) {
-    if (c.def.isGround) continue;
-    for (var i = 0; i < c.def.pins.length; i++) {
-      if (!wired.contains(PinRef(c.id, i))) {
-        errors.add('${c.label}: pin ${i + 1} is not connected.');
+
+  PinRef displayFind(PinRef pin) {
+    var root = pin;
+    while (displayParent[root] != root) {
+      root = displayParent[root]!;
+    }
+    var current = pin;
+    while (displayParent[current] != root) {
+      final next = displayParent[current]!;
+      displayParent[current] = root;
+      current = next;
+    }
+    return root;
+  }
+
+  void displayUnion(PinRef a, PinRef b) {
+    final rootA = displayFind(a);
+    final rootB = displayFind(b);
+    if (rootA != rootB) displayParent[rootB] = rootA;
+  }
+
+  for (final wire in validWires) {
+    displayUnion(wire.fromRef, wire.toRef);
+  }
+
+  PinRef? firstDisplayGround;
+  for (final component in board.components.values.where(
+    (c) => c.def.isGround,
+  )) {
+    if (component.def.pins.isEmpty) continue;
+    final groundPin = PinRef(component.id, 0);
+    if (firstDisplayGround == null) {
+      firstDisplayGround = groundPin;
+    } else {
+      displayUnion(firstDisplayGround, groundPin);
+    }
+  }
+
+  final displayGroups = <PinRef, List<PinRef>>{};
+  for (final ref in displayParent.keys) {
+    displayGroups.putIfAbsent(displayFind(ref), () => <PinRef>[]).add(ref);
+  }
+
+  final monitorNodeIds = <int>[];
+  final seenMonitorNodes = <int>{};
+  for (final group in displayGroups.values) {
+    final containsGround = group.any(
+      (ref) => board.components[ref.componentId]?.def.isGround == true,
+    );
+    if (containsGround) continue;
+
+    final representative = group.first;
+    final node = pinNode[representative];
+    if (node != null && node > 0 && seenMonitorNodes.add(node)) {
+      monitorNodeIds.add(node);
+    }
+  }
+
+  final wiredPins = <PinRef>{
+    for (final wire in validWires) ...[wire.fromRef, wire.toRef],
+  };
+  for (final component in board.components.values) {
+    if (component.def.isGround) continue;
+    for (var index = 0; index < component.def.pins.length; index++) {
+      if (!wiredPins.contains(PinRef(component.id, index))) {
+        errors.add('${component.label}: pin ${index + 1} is not connected.');
       }
     }
   }
 
   final seenLabels = <String>{};
-  for (final s in specs) {
-    if (!seenLabels.add(s.label)) {
-      errors.add('Duplicate component label "${s.label}".');
+  for (final spec in specs) {
+    if (!seenLabels.add(spec.label)) {
+      errors.add('Duplicate component label "${spec.label}".');
     }
   }
 
-  return Netlist(next - 1, specs, pinNode, errors);
+  return Netlist(
+    next - 1,
+    specs,
+    pinNode,
+    errors,
+    wireLabelById: wireLabelById,
+    monitorNodeIds: monitorNodeIds,
+  );
 }

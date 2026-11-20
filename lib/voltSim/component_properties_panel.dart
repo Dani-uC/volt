@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'circuit_model.dart';
+import 'voltSim_Engine/sim_controller.dart';
 
 /// Bottom-sliding panel for editing a selected component's params and
 /// label. Keyed by component id from the caller (via ValueKey) so
@@ -12,6 +13,7 @@ class ComponentPropertiesPanel extends StatefulWidget {
     required this.board,
     this.component,
     this.wire,
+    this.sim,
     required this.onClose,
     required this.onDelete,
     required this.onRotate,
@@ -23,6 +25,7 @@ class ComponentPropertiesPanel extends StatefulWidget {
   final CircuitBoard board;
   final PlacedComponent? component;
   final Wire? wire;
+  final SimController? sim;
   final VoidCallback onClose;
   final VoidCallback onDelete;
   final VoidCallback onRotate;
@@ -57,10 +60,25 @@ class _ComponentPropertiesPanelState extends State<ComponentPropertiesPanel> {
         for (final entry in component.params.entries)
           entry.key: TextEditingController(text: _formatValue(entry.value)),
     };
+    widget.sim?.addListener(_onSimulationChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant ComponentPropertiesPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.sim != widget.sim) {
+      oldWidget.sim?.removeListener(_onSimulationChanged);
+      widget.sim?.addListener(_onSimulationChanged);
+    }
+  }
+
+  void _onSimulationChanged() {
+    if (mounted) setState(() {});
   }
 
   @override
   void dispose() {
+    widget.sim?.removeListener(_onSimulationChanged);
     _labelController.dispose();
 
     for (final controller in _paramControllers.values) {
@@ -106,6 +124,343 @@ class _ComponentPropertiesPanelState extends State<ComponentPropertiesPanel> {
     }
 
     widget.board.setComponentParam(component.id, key, parsed);
+  }
+
+  String _formatVoltage(double? value) =>
+      value == null ? '—' : '${value.toStringAsFixed(4)} V';
+
+  String _formatCurrent(double? value) {
+    if (value == null) return '—';
+    final magnitude = value.abs();
+    if (magnitude >= 1.0) return '${value.toStringAsFixed(4)} A';
+    if (magnitude >= 1e-3) return '${(value * 1e3).toStringAsFixed(3)} mA';
+    return '${(value * 1e6).toStringAsFixed(3)} µA';
+  }
+
+  String _unitForParameter(String key) {
+    switch (key) {
+      case 'ohms':
+      case 'maxOhms':
+      case 'r0':
+      case 'referenceOhms':
+      case 'motionalResistance':
+      case 'coilResistance':
+      case 'contactResistance':
+      case 'openResistance':
+      case 'armatureResistance':
+      case 'equivalentResistance':
+      case 'internalResistance':
+      case 'polarizationResistance':
+      case 'outputResistance':
+      case 'inputResistance':
+      case 'feedbackResistance':
+      case 'loadResistance':
+      case 'bridgeResistance':
+      case 'shuntResistance':
+      case 'leakageResistance':
+      case 'holdResistance':
+      case 'windingResistance':
+      case 'dcLeakResistance':
+      case 'dcInputResistance':
+      case 'dcFeedbackResistance':
+      case 'onResistance':
+      case 'offResistance':
+      case 'referenceResistance':
+      case 'forwardResistance':
+      case 'reverseResistance':
+      case 'transresistance':
+        return 'Ω';
+      case 'farads':
+      case 'motionalCapacitance':
+      case 'shuntCapacitance':
+        return 'F';
+      case 'henries':
+      case 'motionalInductance':
+      case 'l1':
+      case 'l2':
+        return 'H';
+      case 'volts':
+      case 'rmsVolts':
+      case 'breakdownVoltage':
+      case 'vth':
+      case 'thresholdMagnitude':
+      case 'peakVoltage':
+      case 'breakoverVoltage':
+      case 'outputVoltage':
+      case 'supplyVoltage':
+      case 'outputLow':
+      case 'outputHigh':
+      case 'offsetVoltage':
+      case 'generatedVoltage':
+      case 'voltage':
+      case 'openCircuitVoltage':
+      case 'referenceVoltage':
+      case 'heldVoltage':
+      case 'clampVoltage':
+        return 'V';
+      case 'amps':
+      case 'rmsAmps':
+      case 'photocurrent':
+      case 'peakCurrent':
+      case 'referenceCurrent':
+      case 'idss':
+        return 'A';
+      case 'frequencyHz':
+        return 'Hz';
+      case 'period':
+      case 'pulseWidth':
+      case 'delay':
+      case 'riseTime':
+      case 'fallTime':
+        return 's';
+      case 'temperatureK':
+      case 'referenceTemperatureK':
+        return 'K';
+      case 'lux':
+      case 'referenceLux':
+        return 'lx';
+      case 'gm':
+      case 'valleyConductance':
+      case 'onConductance':
+      case 'offConductance':
+        return 'S';
+      case 'alpha':
+        return '1/K';
+      case 'k':
+        return 'A/V²';
+      case 'position':
+      case 'dutyCycle':
+      case 'turnsRatio':
+      case 'coupling':
+      case 'BF':
+      case 'BR':
+      case 'gain':
+      case 'openLoopGain':
+      case 'idss':
+      case 'phaseDetectorGain':
+        return '';
+      case 'beta':
+        return 'K';
+      default:
+        return '';
+    }
+  }
+
+  double _stepForParameter(String key, double value) {
+    switch (key) {
+      case 'ohms':
+      case 'maxOhms':
+      case 'r0':
+      case 'referenceOhms':
+      case 'motionalResistance':
+      case 'coilResistance':
+      case 'contactResistance':
+      case 'openResistance':
+      case 'armatureResistance':
+      case 'equivalentResistance':
+      case 'internalResistance':
+      case 'outputResistance':
+      case 'inputResistance':
+      case 'feedbackResistance':
+      case 'loadResistance':
+      case 'bridgeResistance':
+      case 'shuntResistance':
+      case 'leakageResistance':
+      case 'holdResistance':
+      case 'windingResistance':
+      case 'onResistance':
+      case 'offResistance':
+      case 'referenceResistance':
+        return value.abs() >= 100 ? 10 : 1;
+      case 'farads':
+      case 'motionalCapacitance':
+      case 'shuntCapacitance':
+        return 1e-7;
+      case 'henries':
+      case 'motionalInductance':
+      case 'l1':
+      case 'l2':
+        return 1e-4;
+      case 'volts':
+      case 'rmsVolts':
+      case 'breakdownVoltage':
+      case 'vth':
+      case 'thresholdMagnitude':
+      case 'peakVoltage':
+      case 'breakoverVoltage':
+      case 'outputVoltage':
+      case 'supplyVoltage':
+      case 'generatedVoltage':
+      case 'referenceVoltage':
+        return 0.1;
+      case 'amps':
+      case 'rmsAmps':
+      case 'photocurrent':
+      case 'peakCurrent':
+        return 1e-3;
+      case 'frequencyHz':
+        return 1;
+      case 'position':
+      case 'dutyCycle':
+      case 'coupling':
+        return 0.05;
+      case 'BF':
+      case 'BR':
+      case 'gain':
+      case 'openLoopGain':
+        return 1;
+      default:
+        return value.abs() * 0.05 == 0 ? 0.1 : value.abs() * 0.05;
+    }
+  }
+
+  void _adjustParameter(String key, int direction) {
+    final component = widget.component;
+    if (component == null) return;
+    final current =
+        double.tryParse(_paramControllers[key]?.text ?? '') ??
+        (component.params[key] as num?)?.toDouble() ??
+        0.0;
+    var next = current + direction * _stepForParameter(key, current);
+    if (const {'position', 'dutyCycle', 'coupling'}.contains(key)) {
+      next = next.clamp(0.0, 1.0).toDouble();
+    }
+    if (const {
+          'ohms',
+          'maxOhms',
+          'r0',
+          'referenceOhms',
+          'farads',
+          'henries',
+          'motionalResistance',
+          'motionalInductance',
+          'motionalCapacitance',
+          'beta',
+          'temperatureK',
+          'lux',
+          'frequencyHz',
+          'period',
+          'pulseWidth',
+          'coilResistance',
+          'contactResistance',
+          'openResistance',
+          'armatureResistance',
+          'equivalentResistance',
+          'internalResistance',
+          'outputResistance',
+          'inputResistance',
+          'feedbackResistance',
+          'loadResistance',
+          'bridgeResistance',
+          'shuntResistance',
+          'leakageResistance',
+          'holdResistance',
+          'windingResistance',
+          'onResistance',
+          'offResistance',
+          'referenceResistance',
+          'turnsRatio',
+          'breakdownVoltage',
+          'peakCurrent',
+          'peakVoltage',
+          'breakoverVoltage',
+        }.contains(key) &&
+        next <= 0) {
+      next = _stepForParameter(key, current);
+    }
+    _paramControllers[key]?.text = _formatValue(next);
+    _commitParam(key, _paramControllers[key]!.text);
+  }
+
+  Widget _buildLedColorPicker(PlacedComponent component) {
+    const colors = <Color>[
+      Color(0xFFFF3B30),
+      Color(0xFFFF9500),
+      Color(0xFFFFCC00),
+      Color(0xFF34C759),
+      Color(0xFF007AFF),
+      Color(0xFFFFFFFF),
+    ];
+    final selected = (component.params['colorIndex'] as num?)?.toInt() ?? 0;
+    return Wrap(
+      spacing: 10,
+      children: [
+        for (var index = 0; index < colors.length; index++)
+          InkWell(
+            onTap: () => widget.board.setComponentParam(
+              component.id,
+              'colorIndex',
+              index.toDouble(),
+            ),
+            borderRadius: BorderRadius.circular(20),
+            child: Container(
+              width: 28,
+              height: 28,
+              decoration: BoxDecoration(
+                color: colors[index],
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: selected == index
+                      ? ComponentPropertiesPanel._accent
+                      : ComponentPropertiesPanel._border,
+                  width: selected == index ? 3 : 1,
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildControlSourcePicker(PlacedComponent component) {
+    final candidates = widget.board.components.values.where((candidate) {
+      if (candidate.id == component.id) return false;
+      return const {
+        'voltageSource',
+        'acVoltageSource',
+        'sinusoidalVoltageSource',
+        'pulseVoltageSource',
+        'squareWaveVoltageSource',
+        'triangleWaveSource',
+        'sawtoothWaveSource',
+      }.contains(candidate.def.engineType);
+    }).toList()..sort((a, b) => a.label.compareTo(b.label));
+    final current = component.params['controlLabel'] as String? ?? '';
+    return DropdownButtonFormField<String>(
+      value: candidates.any((candidate) => candidate.label == current)
+          ? current
+          : null,
+      decoration: const InputDecoration(
+        filled: true,
+        fillColor: ComponentPropertiesPanel._panel2,
+        border: OutlineInputBorder(),
+        contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      ),
+      hint: Text(
+        candidates.isEmpty
+            ? 'Add a voltage source first'
+            : 'Select controlling source',
+      ),
+      items: candidates
+          .map(
+            (candidate) => DropdownMenuItem<String>(
+              value: candidate.label,
+              child: Text(candidate.label),
+            ),
+          )
+          .toList(),
+      onChanged: candidates.isEmpty
+          ? null
+          : (value) {
+              if (value != null) {
+                widget.board.setComponentParamValue(
+                  component.id,
+                  'controlLabel',
+                  value,
+                );
+              }
+            },
+    );
   }
 
   Widget _buildWirePanel() {
@@ -183,6 +538,15 @@ class _ComponentPropertiesPanelState extends State<ComponentPropertiesPanel> {
                     color: ComponentPropertiesPanel._textDim,
                     fontSize: 12,
                     fontFamily: 'monospace',
+                  ),
+                ),
+
+                const SizedBox(height: 12),
+
+                _MeasurementLine(
+                  label: 'Current',
+                  value: _formatCurrent(
+                    widget.sim?.currentThroughWire(wire.id),
                   ),
                 ),
 
@@ -295,6 +659,20 @@ class _ComponentPropertiesPanelState extends State<ComponentPropertiesPanel> {
                   onSubmitted: _commitLabel,
                 ),
 
+                const SizedBox(height: 12),
+                _MeasurementLine(
+                  label: 'Voltage drop',
+                  value: _formatVoltage(
+                    widget.sim?.voltageAcrossComponent(component),
+                  ),
+                ),
+                _MeasurementLine(
+                  label: 'Current',
+                  value: _formatCurrent(
+                    widget.sim?.currentThroughComponent(component),
+                  ),
+                ),
+
                 // Parameters
                 if (component.params.isNotEmpty) ...[
                   const SizedBox(height: 14),
@@ -303,14 +681,63 @@ class _ComponentPropertiesPanelState extends State<ComponentPropertiesPanel> {
                     _FieldLabel(key),
                     const SizedBox(height: 4),
 
-                    _PanelTextField(
-                      controller: _paramControllers[key]!,
-                      keyboardType: const TextInputType.numberWithOptions(
-                        decimal: true,
-                        signed: true,
+                    if (key == 'colorIndex' && component.def.type == 'LED')
+                      _buildLedColorPicker(component)
+                    else if (key == 'controlLabel')
+                      _buildControlSourcePicker(component)
+                    else if (component.params[key] is bool)
+                      Switch.adaptive(
+                        value: component.params[key] == true,
+                        onChanged: (value) => widget.board
+                            .setComponentParamValue(component.id, key, value),
+                        activeColor: ComponentPropertiesPanel._accent,
+                      )
+                    else
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          Expanded(
+                            child: _PanelTextField(
+                              controller: _paramControllers[key]!,
+                              suffix: _unitForParameter(key),
+                              keyboardType:
+                                  const TextInputType.numberWithOptions(
+                                    decimal: true,
+                                    signed: true,
+                                  ),
+                              onSubmitted: (value) => _commitParam(key, value),
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              SizedBox(
+                                height: 24,
+                                width: 28,
+                                child: IconButton(
+                                  padding: EdgeInsets.zero,
+                                  iconSize: 17,
+                                  tooltip: 'Increase',
+                                  onPressed: () => _adjustParameter(key, 1),
+                                  icon: const Icon(Icons.add),
+                                ),
+                              ),
+                              SizedBox(
+                                height: 24,
+                                width: 28,
+                                child: IconButton(
+                                  padding: EdgeInsets.zero,
+                                  iconSize: 17,
+                                  tooltip: 'Decrease',
+                                  onPressed: () => _adjustParameter(key, -1),
+                                  icon: const Icon(Icons.remove),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
                       ),
-                      onSubmitted: (value) => _commitParam(key, value),
-                    ),
 
                     const SizedBox(height: 10),
                   ],
@@ -322,6 +749,39 @@ class _ComponentPropertiesPanelState extends State<ComponentPropertiesPanel> {
       ),
     );
   }
+}
+
+class _MeasurementLine extends StatelessWidget {
+  const _MeasurementLine({required this.label, required this.value});
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 3),
+    child: Row(
+      children: [
+        Expanded(
+          child: Text(
+            label,
+            style: const TextStyle(
+              color: ComponentPropertiesPanel._textDim,
+              fontSize: 12,
+            ),
+          ),
+        ),
+        Text(
+          value,
+          style: const TextStyle(
+            color: ComponentPropertiesPanel._text,
+            fontSize: 12,
+            fontFamily: 'monospace',
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ],
+    ),
+  );
 }
 
 class _FieldLabel extends StatelessWidget {
@@ -348,11 +808,13 @@ class _PanelTextField extends StatelessWidget {
     required this.controller,
     required this.keyboardType,
     required this.onSubmitted,
+    this.suffix = '',
   });
 
   final TextEditingController controller;
   final TextInputType keyboardType;
   final ValueChanged<String> onSubmitted;
+  final String suffix;
 
   @override
   Widget build(BuildContext context) {
@@ -372,6 +834,11 @@ class _PanelTextField extends StatelessWidget {
         ),
         filled: true,
         fillColor: ComponentPropertiesPanel._panel2,
+        suffixText: suffix.isEmpty ? null : suffix,
+        suffixStyle: const TextStyle(
+          color: ComponentPropertiesPanel._textDim,
+          fontSize: 12,
+        ),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(6),
           borderSide: const BorderSide(color: ComponentPropertiesPanel._border),

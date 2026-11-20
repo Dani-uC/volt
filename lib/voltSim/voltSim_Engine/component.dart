@@ -11,6 +11,14 @@ double _safeExp(double x, {double maxArg = 80.0}) {
   return math.exp(clamped);
 }
 
+/// Derivative of [_safeExp] with respect to its argument.
+/// Outside the unclamped interval the exponential is constant, so its
+/// derivative must be zero rather than the derivative of the unclamped exp.
+double _safeExpDerivative(double x, {double maxArg = 80.0}) {
+  if (x <= -maxArg || x >= maxArg) return 0.0;
+  return math.exp(x);
+}
+
 abstract class Element {
   /// Extra unknowns (branch currents) this element adds beyond node
   /// voltages. 0 for R, sources, capacitor, diode-family, MOSFET.
@@ -153,7 +161,6 @@ class VoltageSource implements Element {
   }
 }
 
-
 enum SourceWaveform { sine, square, triangle, sawtooth, pulse }
 
 /// Implemented by sources whose output depends on elapsed simulation time.
@@ -193,7 +200,8 @@ class WaveformVoltageSource implements Element, TimeDependentElement {
   double valueAt(double t) {
     switch (waveform) {
       case SourceWaveform.sine:
-        return offset + amplitude * math.sin(2.0 * math.pi * frequency * t + phaseRadians);
+        return offset +
+            amplitude * math.sin(2.0 * math.pi * frequency * t + phaseRadians);
       case SourceWaveform.square:
         final cycle = _cycle(t, frequency, phaseRadians);
         return offset + (cycle < dutyCycle ? amplitude : -amplitude);
@@ -280,7 +288,8 @@ class WaveformCurrentSource implements Element, TimeDependentElement {
   double valueAt(double t) {
     switch (waveform) {
       case SourceWaveform.sine:
-        return offset + amplitude * math.sin(2.0 * math.pi * frequency * t + phaseRadians);
+        return offset +
+            amplitude * math.sin(2.0 * math.pi * frequency * t + phaseRadians);
       case SourceWaveform.square:
         final cycle = _cycle(t, frequency, phaseRadians);
         return offset + (cycle < dutyCycle ? amplitude : -amplitude);
@@ -479,6 +488,19 @@ class Capacitor implements Element, TransientElement {
 
     _prevVoltage = voltage;
   }
+
+  /// Restore energy state after a topology rebuild. The stored voltage is
+  /// independent of the circuit's newly assigned node numbers.
+  void restoreTransientState({
+    required double voltage,
+    required double current,
+  }) {
+    if (!voltage.isFinite || !current.isFinite) {
+      throw ArgumentError('Capacitor state must be finite.');
+    }
+    _prevVoltage = voltage;
+    _current = current;
+  }
 }
 
 /// Backward-Euler companion model: resistance L/dt in series with a
@@ -521,9 +543,16 @@ class Inductor implements Element, TransientElement {
   void updateState(Solution s) {
     _prevCurrent = s.branchCurrents[this]!;
   }
+
+  /// Restore magnetic energy state after a topology rebuild. Current
+  /// orientation remains the element's nodeA-to-nodeB orientation.
+  void restoreTransientState(double current) {
+    if (!current.isFinite) {
+      throw ArgumentError('Inductor state must be finite.');
+    }
+    _prevCurrent = current;
+  }
 }
-
-
 
 // ---------------------------------------------------------------------
 // REMAINING PASSIVE COMPONENTS
@@ -537,10 +566,17 @@ class VariableResistor implements Element {
   double position;
   VariableResistor(this.nodeA, this.nodeB, this.maxResistance, this.position);
   double get resistance => maxResistance * position;
-  @override int get extraUnknowns => 0;
-  @override int? branchIndex;
-  @override void stamp(List<List<double>> A, List<double> b, double dt, Solution? guess) =>
-      _stampPassiveResistance(A, nodeA, nodeB, resistance);
+  @override
+  int get extraUnknowns => 0;
+  @override
+  int? branchIndex;
+  @override
+  void stamp(
+    List<List<double>> A,
+    List<double> b,
+    double dt,
+    Solution? guess,
+  ) => _stampPassiveResistance(A, nodeA, nodeB, resistance);
 }
 
 /// Temperature-dependent NTC resistor. temperature/referenceTemperature are K.
@@ -550,14 +586,33 @@ class NTCThermistor implements Element {
   double beta;
   double temperature;
   final double referenceTemperature;
-  NTCThermistor(this.nodeA, this.nodeB, this.nominalResistance, this.beta,
-      this.temperature, {this.referenceTemperature = 298.15});
-  double get resistance => nominalResistance * math.exp(
-      (beta * (1.0 / temperature - 1.0 / referenceTemperature)).clamp(-80.0, 80.0));
-  @override int get extraUnknowns => 0;
-  @override int? branchIndex;
-  @override void stamp(List<List<double>> A, List<double> b, double dt, Solution? guess) =>
-      _stampPassiveResistance(A, nodeA, nodeB, resistance);
+  NTCThermistor(
+    this.nodeA,
+    this.nodeB,
+    this.nominalResistance,
+    this.beta,
+    this.temperature, {
+    this.referenceTemperature = 298.15,
+  });
+  double get resistance =>
+      nominalResistance *
+      math.exp(
+        (beta * (1.0 / temperature - 1.0 / referenceTemperature)).clamp(
+          -80.0,
+          80.0,
+        ),
+      );
+  @override
+  int get extraUnknowns => 0;
+  @override
+  int? branchIndex;
+  @override
+  void stamp(
+    List<List<double>> A,
+    List<double> b,
+    double dt,
+    Solution? guess,
+  ) => _stampPassiveResistance(A, nodeA, nodeB, resistance);
 }
 
 /// Linearized PTC thermistor model over the configured temperature range.
@@ -567,13 +622,27 @@ class PTCThermistor implements Element {
   double alpha;
   double temperature;
   final double referenceTemperature;
-  PTCThermistor(this.nodeA, this.nodeB, this.nominalResistance, this.alpha,
-      this.temperature, {this.referenceTemperature = 298.15});
-  double get resistance => nominalResistance * (1.0 + alpha * (temperature - referenceTemperature));
-  @override int get extraUnknowns => 0;
-  @override int? branchIndex;
-  @override void stamp(List<List<double>> A, List<double> b, double dt, Solution? guess) =>
-      _stampPassiveResistance(A, nodeA, nodeB, resistance);
+  PTCThermistor(
+    this.nodeA,
+    this.nodeB,
+    this.nominalResistance,
+    this.alpha,
+    this.temperature, {
+    this.referenceTemperature = 298.15,
+  });
+  double get resistance =>
+      nominalResistance * (1.0 + alpha * (temperature - referenceTemperature));
+  @override
+  int get extraUnknowns => 0;
+  @override
+  int? branchIndex;
+  @override
+  void stamp(
+    List<List<double>> A,
+    List<double> b,
+    double dt,
+    Solution? guess,
+  ) => _stampPassiveResistance(A, nodeA, nodeB, resistance);
 }
 
 /// Power-law photoresistor: R = Rref * (lux/luxRef)^(-gamma).
@@ -583,13 +652,28 @@ class Photoresistor implements Element {
   double illuminationLux;
   double referenceLux;
   double gamma;
-  Photoresistor(this.nodeA, this.nodeB, this.referenceResistance,
-      this.illuminationLux, {this.referenceLux = 10.0, this.gamma = 0.7});
-  double get resistance => referenceResistance * math.pow(illuminationLux / referenceLux, -gamma).toDouble();
-  @override int get extraUnknowns => 0;
-  @override int? branchIndex;
-  @override void stamp(List<List<double>> A, List<double> b, double dt, Solution? guess) =>
-      _stampPassiveResistance(A, nodeA, nodeB, resistance);
+  Photoresistor(
+    this.nodeA,
+    this.nodeB,
+    this.referenceResistance,
+    this.illuminationLux, {
+    this.referenceLux = 10.0,
+    this.gamma = 0.7,
+  });
+  double get resistance =>
+      referenceResistance *
+      math.pow(illuminationLux / referenceLux, -gamma).toDouble();
+  @override
+  int get extraUnknowns => 0;
+  @override
+  int? branchIndex;
+  @override
+  void stamp(
+    List<List<double>> A,
+    List<double> b,
+    double dt,
+    Solution? guess,
+  ) => _stampPassiveResistance(A, nodeA, nodeB, resistance);
 }
 
 /// Symmetric MOV approximation: I = Iref*sinh(alpha*V/Vref).
@@ -599,19 +683,32 @@ class Varistor implements Element, NonlinearElement {
   final double referenceVoltage;
   final double referenceCurrent;
   final double alpha;
-  Varistor(this.nodeA, this.nodeB, {this.referenceVoltage = 100.0,
-      this.referenceCurrent = 1e-3, this.alpha = 5.0});
-  @override int get extraUnknowns => 0;
-  @override int? branchIndex;
-  @override void stamp(List<List<double>> A, List<double> b, double dt, Solution? guess) {
+  Varistor(
+    this.nodeA,
+    this.nodeB, {
+    this.referenceVoltage = 100.0,
+    this.referenceCurrent = 1e-3,
+    this.alpha = 5.0,
+  });
+  @override
+  int get extraUnknowns => 0;
+  @override
+  int? branchIndex;
+  @override
+  void stamp(List<List<double>> A, List<double> b, double dt, Solution? guess) {
     final v = guess == null ? 0.0 : guess.voltage(nodeA) - guess.voltage(nodeB);
-    final x = (alpha * v / referenceVoltage).clamp(-40.0, 40.0);
+    final rawX = alpha * v / referenceVoltage;
+    final x = rawX.clamp(-40.0, 40.0);
     final i = referenceCurrent * _sinh(x);
-    final g = referenceCurrent * alpha / referenceVoltage * _cosh(x);
+    final g = rawX <= -40.0 || rawX >= 40.0
+        ? 0.0
+        : referenceCurrent * alpha / referenceVoltage * _cosh(x);
     _stampNonlinearTwoTerminal(A, b, nodeA, nodeB, g, i - g * v);
   }
+
   double calculateCurrent(Solution s) {
-    final x = (alpha * (s.voltage(nodeA)-s.voltage(nodeB)) / referenceVoltage).clamp(-40.0, 40.0);
+    final x = (alpha * (s.voltage(nodeA) - s.voltage(nodeB)) / referenceVoltage)
+        .clamp(-40.0, 40.0);
     return referenceCurrent * _sinh(x);
   }
 }
@@ -621,46 +718,72 @@ class Varistor implements Element, NonlinearElement {
 /// branch is open. Terminal order is nodeA,nodeB.
 class CrystalResonator implements Element, TransientElement {
   final int nodeA, nodeB;
-  final double motionalResistance, motionalInductance, motionalCapacitance, shuntCapacitance;
+  final double motionalResistance,
+      motionalInductance,
+      motionalCapacitance,
+      shuntCapacitance;
   double _previousMotionalCurrent = 0.0;
   double _previousMotionalCapVoltage = 0.0;
   double _previousTerminalVoltage = 0.0;
   double _lastDt = 0.0;
   double _current = 0.0;
   double get current => _current;
-  CrystalResonator(this.nodeA, this.nodeB, {required this.motionalResistance,
-      required this.motionalInductance, required this.motionalCapacitance,
-      this.shuntCapacitance = 1e-12});
-  @override int get extraUnknowns => 1;
-  @override int? branchIndex;
-  @override void stamp(List<List<double>> A, List<double> b, double dt, Solution? guess) {
+  CrystalResonator(
+    this.nodeA,
+    this.nodeB, {
+    required this.motionalResistance,
+    required this.motionalInductance,
+    required this.motionalCapacitance,
+    this.shuntCapacitance = 1e-12,
+  });
+  @override
+  int get extraUnknowns => 1;
+  @override
+  int? branchIndex;
+  @override
+  void stamp(List<List<double>> A, List<double> b, double dt, Solution? guess) {
     _lastDt = dt;
     final k = branchIndex!;
-    if (nodeA != 0) A[nodeA-1][k] += 1;
-    if (nodeB != 0) A[nodeB-1][k] -= 1;
+    if (nodeA != 0) A[nodeA - 1][k] += 1;
+    if (nodeB != 0) A[nodeB - 1][k] -= 1;
     if (dt <= 0) {
       // DC: motional series capacitor blocks current (open branch).
       A[k][k] = 1.0;
       b[k] = 0.0;
     } else {
-      if (nodeA != 0) A[k][nodeA-1] += 1;
-      if (nodeB != 0) A[k][nodeB-1] -= 1;
-      final req = motionalResistance + motionalInductance/dt + dt/motionalCapacitance;
+      if (nodeA != 0) A[k][nodeA - 1] += 1;
+      if (nodeB != 0) A[k][nodeB - 1] -= 1;
+      final req =
+          motionalResistance +
+          motionalInductance / dt +
+          dt / motionalCapacitance;
       A[k][k] = -req;
-      b[k] = -(motionalInductance/dt)*_previousMotionalCurrent - _previousMotionalCapVoltage;
-      final g = shuntCapacitance/dt;
-      if (nodeA != 0) A[nodeA-1][nodeA-1] += g;
-      if (nodeB != 0) A[nodeB-1][nodeB-1] += g;
-      if (nodeA != 0 && nodeB != 0) { A[nodeA-1][nodeB-1] -= g; A[nodeB-1][nodeA-1] -= g; }
-      if (nodeA != 0) b[nodeA-1] += g*_previousTerminalVoltage;
-      if (nodeB != 0) b[nodeB-1] -= g*_previousTerminalVoltage;
+      b[k] =
+          -(motionalInductance / dt) * _previousMotionalCurrent -
+          _previousMotionalCapVoltage;
+      final g = shuntCapacitance / dt;
+      if (nodeA != 0) A[nodeA - 1][nodeA - 1] += g;
+      if (nodeB != 0) A[nodeB - 1][nodeB - 1] += g;
+      if (nodeA != 0 && nodeB != 0) {
+        A[nodeA - 1][nodeB - 1] -= g;
+        A[nodeB - 1][nodeA - 1] -= g;
+      }
+      if (nodeA != 0) b[nodeA - 1] += g * _previousTerminalVoltage;
+      if (nodeB != 0) b[nodeB - 1] -= g * _previousTerminalVoltage;
     }
   }
-  @override void updateState(Solution s) {
-    final v = s.voltage(nodeA)-s.voltage(nodeB);
+
+  @override
+  void updateState(Solution s) {
+    final v = s.voltage(nodeA) - s.voltage(nodeB);
     final i = s.branchCurrents[this] ?? 0.0;
-    _current = i + (_lastDt > 0 ? shuntCapacitance/_lastDt*(v-_previousTerminalVoltage) : 0.0);
-    if (_lastDt > 0) _previousMotionalCapVoltage += _lastDt/motionalCapacitance*i;
+    _current =
+        i +
+        (_lastDt > 0
+            ? shuntCapacitance / _lastDt * (v - _previousTerminalVoltage)
+            : 0.0);
+    if (_lastDt > 0)
+      _previousMotionalCapVoltage += _lastDt / motionalCapacitance * i;
     _previousMotionalCurrent = i;
     _previousTerminalVoltage = v;
   }
@@ -674,30 +797,58 @@ class CoupledInductors implements Element, TransientElement {
   double _i1 = 0.0, _i2 = 0.0;
   double get current1 => _i1;
   double get current2 => _i2;
-  double get mutualInductance => coupling*math.sqrt(inductance1*inductance2);
-  CoupledInductors(this.nodeA,this.nodeB,this.nodeC,this.nodeD,
-      this.inductance1,this.inductance2,this.coupling);
-  @override int get extraUnknowns => 2;
-  @override int? branchIndex;
-  @override void stamp(List<List<double>> A,List<double> b,double dt,Solution? guess) {
-    final k=branchIndex!, j=k+1;
-    void winding(int p,int n,int row) {
-      if(p!=0){A[row][p-1]+=1;A[p-1][row]+=1;}
-      if(n!=0){A[row][n-1]-=1;A[n-1][row]-=1;}
+  double get mutualInductance =>
+      coupling * math.sqrt(inductance1 * inductance2);
+  CoupledInductors(
+    this.nodeA,
+    this.nodeB,
+    this.nodeC,
+    this.nodeD,
+    this.inductance1,
+    this.inductance2,
+    this.coupling,
+  );
+  @override
+  int get extraUnknowns => 2;
+  @override
+  int? branchIndex;
+  @override
+  void stamp(List<List<double>> A, List<double> b, double dt, Solution? guess) {
+    final k = branchIndex!, j = k + 1;
+    void winding(int p, int n, int row) {
+      if (p != 0) {
+        A[row][p - 1] += 1;
+        A[p - 1][row] += 1;
+      }
+      if (n != 0) {
+        A[row][n - 1] -= 1;
+        A[n - 1][row] -= 1;
+      }
     }
-    winding(nodeA,nodeB,k); winding(nodeC,nodeD,j);
-    if(dt<=0){
+
+    winding(nodeA, nodeB, k);
+    winding(nodeC, nodeD, j);
+    if (dt <= 0) {
       // DC: ideal inductors are short circuits; winding currents remain unknowns.
-      b[k]=0; b[j]=0;
+      b[k] = 0;
+      b[j] = 0;
     } else {
-      final m=mutualInductance/dt;
-      A[k][k]=-inductance1/dt; A[k][j]=-m;
-      A[j][k]=-m; A[j][j]=-inductance2/dt;
-      b[k]=-(inductance1*_i1+mutualInductance*_i2)/dt;
-      b[j]=-(mutualInductance*_i1+inductance2*_i2)/dt;
+      final m = mutualInductance / dt;
+      A[k][k] = -inductance1 / dt;
+      A[k][j] = -m;
+      A[j][k] = -m;
+      A[j][j] = -inductance2 / dt;
+      b[k] = -(inductance1 * _i1 + mutualInductance * _i2) / dt;
+      b[j] = -(mutualInductance * _i1 + inductance2 * _i2) / dt;
     }
   }
-  @override void updateState(Solution s) { final x=s.branchCurrentsFor(this); _i1=x[0]; _i2=x[1]; }
+
+  @override
+  void updateState(Solution s) {
+    final x = s.branchCurrentsFor(this);
+    _i1 = x[0];
+    _i2 = x[1];
+  }
 }
 
 /// Ideal two-winding transformer. Currents are positive into dotted ends.
@@ -705,39 +856,73 @@ class CoupledInductors implements Element, TransientElement {
 class Transformer implements Element {
   final int primaryPlus, primaryMinus, secondaryPlus, secondaryMinus;
   final double turnsRatio;
-  Transformer(this.primaryPlus,this.primaryMinus,this.secondaryPlus,
-      this.secondaryMinus,this.turnsRatio);
-  @override int get extraUnknowns => 2;
-  @override int? branchIndex;
-  @override void stamp(List<List<double>> A,List<double> b,double dt,Solution? guess) {
-    final p=branchIndex!, q=p+1;
+  Transformer(
+    this.primaryPlus,
+    this.primaryMinus,
+    this.secondaryPlus,
+    this.secondaryMinus,
+    this.turnsRatio,
+  );
+  @override
+  int get extraUnknowns => 2;
+  @override
+  int? branchIndex;
+  @override
+  void stamp(List<List<double>> A, List<double> b, double dt, Solution? guess) {
+    final p = branchIndex!, q = p + 1;
     // KCL contributions for both winding currents.
-    if(primaryPlus!=0) A[primaryPlus-1][p]+=1;
-    if(primaryMinus!=0) A[primaryMinus-1][p]-=1;
-    if(secondaryPlus!=0) A[secondaryPlus-1][q]+=1;
-    if(secondaryMinus!=0) A[secondaryMinus-1][q]-=1;
+    if (primaryPlus != 0) A[primaryPlus - 1][p] += 1;
+    if (primaryMinus != 0) A[primaryMinus - 1][p] -= 1;
+    if (secondaryPlus != 0) A[secondaryPlus - 1][q] += 1;
+    if (secondaryMinus != 0) A[secondaryMinus - 1][q] -= 1;
     // Voltage constraint: Vp - (Np/Ns)*Vs = 0.
-    if(primaryPlus!=0) A[p][primaryPlus-1]+=1;
-    if(primaryMinus!=0) A[p][primaryMinus-1]-=1;
-    if(secondaryPlus!=0) A[p][secondaryPlus-1]-=turnsRatio;
-    if(secondaryMinus!=0) A[p][secondaryMinus-1]+=turnsRatio;
+    if (primaryPlus != 0) A[p][primaryPlus - 1] += 1;
+    if (primaryMinus != 0) A[p][primaryMinus - 1] -= 1;
+    if (secondaryPlus != 0) A[p][secondaryPlus - 1] -= turnsRatio;
+    if (secondaryMinus != 0) A[p][secondaryMinus - 1] += turnsRatio;
     // Ampere-turn constraint with currents positive into dotted terminals.
-    A[q][p]=1; A[q][q]=1.0/turnsRatio;
-    b[p]=0; b[q]=0;
+    A[q][p] = 1;
+    A[q][q] = 1.0 / turnsRatio;
+    b[p] = 0;
+    b[q] = 0;
   }
 }
 
-void _stampPassiveResistance(List<List<double>> A,int a,int b,double resistance) {
-  final g=1.0/resistance;
-  if(a!=0) A[a-1][a-1]+=g;
-  if(b!=0) A[b-1][b-1]+=g;
-  if(a!=0&&b!=0){A[a-1][b-1]-=g;A[b-1][a-1]-=g;}
+void _stampPassiveResistance(
+  List<List<double>> A,
+  int a,
+  int b,
+  double resistance,
+) {
+  final g = 1.0 / resistance;
+  if (a != 0) A[a - 1][a - 1] += g;
+  if (b != 0) A[b - 1][b - 1] += g;
+  if (a != 0 && b != 0) {
+    A[a - 1][b - 1] -= g;
+    A[b - 1][a - 1] -= g;
+  }
 }
 
-void _stampNonlinearTwoTerminal(List<List<double>> A,List<double> b,int a,int n,double g,double ieq) {
-  if(a!=0){A[a-1][a-1]+=g;b[a-1]-=ieq;}
-  if(n!=0){A[n-1][n-1]+=g;b[n-1]+=ieq;}
-  if(a!=0&&n!=0){A[a-1][n-1]-=g;A[n-1][a-1]-=g;}
+void _stampNonlinearTwoTerminal(
+  List<List<double>> A,
+  List<double> b,
+  int a,
+  int n,
+  double g,
+  double ieq,
+) {
+  if (a != 0) {
+    A[a - 1][a - 1] += g;
+    b[a - 1] -= ieq;
+  }
+  if (n != 0) {
+    A[n - 1][n - 1] += g;
+    b[n - 1] += ieq;
+  }
+  if (a != 0 && n != 0) {
+    A[a - 1][n - 1] -= g;
+    A[n - 1][a - 1] -= g;
+  }
 }
 
 // ---------------------------------------------------------------------
@@ -780,7 +965,7 @@ class Diode implements Element, NonlinearElement {
         : (guess.voltage(anode) - guess.voltage(cathode));
     final expTerm = _safeExp(vd0 / (n * Vt));
     final id0 = Is * (expTerm - 1);
-    final gd = Is / (n * Vt) * expTerm;
+    final gd = Is / (n * Vt) * _safeExpDerivative(vd0 / (n * Vt));
     final ieq = id0 - gd * vd0;
 
     if (anode != 0) A[anode - 1][anode - 1] += gd;
@@ -794,16 +979,26 @@ class Diode implements Element, NonlinearElement {
   }
 }
 
-
 /// Stamps a two-terminal nonlinear current law using its local tangent.
 /// current and conductance are evaluated at the current Newton guess.
 void _stampTwoTerminalLaw(
-  List<List<double>> A, List<double> b, int a, int c,
-  double voltage, double current, double conductance,
+  List<List<double>> A,
+  List<double> b,
+  int a,
+  int c,
+  double voltage,
+  double current,
+  double conductance,
 ) {
   final ieq = current - conductance * voltage;
-  if (a != 0) { A[a - 1][a - 1] += conductance; b[a - 1] -= ieq; }
-  if (c != 0) { A[c - 1][c - 1] += conductance; b[c - 1] += ieq; }
+  if (a != 0) {
+    A[a - 1][a - 1] += conductance;
+    b[a - 1] -= ieq;
+  }
+  if (c != 0) {
+    A[c - 1][c - 1] += conductance;
+    b[c - 1] += ieq;
+  }
   if (a != 0 && c != 0) {
     A[a - 1][c - 1] -= conductance;
     A[c - 1][a - 1] -= conductance;
@@ -813,35 +1008,63 @@ void _stampTwoTerminalLaw(
 /// Schottky diode: lower forward drop than a silicon PN diode.
 class SchottkyDiode extends Diode {
   SchottkyDiode(int anode, int cathode, {double Is = 2e-8, double n = 1.05})
-      : super(anode, cathode, Is: Is, n: n);
+    : super(anode, cathode, Is: Is, n: n);
 }
 
 /// Photodiode with a reverse photocurrent. Positive current is anode to cathode.
 class Photodiode implements Element, NonlinearElement {
   final int anode, cathode;
   final double Is, n, Vt, photocurrent;
-  Photodiode(this.anode, this.cathode, {this.Is = 1e-14, this.n = 1.0,
-      this.Vt = _defaultVt, this.photocurrent = 1e-6});
+  Photodiode(
+    this.anode,
+    this.cathode, {
+    this.Is = 1e-14,
+    this.n = 1.0,
+    this.Vt = _defaultVt,
+    this.photocurrent = 1e-6,
+  });
   double calculateCurrent(Solution s) {
     final v = s.voltage(anode) - s.voltage(cathode);
     return Is * (_safeExp(v / (n * Vt)) - 1.0) - photocurrent;
   }
-  @override int get extraUnknowns => 0;
-  @override int? branchIndex;
-  @override void stamp(List<List<double>> A, List<double> b, double dt, Solution? guess) {
-    final v = guess == null ? 0.0 : guess.voltage(anode) - guess.voltage(cathode);
+
+  @override
+  int get extraUnknowns => 0;
+  @override
+  int? branchIndex;
+  @override
+  void stamp(List<List<double>> A, List<double> b, double dt, Solution? guess) {
+    final v = guess == null
+        ? 0.0
+        : guess.voltage(anode) - guess.voltage(cathode);
     final ex = _safeExp(v / (n * Vt));
-    _stampTwoTerminalLaw(A, b, anode, cathode,
-        v, Is * (ex - 1.0) - photocurrent, Is * ex / (n * Vt));
+    _stampTwoTerminalLaw(
+      A,
+      b,
+      anode,
+      cathode,
+      v,
+      Is * (ex - 1.0) - photocurrent,
+      Is * _safeExpDerivative(v / (n * Vt)) / (n * Vt),
+    );
   }
 }
 
 /// Unidirectional transient-voltage suppressor, modeled as a Zener clamp.
 class TVSDiode extends ZenerDiode {
-  TVSDiode(int anode, int cathode, {required double breakdownVoltage,
-      double Is = 1e-14, double breakdownIs = 1e-8})
-      : super(anode, cathode, breakdownVoltage: breakdownVoltage,
-          Is: Is, breakdownIs: breakdownIs);
+  TVSDiode(
+    int anode,
+    int cathode, {
+    required double breakdownVoltage,
+    double Is = 1e-14,
+    double breakdownIs = 1e-8,
+  }) : super(
+         anode,
+         cathode,
+         breakdownVoltage: breakdownVoltage,
+         Is: Is,
+         breakdownIs: breakdownIs,
+       );
 }
 
 /// Educational tunnel-diode model with a peak and negative-differential
@@ -849,23 +1072,42 @@ class TVSDiode extends ZenerDiode {
 class TunnelDiode implements Element, NonlinearElement {
   final int anode, cathode;
   final double peakCurrent, peakVoltage, valleyConductance, Is, n, Vt;
-  TunnelDiode(this.anode, this.cathode, {this.peakCurrent = 5e-3,
-      this.peakVoltage = 0.1, this.valleyConductance = 1e-3,
-      this.Is = 1e-12, this.n = 1.0, this.Vt = _defaultVt});
-  double _current(double v) => Is * (_safeExp(v / (n * Vt)) - 1.0) +
-      peakCurrent * (v / peakVoltage) * _safeExp(1.0 - v / peakVoltage) + valleyConductance * v;
+  TunnelDiode(
+    this.anode,
+    this.cathode, {
+    this.peakCurrent = 5e-3,
+    this.peakVoltage = 0.1,
+    this.valleyConductance = 1e-3,
+    this.Is = 1e-12,
+    this.n = 1.0,
+    this.Vt = _defaultVt,
+  });
+  double _current(double v) =>
+      Is * (_safeExp(v / (n * Vt)) - 1.0) +
+      peakCurrent * (v / peakVoltage) * _safeExp(1.0 - v / peakVoltage) +
+      valleyConductance * v;
   double _derivative(double v) {
-    final e = _safeExp(v / (n * Vt));
+    final exponent = v / (n * Vt);
+    final eDerivative = _safeExpDerivative(exponent);
     final t = v / peakVoltage;
-    return Is * e / (n * Vt) + (peakCurrent / peakVoltage) *
-        _safeExp(1.0 - t) * (1.0 - t) + valleyConductance;
+    final peakDerivative = _safeExpDerivative(1.0 - t) * (1.0 - t);
+    return Is * eDerivative / (n * Vt) +
+        (peakCurrent / peakVoltage) * peakDerivative +
+        valleyConductance;
   }
-  double calculateCurrent(Solution s) => _current(s.voltage(anode)-s.voltage(cathode));
-  @override int get extraUnknowns => 0;
-  @override int? branchIndex;
-  @override void stamp(List<List<double>> A, List<double> b, double dt, Solution? guess) {
-    final v = guess == null ? 0.0 : guess.voltage(anode)-guess.voltage(cathode);
-    _stampTwoTerminalLaw(A,b,anode,cathode,v,_current(v),_derivative(v));
+
+  double calculateCurrent(Solution s) =>
+      _current(s.voltage(anode) - s.voltage(cathode));
+  @override
+  int get extraUnknowns => 0;
+  @override
+  int? branchIndex;
+  @override
+  void stamp(List<List<double>> A, List<double> b, double dt, Solution? guess) {
+    final v = guess == null
+        ? 0.0
+        : guess.voltage(anode) - guess.voltage(cathode);
+    _stampTwoTerminalLaw(A, b, anode, cathode, v, _current(v), _derivative(v));
   }
 }
 
@@ -874,26 +1116,49 @@ class TunnelDiode implements Element, NonlinearElement {
 class DIAC implements Element, NonlinearElement {
   final int terminal1, terminal2;
   final double breakoverVoltage, Is, n, Vt, offConductance;
-  DIAC(this.terminal1, this.terminal2, {this.breakoverVoltage = 30.0,
-      this.Is = 1e-3, this.n = 1.0, this.Vt = _defaultVt,
-      this.offConductance = 1e-9});
+  DIAC(
+    this.terminal1,
+    this.terminal2, {
+    this.breakoverVoltage = 30.0,
+    this.Is = 1e-3,
+    this.n = 1.0,
+    this.Vt = _defaultVt,
+    this.offConductance = 1e-9,
+  });
   double _current(double v) {
     final a = v.abs();
     if (a <= breakoverVoltage) return offConductance * v;
-    return offConductance * v + v.sign * Is *
-        (_safeExp((a-breakoverVoltage)/(n*Vt))-1.0);
+    return offConductance * v +
+        v.sign * Is * (_safeExp((a - breakoverVoltage) / (n * Vt)) - 1.0);
   }
+
   double _derivative(double v) {
     final a = v.abs();
     if (a <= breakoverVoltage) return offConductance;
-    return offConductance + Is * _safeExp((a-breakoverVoltage)/(n*Vt))/(n*Vt);
+    return offConductance +
+        Is * _safeExpDerivative((a - breakoverVoltage) / (n * Vt)) / (n * Vt);
   }
-  double calculateCurrent(Solution s) => _current(s.voltage(terminal1)-s.voltage(terminal2));
-  @override int get extraUnknowns => 0;
-  @override int? branchIndex;
-  @override void stamp(List<List<double>> A,List<double> b,double dt,Solution? guess) {
-    final v=guess==null?0.0:guess.voltage(terminal1)-guess.voltage(terminal2);
-    _stampTwoTerminalLaw(A,b,terminal1,terminal2,v,_current(v),_derivative(v));
+
+  double calculateCurrent(Solution s) =>
+      _current(s.voltage(terminal1) - s.voltage(terminal2));
+  @override
+  int get extraUnknowns => 0;
+  @override
+  int? branchIndex;
+  @override
+  void stamp(List<List<double>> A, List<double> b, double dt, Solution? guess) {
+    final v = guess == null
+        ? 0.0
+        : guess.voltage(terminal1) - guess.voltage(terminal2);
+    _stampTwoTerminalLaw(
+      A,
+      b,
+      terminal1,
+      terminal2,
+      v,
+      _current(v),
+      _derivative(v),
+    );
   }
 }
 
@@ -902,34 +1167,109 @@ class DIAC implements Element, NonlinearElement {
 /// or holding-current memory); it is not a switching-device SPICE macro-model.
 class TRIAC implements Element, NonlinearElement {
   final int mt1, mt2, gate;
-  final double onConductance, offConductance, gateTriggerVoltage, transitionVoltage;
+  final double onConductance,
+      offConductance,
+      gateTriggerVoltage,
+      transitionVoltage;
   final double gateIs, gateN, Vt;
-  TRIAC(this.mt1,this.mt2,this.gate,{this.onConductance=10.0,
-      this.offConductance=1e-8,this.gateTriggerVoltage=0.7,
-      this.transitionVoltage=0.05,this.gateIs=1e-14,this.gateN=1.0,
-      this.Vt=_defaultVt});
+  TRIAC(
+    this.mt1,
+    this.mt2,
+    this.gate, {
+    this.onConductance = 10.0,
+    this.offConductance = 1e-8,
+    this.gateTriggerVoltage = 0.7,
+    this.transitionVoltage = 0.05,
+    this.gateIs = 1e-14,
+    this.gateN = 1.0,
+    this.Vt = _defaultVt,
+  });
   double _gateFactor(double vg) {
-    final x=((vg.abs()-gateTriggerVoltage)/transitionVoltage).clamp(-40.0,40.0);
-    return 1.0/(1.0+math.exp(-x));
+    final x = ((vg.abs() - gateTriggerVoltage) / transitionVoltage).clamp(
+      -40.0,
+      40.0,
+    );
+    return 1.0 / (1.0 + math.exp(-x));
   }
+
+  double _gateFactorDerivative(double vg) {
+    final raw = (vg.abs() - gateTriggerVoltage) / transitionVoltage;
+    if (raw <= -40.0 || raw >= 40.0 || vg == 0.0) return 0.0;
+    final factor = 1.0 / (1.0 + math.exp(-raw));
+    final sign = vg < 0.0 ? -1.0 : 1.0;
+    return factor * (1.0 - factor) * sign / transitionVoltage;
+  }
+
   double mainCurrent(Solution s) {
-    final vm=s.voltage(mt2)-s.voltage(mt1);
-    final g=offConductance+(onConductance-offConductance)*_gateFactor(s.voltage(gate)-s.voltage(mt1));
-    return g*vm;
+    final vm = s.voltage(mt2) - s.voltage(mt1);
+    final g =
+        offConductance +
+        (onConductance - offConductance) *
+            _gateFactor(s.voltage(gate) - s.voltage(mt1));
+    return g * vm;
   }
+
   double gateCurrent(Solution s) {
-    final vg=s.voltage(gate)-s.voltage(mt1);
-    return gateIs*(_safeExp(vg/(gateN*Vt))-1.0);
+    final vg = s.voltage(gate) - s.voltage(mt1);
+    return gateIs * (_safeExp(vg / (gateN * Vt)) - 1.0);
   }
-  @override int get extraUnknowns=>0;
-  @override int? branchIndex;
-  @override void stamp(List<List<double>> A,List<double> b,double dt,Solution? guess) {
-    final vm=guess==null?0.0:guess.voltage(mt2)-guess.voltage(mt1);
-    final vg=guess==null?0.0:guess.voltage(gate)-guess.voltage(mt1);
-    final g=offConductance+(onConductance-offConductance)*_gateFactor(vg);
-    _stampTwoTerminalLaw(A,b,mt2,mt1,vm,g*vm,g);
-    final ex=_safeExp(vg/(gateN*Vt));
-    _stampTwoTerminalLaw(A,b,gate,mt1,vg,gateIs*(ex-1.0),gateIs*ex/(gateN*Vt));
+
+  @override
+  int get extraUnknowns => 0;
+  @override
+  int? branchIndex;
+  @override
+  void stamp(List<List<double>> A, List<double> b, double dt, Solution? guess) {
+    final vMt2 = guess == null ? 0.0 : guess.voltage(mt2);
+    final vMt1 = guess == null ? 0.0 : guess.voltage(mt1);
+    final vGate = guess == null ? 0.0 : guess.voltage(gate);
+    final vm = vMt2 - vMt1;
+    final vg = vGate - vMt1;
+    final factor = _gateFactor(vg);
+    final g = offConductance + (onConductance - offConductance) * factor;
+    final dgDvg = (onConductance - offConductance) * _gateFactorDerivative(vg);
+
+    // Main-terminal current is g(vg) * (Vmt2 - Vmt1). Include the
+    // gate-control derivative in the Newton Jacobian as well as the
+    // ordinary main-terminal conductance.
+    final current = g * vm;
+    final dCurrentDMt2 = g;
+    final dCurrentDGate = dgDvg * vm;
+    final dCurrentDMt1 = -g - dCurrentDGate;
+    final equivalentCurrent =
+        current -
+        dCurrentDMt2 * vMt2 -
+        dCurrentDGate * vGate -
+        dCurrentDMt1 * vMt1;
+
+    void stampMainRow(int rowNode, double direction) {
+      if (rowNode == 0) return;
+      if (mt2 != 0) {
+        A[rowNode - 1][mt2 - 1] += direction * dCurrentDMt2;
+      }
+      if (gate != 0) {
+        A[rowNode - 1][gate - 1] += direction * dCurrentDGate;
+      }
+      if (mt1 != 0) {
+        A[rowNode - 1][mt1 - 1] += direction * dCurrentDMt1;
+      }
+      b[rowNode - 1] -= direction * equivalentCurrent;
+    }
+
+    stampMainRow(mt2, 1.0);
+    stampMainRow(mt1, -1.0);
+
+    final gateExponent = vg / (gateN * Vt);
+    final ex = _safeExp(gateExponent);
+    _stampTwoTerminalLaw(
+      A,
+      b,
+      gate,
+      mt1,
+      vg,
+      gateIs * (ex - 1.0),
+      gateIs * _safeExpDerivative(gateExponent) / (gateN * Vt),
+    );
   }
 }
 
@@ -1026,7 +1366,7 @@ class ZenerDiode implements Element, NonlinearElement {
     // Forward branch (ordinary diode law).
     final expF = _safeExp(vd0 / (n * Vt));
     final idF = Is * (expF - 1);
-    final gF = Is / (n * Vt) * expF;
+    final gF = Is / (n * Vt) * _safeExpDerivative(vd0 / (n * Vt));
 
     // Breakdown branch: mirrored exponential centered at -breakdownVoltage,
     // contributes negligibly for V > -breakdownVoltage, grows steeply below.
@@ -1038,7 +1378,9 @@ class ZenerDiode implements Element, NonlinearElement {
 
     final idB = breakdownActive ? -breakdownIs * (expB - 1.0) : 0.0;
 
-    final gB = breakdownActive ? breakdownIs / (breakdownN * Vt) * expB : 0.0;
+    final gB = breakdownActive
+        ? breakdownIs / (breakdownN * Vt) * _safeExpDerivative(breakdownArg)
+        : 0.0;
 
     final id0 = idF + idB;
     final gd = gF + gB;
@@ -1096,9 +1438,8 @@ class BJT implements Element, NonlinearElement {
 
     final ebe = _safeExp(vbe / Vt);
     final ebc = _safeExp(vbc / Vt);
-    final gee = Is / Vt * ebe; // d(IC_mag)/d(vbe) and BF-scaled for IB_mag
-    final gec =
-        Is / Vt * ebc; // d(IC_mag)/d(vbc) (unscaled) and BR-scaled for IB_mag
+    final gee = Is / Vt * _safeExpDerivative(vbe / Vt);
+    final gec = Is / Vt * _safeExpDerivative(vbc / Vt);
 
     final icMag = Is * (ebe - ebc) - Is / BR * (ebc - 1);
     final ibMag = Is / BF * (ebe - 1) + Is / BR * (ebc - 1);
@@ -1289,7 +1630,6 @@ class MOSFET implements Element, NonlinearElement {
   }
 }
 
-
 // ---------------------------------------------------------------------
 // ADDITIONAL TRANSISTOR MODELS
 // ---------------------------------------------------------------------
@@ -1334,14 +1674,7 @@ class IGBT extends MOSFET {
     required double k,
     required double vth,
     double lambda = 0.0,
-  }) : super(
-         collector,
-         gate,
-         emitter,
-         k: k,
-         vth: vth,
-         lambda: lambda,
-       );
+  }) : super(collector, gate, emitter, k: k, vth: vth, lambda: lambda);
 
   int get nodeC => nodeD;
   int get nodeE => nodeS;
@@ -1372,15 +1705,7 @@ class Phototransistor extends BJT {
     double BR = 4.0,
     bool isPnp = false,
     this.photocurrent = 1e-6,
-  }) : super(
-         collector,
-         base,
-         emitter,
-         Is: Is,
-         BF: BF,
-         BR: BR,
-         isPnp: isPnp,
-       );
+  }) : super(collector, base, emitter, Is: Is, BF: BF, BR: BR, isPnp: isPnp);
 
   @override
   void stamp(List<List<double>> A, List<double> b, double dt, Solution? guess) {
@@ -1398,11 +1723,7 @@ class Phototransistor extends BJT {
     final direction = isPnp ? -1.0 : 1.0;
     final ic = baseCurrents['collector']! + direction * photocurrent;
     final ib = baseCurrents['base']! - direction * photocurrent;
-    return {
-      'collector': ic,
-      'base': ib,
-      'emitter': -(ic + ib),
-    };
+    return {'collector': ic, 'base': ib, 'emitter': -(ic + ib)};
   }
 }
 
@@ -1497,21 +1818,29 @@ class NetworkElement implements Element {
     this.injections = const [],
     required this.model,
   }) {
-    if (nodes.length < 2) throw ArgumentError('A network model needs at least two terminals.');
+    if (nodes.length < 2)
+      throw ArgumentError('A network model needs at least two terminals.');
     for (final branch in branches) {
-      if (branch.terminalA < 0 || branch.terminalA >= nodes.length ||
-          branch.terminalB < 0 || branch.terminalB >= nodes.length ||
+      if (branch.terminalA < 0 ||
+          branch.terminalA >= nodes.length ||
+          branch.terminalB < 0 ||
+          branch.terminalB >= nodes.length ||
           branch.terminalA == branch.terminalB) {
         throw ArgumentError('Invalid network branch terminal index.');
       }
       if (!branch.resistance.isFinite || branch.resistance <= 0) {
-        throw ArgumentError('Network branch resistance must be finite and positive.');
+        throw ArgumentError(
+          'Network branch resistance must be finite and positive.',
+        );
       }
     }
     for (final source in injections) {
-      if (source.terminalA < 0 || source.terminalA >= nodes.length ||
-          source.terminalB < 0 || source.terminalB >= nodes.length ||
-          source.terminalA == source.terminalB || !source.current.isFinite) {
+      if (source.terminalA < 0 ||
+          source.terminalA >= nodes.length ||
+          source.terminalB < 0 ||
+          source.terminalB >= nodes.length ||
+          source.terminalA == source.terminalB ||
+          !source.current.isFinite) {
         throw ArgumentError('Invalid network current injection.');
       }
     }
@@ -1552,7 +1881,8 @@ class NetworkElement implements Element {
     for (final branch in branches) {
       final a = nodes[branch.terminalA];
       final z = nodes[branch.terminalB];
-      final current = (solution.voltage(a) - solution.voltage(z)) / branch.resistance;
+      final current =
+          (solution.voltage(a) - solution.voltage(z)) / branch.resistance;
       result[branch.terminalA] += current;
       result[branch.terminalB] -= current;
     }
@@ -1616,35 +1946,44 @@ class OperationalAmplifier implements Element, NonlinearElement {
       solution.voltage(invertingInput) +
       offsetVoltage;
 
-  double outputTarget(Solution? guess) {
+  bool _hysteresisStateFor(Solution? guess) {
     final differential = guess == null
         ? offsetVoltage
         : inputDifferentialVoltage(guess);
 
+    if (differential >= upperThreshold) return true;
+    if (differential <= lowerThreshold) return false;
+
+    final committed = _latchedHigh;
+    if (committed != null) return committed;
+
+    final previousOutput = guess?.voltage(output) ?? outputLow;
+    return previousOutput >= (outputLow + outputHigh) / 2.0;
+  }
+
+  /// Evaluate the output without changing persistent hysteresis state.
+  /// Newton may call this repeatedly with temporary guesses, including
+  /// guesses from iterations that ultimately fail to converge.
+  double outputTarget(Solution? guess) {
     if (hysteretic) {
-      if (differential >= upperThreshold) {
-        _latchedHigh = true;
-      } else if (differential <= lowerThreshold) {
-        _latchedHigh = false;
-      } else if (_latchedHigh == null) {
-        final previousOutput = guess?.voltage(output) ?? outputLow;
-        _latchedHigh = previousOutput >= (outputLow + outputHigh) / 2.0;
-      }
-      return _latchedHigh! ? outputHigh : outputLow;
+      return _hysteresisStateFor(guess) ? outputHigh : outputLow;
     }
 
+    final differential = guess == null
+        ? offsetVoltage
+        : inputDifferentialVoltage(guess);
     return (openLoopGain * _solverGainScale * differential)
         .clamp(outputLow, outputHigh)
         .toDouble();
   }
 
+  /// Commit hysteresis state only after the solver has accepted a solution.
+  void commitState(Solution solution) {
+    if (hysteretic) _latchedHigh = _hysteresisStateFor(solution);
+  }
+
   @override
-  void stamp(
-    List<List<double>> A,
-    List<double> b,
-    double dt,
-    Solution? guess,
-  ) {
+  void stamp(List<List<double>> A, List<double> b, double dt, Solution? guess) {
     // Differential input resistance between the two input terminals.
     final inputConductance = 1.0 / inputResistance;
     if (nonInvertingInput != 0) {
@@ -1697,140 +2036,195 @@ class OperationalAmplifier implements Element, NonlinearElement {
 }
 
 class IdealOpAmp extends OperationalAmplifier {
-  IdealOpAmp(int nonInverting, int inverting, int output, {
+  IdealOpAmp(
+    int nonInverting,
+    int inverting,
+    int output, {
     double openLoopGain = 1e6,
     double inputResistance = 1e12,
     double outputResistance = 1e-3,
     double outputLow = -15.0,
     double outputHigh = 15.0,
     double offsetVoltage = 0.0,
-  }) : super(nonInverting, inverting, output,
-          openLoopGain: openLoopGain,
-          inputResistance: inputResistance,
-          outputResistance: outputResistance,
-          outputLow: outputLow,
-          outputHigh: outputHigh,
-          offsetVoltage: offsetVoltage);
+  }) : super(
+         nonInverting,
+         inverting,
+         output,
+         openLoopGain: openLoopGain,
+         inputResistance: inputResistance,
+         outputResistance: outputResistance,
+         outputLow: outputLow,
+         outputHigh: outputHigh,
+         offsetVoltage: offsetVoltage,
+       );
 }
 
 class NonIdealOpAmp extends OperationalAmplifier {
-  NonIdealOpAmp(int nonInverting, int inverting, int output, {
+  NonIdealOpAmp(
+    int nonInverting,
+    int inverting,
+    int output, {
     double openLoopGain = 100000.0,
     double inputResistance = 2e6,
     double outputResistance = 75.0,
     double outputLow = -12.0,
     double outputHigh = 12.0,
     double offsetVoltage = 0.0,
-  }) : super(nonInverting, inverting, output,
-          openLoopGain: openLoopGain,
-          inputResistance: inputResistance,
-          outputResistance: outputResistance,
-          outputLow: outputLow,
-          outputHigh: outputHigh,
-          offsetVoltage: offsetVoltage);
+  }) : super(
+         nonInverting,
+         inverting,
+         output,
+         openLoopGain: openLoopGain,
+         inputResistance: inputResistance,
+         outputResistance: outputResistance,
+         outputLow: outputLow,
+         outputHigh: outputHigh,
+         offsetVoltage: offsetVoltage,
+       );
 }
 
 class LM741 extends OperationalAmplifier {
-  LM741(int nonInverting, int inverting, int output, {
+  LM741(
+    int nonInverting,
+    int inverting,
+    int output, {
     double openLoopGain = 200000.0,
     double inputResistance = 2e6,
     double outputResistance = 75.0,
     double outputLow = -13.0,
     double outputHigh = 13.0,
     double offsetVoltage = 0.0,
-  }) : super(nonInverting, inverting, output,
-          openLoopGain: openLoopGain,
-          inputResistance: inputResistance,
-          outputResistance: outputResistance,
-          outputLow: outputLow,
-          outputHigh: outputHigh,
-          offsetVoltage: offsetVoltage);
+  }) : super(
+         nonInverting,
+         inverting,
+         output,
+         openLoopGain: openLoopGain,
+         inputResistance: inputResistance,
+         outputResistance: outputResistance,
+         outputLow: outputLow,
+         outputHigh: outputHigh,
+         offsetVoltage: offsetVoltage,
+       );
 }
 
 class LM358 extends OperationalAmplifier {
-  LM358(int nonInverting, int inverting, int output, {
+  LM358(
+    int nonInverting,
+    int inverting,
+    int output, {
     double openLoopGain = 100000.0,
     double inputResistance = 2e6,
     double outputResistance = 50.0,
     double outputLow = 0.0,
     double outputHigh = 28.0,
     double offsetVoltage = 0.0,
-  }) : super(nonInverting, inverting, output,
-          openLoopGain: openLoopGain,
-          inputResistance: inputResistance,
-          outputResistance: outputResistance,
-          outputLow: outputLow,
-          outputHigh: outputHigh,
-          offsetVoltage: offsetVoltage);
+  }) : super(
+         nonInverting,
+         inverting,
+         output,
+         openLoopGain: openLoopGain,
+         inputResistance: inputResistance,
+         outputResistance: outputResistance,
+         outputLow: outputLow,
+         outputHigh: outputHigh,
+         offsetVoltage: offsetVoltage,
+       );
 }
 
 class TL081 extends OperationalAmplifier {
-  TL081(int nonInverting, int inverting, int output, {
+  TL081(
+    int nonInverting,
+    int inverting,
+    int output, {
     double openLoopGain = 200000.0,
     double inputResistance = 1e12,
     double outputResistance = 100.0,
     double outputLow = -13.5,
     double outputHigh = 13.5,
     double offsetVoltage = 0.0,
-  }) : super(nonInverting, inverting, output,
-          openLoopGain: openLoopGain,
-          inputResistance: inputResistance,
-          outputResistance: outputResistance,
-          outputLow: outputLow,
-          outputHigh: outputHigh,
-          offsetVoltage: offsetVoltage);
+  }) : super(
+         nonInverting,
+         inverting,
+         output,
+         openLoopGain: openLoopGain,
+         inputResistance: inputResistance,
+         outputResistance: outputResistance,
+         outputLow: outputLow,
+         outputHigh: outputHigh,
+         offsetVoltage: offsetVoltage,
+       );
 }
 
 class RailToRailOpAmp extends OperationalAmplifier {
-  RailToRailOpAmp(int nonInverting, int inverting, int output, {
+  RailToRailOpAmp(
+    int nonInverting,
+    int inverting,
+    int output, {
     double openLoopGain = 100000.0,
     double inputResistance = 10e6,
     double outputResistance = 20.0,
     double outputLow = 0.0,
     double outputHigh = 5.0,
     double offsetVoltage = 0.0,
-  }) : super(nonInverting, inverting, output,
-          openLoopGain: openLoopGain,
-          inputResistance: inputResistance,
-          outputResistance: outputResistance,
-          outputLow: outputLow,
-          outputHigh: outputHigh,
-          offsetVoltage: offsetVoltage);
+  }) : super(
+         nonInverting,
+         inverting,
+         output,
+         openLoopGain: openLoopGain,
+         inputResistance: inputResistance,
+         outputResistance: outputResistance,
+         outputLow: outputLow,
+         outputHigh: outputHigh,
+         offsetVoltage: offsetVoltage,
+       );
 }
 
 class GeneralPurposeComparator extends OperationalAmplifier {
-  GeneralPurposeComparator(int nonInverting, int inverting, int output, {
+  GeneralPurposeComparator(
+    int nonInverting,
+    int inverting,
+    int output, {
     double openLoopGain = 1e6,
     double inputResistance = 1e9,
     double outputResistance = 50.0,
     double outputLow = 0.0,
     double outputHigh = 5.0,
     double offsetVoltage = 0.0,
-  }) : super(nonInverting, inverting, output,
-          openLoopGain: openLoopGain,
-          inputResistance: inputResistance,
-          outputResistance: outputResistance,
-          outputLow: outputLow,
-          outputHigh: outputHigh,
-          offsetVoltage: offsetVoltage);
+  }) : super(
+         nonInverting,
+         inverting,
+         output,
+         openLoopGain: openLoopGain,
+         inputResistance: inputResistance,
+         outputResistance: outputResistance,
+         outputLow: outputLow,
+         outputHigh: outputHigh,
+         offsetVoltage: offsetVoltage,
+       );
 }
 
 class SchmittTrigger extends OperationalAmplifier {
-  SchmittTrigger(int nonInverting, int inverting, int output, {
+  SchmittTrigger(
+    int nonInverting,
+    int inverting,
+    int output, {
     double upperThreshold = 0.1,
     double lowerThreshold = -0.1,
     double inputResistance = 1e9,
     double outputResistance = 50.0,
     double outputLow = 0.0,
     double outputHigh = 5.0,
-  }) : super(nonInverting, inverting, output,
-          openLoopGain: 1e6,
-          inputResistance: inputResistance,
-          outputResistance: outputResistance,
-          outputLow: outputLow,
-          outputHigh: outputHigh,
-          hysteretic: true,
-          upperThreshold: upperThreshold,
-          lowerThreshold: lowerThreshold);
+  }) : super(
+         nonInverting,
+         inverting,
+         output,
+         openLoopGain: 1e6,
+         inputResistance: inputResistance,
+         outputResistance: outputResistance,
+         outputLow: outputLow,
+         outputHigh: outputHigh,
+         hysteretic: true,
+         upperThreshold: upperThreshold,
+         lowerThreshold: lowerThreshold,
+       );
 }
-

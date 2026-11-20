@@ -565,6 +565,21 @@ void main() {
     expect(expectedCurrent, closeTo(0.01, 1e-9));
   });
 
+  test('reversed resistor terminals produce negative signed current', () {
+    final circuit = Circuit(1);
+
+    circuit.addVoltageSource(1, 0, 10);
+    circuit.addResistor(0, 1, 1000);
+
+    final solution = circuit.solve();
+    final signedCurrent = (solution.voltage(0) - solution.voltage(1)) / 1000.0;
+
+    expect(solution.voltage(1), closeTo(10.0, 1e-9));
+    // Current is physically from the 10 V node to ground, opposite the
+    // resistor's [nodeA, nodeB] ordering, so the signed result is negative.
+    expect(signedCurrent, closeTo(-0.01, 1e-9));
+  });
+
   test('Capacitor current follows voltage change', () {
     final circuit = Circuit(1);
     final capacitor = Capacitor(1, 0, 0.001);
@@ -1122,136 +1137,177 @@ void main() {
     });
   });
 
-  test('swapping end terminals and mirroring position preserves wiper voltage', () {
-  final circuit1 = Circuit(2);
-  circuit1.addVoltageSource(1, 0, 10.0);
-  circuit1.addPotentiometer(1, 2, 0, 1000.0, 0.25);
+  test(
+    'swapping end terminals and mirroring position preserves wiper voltage',
+    () {
+      final circuit1 = Circuit(2);
+      circuit1.addVoltageSource(1, 0, 10.0);
+      circuit1.addPotentiometer(1, 2, 0, 1000.0, 0.25);
 
-  final circuit2 = Circuit(2);
-  circuit2.addVoltageSource(1, 0, 10.0);
-  circuit2.addPotentiometer(0, 2, 1, 1000.0, 0.75);
+      final circuit2 = Circuit(2);
+      circuit2.addVoltageSource(1, 0, 10.0);
+      circuit2.addPotentiometer(0, 2, 1, 1000.0, 0.75);
 
-  final solution1 = circuit1.solve();
-  final solution2 = circuit2.solve();
+      final solution1 = circuit1.solve();
+      final solution2 = circuit2.solve();
 
-  expect(
-    solution1.voltage(2),
-    closeTo(solution2.voltage(2), 1e-9),
+      expect(solution1.voltage(2), closeTo(solution2.voltage(2), 1e-9));
+      expect(solution1.voltage(2), closeTo(7.5, 1e-9));
+    },
   );
-  expect(solution1.voltage(2), closeTo(7.5, 1e-9));
-});
 
-group('Remaining passive components batch', () {
-  test('variable resistor uses the selected resistance fraction', () {
-    final circuit = Circuit(1);
-    circuit.addVoltageSource(1, 0, 10.0);
-    final element = circuit.addVariableResistor(1, 0, 1000.0, 0.25);
-    final solution = circuit.solve();
-    expect(element.resistance, closeTo(250.0, 1e-12));
-    expect(solution.branchCurrents.values.first, isA<double>());
-  });
+  group('Remaining passive components batch', () {
+    test('variable resistor uses the selected resistance fraction', () {
+      final circuit = Circuit(1);
+      circuit.addVoltageSource(1, 0, 10.0);
+      final element = circuit.addVariableResistor(1, 0, 1000.0, 0.25);
+      final solution = circuit.solve();
+      expect(element.resistance, closeTo(250.0, 1e-12));
+      expect(solution.branchCurrents.values.first, isA<double>());
+    });
 
-  test('NTC resistance decreases as temperature rises', () {
-    final cool = NTCThermistor(1, 0, 1000.0, 3950.0, 298.15);
-    final hot = NTCThermistor(1, 0, 1000.0, 3950.0, 328.15);
-    expect(cool.resistance, closeTo(1000.0, 1e-9));
-    expect(hot.resistance, lessThan(cool.resistance));
-  });
+    test('NTC resistance decreases as temperature rises', () {
+      final cool = NTCThermistor(1, 0, 1000.0, 3950.0, 298.15);
+      final hot = NTCThermistor(1, 0, 1000.0, 3950.0, 328.15);
+      expect(cool.resistance, closeTo(1000.0, 1e-9));
+      expect(hot.resistance, lessThan(cool.resistance));
+    });
 
-  test('PTC resistance increases as temperature rises', () {
-    final cool = PTCThermistor(1, 0, 1000.0, 0.004, 298.15);
-    final hot = PTCThermistor(1, 0, 1000.0, 0.004, 348.15);
-    expect(cool.resistance, closeTo(1000.0, 1e-9));
-    expect(hot.resistance, closeTo(1200.0, 1e-9));
-  });
+    test('PTC resistance increases as temperature rises', () {
+      final cool = PTCThermistor(1, 0, 1000.0, 0.004, 298.15);
+      final hot = PTCThermistor(1, 0, 1000.0, 0.004, 348.15);
+      expect(cool.resistance, closeTo(1000.0, 1e-9));
+      expect(hot.resistance, closeTo(1200.0, 1e-9));
+    });
 
-  test('photoresistor follows the configured illumination power law', () {
-    final ldr = Photoresistor(1, 0, 1000.0, 40.0, referenceLux: 10.0, gamma: 0.5);
-    expect(ldr.resistance, closeTo(500.0, 1e-9));
-  });
+    test('photoresistor follows the configured illumination power law', () {
+      final ldr = Photoresistor(
+        1,
+        0,
+        1000.0,
+        40.0,
+        referenceLux: 10.0,
+        gamma: 0.5,
+      );
+      expect(ldr.resistance, closeTo(500.0, 1e-9));
+    });
 
-  test('varistor participates in nonlinear DC solving', () {
-    final circuit = Circuit(2);
-    circuit.addVoltageSource(1, 0, 10.0);
-    circuit.addResistor(1, 2, 1000.0);
-    final mov = circuit.addVaristor(2, 0);
-    final solution = circuit.solveDC();
-    expect(solution.voltage(2), greaterThan(0.0));
-    expect(solution.voltage(2), lessThan(10.0));
-    expect(mov.calculateCurrent(solution), greaterThan(0.0));
-  });
+    test('varistor participates in nonlinear DC solving', () {
+      final circuit = Circuit(2);
+      circuit.addVoltageSource(1, 0, 10.0);
+      circuit.addResistor(1, 2, 1000.0);
+      final mov = circuit.addVaristor(2, 0);
+      final solution = circuit.solveDC();
+      expect(solution.voltage(2), greaterThan(0.0));
+      expect(solution.voltage(2), lessThan(10.0));
+      expect(mov.calculateCurrent(solution), greaterThan(0.0));
+    });
 
-  test('crystal resonator exposes one motional branch and is open at DC', () {
-    final circuit = Circuit(1);
-    circuit.addVoltageSource(1, 0, 5.0);
-    final crystal = circuit.addCrystalResonator(1, 0,
-      motionalResistance: 20.0,
-      motionalInductance: 10e-3,
-      motionalCapacitance: 20e-12,
-      shuntCapacitance: 2e-12,
-    );
-    final solution = circuit.solve();
-    expect(crystal.extraUnknowns, 1);
-    expect(solution.branchCurrentsFor(crystal).single, closeTo(0.0, 1e-12));
-    circuit.step(1e-6);
-    expect(crystal.current, greaterThan(0.0));
-    expect(crystal.current.isFinite, isTrue);
-  });
+    test('crystal resonator exposes one motional branch and is open at DC', () {
+      final circuit = Circuit(1);
+      circuit.addVoltageSource(1, 0, 5.0);
+      final crystal = circuit.addCrystalResonator(
+        1,
+        0,
+        motionalResistance: 20.0,
+        motionalInductance: 10e-3,
+        motionalCapacitance: 20e-12,
+        shuntCapacitance: 2e-12,
+      );
+      final solution = circuit.solve();
+      expect(crystal.extraUnknowns, 1);
+      expect(solution.branchCurrentsFor(crystal).single, closeTo(0.0, 1e-12));
+      circuit.step(1e-6);
+      expect(crystal.current, greaterThan(0.0));
+      expect(crystal.current.isFinite, isTrue);
+    });
 
-  test('coupled inductors reserve two branch-current unknowns', () {
-    final coupled = CoupledInductors(1, 0, 2, 0, 10e-3, 40e-3, 0.9);
-    expect(coupled.extraUnknowns, 2);
-    expect(coupled.mutualInductance, closeTo(18e-3, 1e-12));
-    final circuit = Circuit(2);
-    circuit.addCurrentSource(1, 0, 1.0);
-    circuit.addCurrentSource(2, 0, 0.5);
-    circuit.addResistor(1, 0, 100.0);
-    circuit.addResistor(2, 0, 100.0);
-    final pair = circuit.addCoupledInductors(1, 0, 2, 0, 10e-3, 40e-3, 0.9);
-    final transient = circuit.step(1e-3);
-    final currents = transient.branchCurrentsFor(pair);
-    expect(currents.length, 2);
-    expect(currents.every((value) => value.isFinite), isTrue);
-  });
+    test('coupled inductors reserve two branch-current unknowns', () {
+      final coupled = CoupledInductors(1, 0, 2, 0, 10e-3, 40e-3, 0.9);
+      expect(coupled.extraUnknowns, 2);
+      expect(coupled.mutualInductance, closeTo(18e-3, 1e-12));
+      final circuit = Circuit(2);
+      circuit.addCurrentSource(1, 0, 1.0);
+      circuit.addCurrentSource(2, 0, 0.5);
+      circuit.addResistor(1, 0, 100.0);
+      circuit.addResistor(2, 0, 100.0);
+      final pair = circuit.addCoupledInductors(1, 0, 2, 0, 10e-3, 40e-3, 0.9);
+      final transient = circuit.step(1e-3);
+      final currents = transient.branchCurrentsFor(pair);
+      expect(currents.length, 2);
+      expect(currents.every((value) => value.isFinite), isTrue);
+    });
 
-  test('ideal transformer enforces voltage and current ratios', () {
-    final circuit = Circuit(2);
-    circuit.addVoltageSource(1, 0, 10.0);
-    final transformer = circuit.addTransformer(1, 0, 2, 0, 2.0);
-    circuit.addResistor(2, 0, 100.0);
-    final solution = circuit.solve();
-    expect(solution.voltage(2), closeTo(5.0, 1e-9));
-    final currents = solution.branchCurrentsFor(transformer);
-    expect(currents[0], closeTo(0.025, 1e-9));
-    expect(currents[1], closeTo(-0.05, 1e-9));
-  });
+    test('ideal transformer enforces voltage and current ratios', () {
+      final circuit = Circuit(2);
+      circuit.addVoltageSource(1, 0, 10.0);
+      final transformer = circuit.addTransformer(1, 0, 2, 0, 2.0);
+      circuit.addResistor(2, 0, 100.0);
+      final solution = circuit.solve();
+      expect(solution.voltage(2), closeTo(5.0, 1e-9));
+      final currents = solution.branchCurrentsFor(transformer);
+      expect(currents[0], closeTo(0.025, 1e-9));
+      expect(currents[1], closeTo(-0.05, 1e-9));
+    });
 
-  test('rejects invalid passive component parameters and nodes', () {
-    final circuit = Circuit(2);
-    expect(() => circuit.addVariableResistor(1, 0, 100.0, 0.0), throwsArgumentError);
-    expect(() => circuit.addNTCThermistor(1, 0, 1000.0, 3950.0, 0.0), throwsArgumentError);
-    expect(() => circuit.addPTCThermistor(1, 0, 1000.0, 0.004, 298.15), returnsNormally);
-    expect(() => circuit.addPhotoresistor(1, 0, 1000.0, 0.0), throwsArgumentError);
-    expect(() => circuit.addVaristor(1, 0, referenceVoltage: 0.0), throwsArgumentError);
-    expect(() => circuit.addCrystalResonator(1, 0,
-      motionalResistance: 1.0, motionalInductance: 1.0, motionalCapacitance: 0.0), throwsArgumentError);
-    expect(() => circuit.addCoupledInductors(1, 0, 2, 0, 1.0, 1.0, 1.0), throwsArgumentError);
-    expect(() => circuit.addTransformer(1, 0, 3, 0, 1.0), throwsArgumentError);
+    test('rejects invalid passive component parameters and nodes', () {
+      final circuit = Circuit(2);
+      expect(
+        () => circuit.addVariableResistor(1, 0, 100.0, 0.0),
+        throwsArgumentError,
+      );
+      expect(
+        () => circuit.addNTCThermistor(1, 0, 1000.0, 3950.0, 0.0),
+        throwsArgumentError,
+      );
+      expect(
+        () => circuit.addPTCThermistor(1, 0, 1000.0, 0.004, 298.15),
+        returnsNormally,
+      );
+      expect(
+        () => circuit.addPhotoresistor(1, 0, 1000.0, 0.0),
+        throwsArgumentError,
+      );
+      expect(
+        () => circuit.addVaristor(1, 0, referenceVoltage: 0.0),
+        throwsArgumentError,
+      );
+      expect(
+        () => circuit.addCrystalResonator(
+          1,
+          0,
+          motionalResistance: 1.0,
+          motionalInductance: 1.0,
+          motionalCapacitance: 0.0,
+        ),
+        throwsArgumentError,
+      );
+      expect(
+        () => circuit.addCoupledInductors(1, 0, 2, 0, 1.0, 1.0, 1.0),
+        throwsArgumentError,
+      );
+      expect(
+        () => circuit.addTransformer(1, 0, 3, 0, 1.0),
+        throwsArgumentError,
+      );
+    });
   });
-});
 
   group('Independent waveform sources batch', () {
-    test('sinusoidal voltage source advances using circuit simulation time', () {
-      final circuit = Circuit(1);
-      final source = circuit.addSinusoidalVoltageSource(1, 0, 5.0, 1.0);
-      circuit.addResistor(1, 0, 1000.0);
+    test(
+      'sinusoidal voltage source advances using circuit simulation time',
+      () {
+        final circuit = Circuit(1);
+        final source = circuit.addSinusoidalVoltageSource(1, 0, 5.0, 1.0);
+        circuit.addResistor(1, 0, 1000.0);
 
-      final solution = circuit.step(0.25);
+        final solution = circuit.step(0.25);
 
-      expect(circuit.simulationTime, closeTo(0.25, 1e-12));
-      expect(source.value, closeTo(5.0, 1e-9));
-      expect(solution.voltage(1), closeTo(5.0, 1e-9));
-    });
+        expect(circuit.simulationTime, closeTo(0.25, 1e-12));
+        expect(source.value, closeTo(5.0, 1e-9));
+        expect(solution.voltage(1), closeTo(5.0, 1e-9));
+      },
+    );
 
     test('AC voltage source interprets amplitude as RMS', () {
       final circuit = Circuit(1);
@@ -1259,24 +1315,35 @@ group('Remaining passive components batch', () {
       expect(source.valueAt(0.25), closeTo(10.0 * math.sqrt(2.0), 1e-9));
     });
 
-    test('square, triangle, and sawtooth waveforms use their defined shapes', () {
-      final circuit = Circuit(1);
-      final square = circuit.addSquareWaveVoltageSource(1, 0, 4.0, 1.0, dutyCycle: 0.25, offset: 1.0);
-      final triangle = circuit.addTriangleWaveSource(1, 0, 3.0, 1.0);
-      final sawtooth = circuit.addSawtoothWaveSource(1, 0, 3.0, 1.0);
+    test(
+      'square, triangle, and sawtooth waveforms use their defined shapes',
+      () {
+        final circuit = Circuit(1);
+        final square = circuit.addSquareWaveVoltageSource(
+          1,
+          0,
+          4.0,
+          1.0,
+          dutyCycle: 0.25,
+          offset: 1.0,
+        );
+        final triangle = circuit.addTriangleWaveSource(1, 0, 3.0, 1.0);
+        final sawtooth = circuit.addSawtoothWaveSource(1, 0, 3.0, 1.0);
 
-      expect(square.valueAt(0.1), closeTo(5.0, 1e-12));
-      expect(square.valueAt(0.3), closeTo(-3.0, 1e-12));
-      expect(triangle.valueAt(0.0), closeTo(-3.0, 1e-12));
-      expect(triangle.valueAt(0.5), closeTo(3.0, 1e-12));
-      expect(sawtooth.valueAt(0.0), closeTo(-3.0, 1e-12));
-      expect(sawtooth.valueAt(0.5), closeTo(0.0, 1e-12));
-    });
+        expect(square.valueAt(0.1), closeTo(5.0, 1e-12));
+        expect(square.valueAt(0.3), closeTo(-3.0, 1e-12));
+        expect(triangle.valueAt(0.0), closeTo(-3.0, 1e-12));
+        expect(triangle.valueAt(0.5), closeTo(3.0, 1e-12));
+        expect(sawtooth.valueAt(0.0), closeTo(-3.0, 1e-12));
+        expect(sawtooth.valueAt(0.5), closeTo(0.0, 1e-12));
+      },
+    );
 
     test('pulse source applies delay, rise, width, and fall intervals', () {
       final circuit = Circuit(1);
       final source = circuit.addPulseVoltageSource(
-        1, 0,
+        1,
+        0,
         low: 0.0,
         high: 10.0,
         period: 1.0,
@@ -1295,12 +1362,30 @@ group('Remaining passive components batch', () {
 
     test('waveform source parameter validation rejects invalid settings', () {
       final circuit = Circuit(1);
-      expect(() => circuit.addSinusoidalVoltageSource(1, 0, 1.0, 0.0), throwsArgumentError);
-      expect(() => circuit.addSquareWaveCurrentSource(1, 0, 1.0, 10.0, dutyCycle: 1.0), throwsArgumentError);
-      expect(() => circuit.addPulseVoltageSource(1, 0, low: 0.0, high: 5.0, period: 1.0, pulseWidth: 0.9, riseTime: 0.1, fallTime: 0.1), throwsArgumentError);
+      expect(
+        () => circuit.addSinusoidalVoltageSource(1, 0, 1.0, 0.0),
+        throwsArgumentError,
+      );
+      expect(
+        () =>
+            circuit.addSquareWaveCurrentSource(1, 0, 1.0, 10.0, dutyCycle: 1.0),
+        throwsArgumentError,
+      );
+      expect(
+        () => circuit.addPulseVoltageSource(
+          1,
+          0,
+          low: 0.0,
+          high: 5.0,
+          period: 1.0,
+          pulseWidth: 0.9,
+          riseTime: 0.1,
+          fallTime: 0.1,
+        ),
+        throwsArgumentError,
+      );
     });
   });
-
 
   group('Diodes and semiconductor devices batch', () {
     test('Schottky diode has stronger forward current than silicon diode', () {
@@ -1311,10 +1396,16 @@ group('Remaining passive components batch', () {
       expect(schottky.isFinite, isTrue);
     });
 
-    test('photodiode produces reverse photocurrent in darkness-independent model', () {
-      final photo = Photodiode(1, 0, photocurrent: 2e-6);
-      expect(photo.calculateCurrent(Solution([0.0], {})), closeTo(-2e-6, 1e-12));
-    });
+    test(
+      'photodiode produces reverse photocurrent in darkness-independent model',
+      () {
+        final photo = Photodiode(1, 0, photocurrent: 2e-6);
+        expect(
+          photo.calculateCurrent(Solution([0.0], {})),
+          closeTo(-2e-6, 1e-12),
+        );
+      },
+    );
 
     test('TVS diode conducts in reverse breakdown', () {
       final tvs = TVSDiode(1, 0, breakdownVoltage: 5.0);
@@ -1343,15 +1434,22 @@ group('Remaining passive components batch', () {
 
     test('new semiconductor models reject invalid parameters', () {
       final c = Circuit(3);
-      expect(() => c.addPhotodiode(1, 0, photocurrent: -1e-6), throwsArgumentError);
-      expect(() => c.addTunnelDiode(1, 0, peakVoltage: 0.0), throwsArgumentError);
+      expect(
+        () => c.addPhotodiode(1, 0, photocurrent: -1e-6),
+        throwsArgumentError,
+      );
+      expect(
+        () => c.addTunnelDiode(1, 0, peakVoltage: 0.0),
+        throwsArgumentError,
+      );
       expect(() => c.addDIAC(1, 0, breakoverVoltage: 0.0), throwsArgumentError);
-      expect(() => c.addTRIAC(1, 2, 3, onConductance: 0.0), throwsArgumentError);
+      expect(
+        () => c.addTRIAC(1, 2, 3, onConductance: 0.0),
+        throwsArgumentError,
+      );
       expect(() => c.addSchottkyDiode(4, 0), throwsArgumentError);
     });
   });
-
-
 
   group('Transistor category models', () {
     test('N-channel JFET is normally on at zero gate bias', () {
@@ -1363,7 +1461,14 @@ group('Remaining passive components batch', () {
     });
 
     test('P-channel JFET current has the opposite terminal sign', () {
-      final jfet = JFET(1, 2, 0, idss: 0.01, pinchOffVoltage: 2.0, isPchannel: true);
+      final jfet = JFET(
+        1,
+        2,
+        0,
+        idss: 0.01,
+        pinchOffVoltage: 2.0,
+        isPchannel: true,
+      );
       final currents = jfet.calculateCurrents(Solution([-2.0, 0.0], {}));
       expect(currents['drain'], closeTo(-0.01, 1e-12));
       expect(currents['source'], closeTo(0.01, 1e-12));
@@ -1376,37 +1481,77 @@ group('Remaining passive components batch', () {
       expect(currents['emitter'], closeTo(-0.002, 1e-12));
     });
 
-    test('phototransistor adds light-generated collector current and obeys KCL', () {
-      final photo = Phototransistor(1, 2, 0, photocurrent: 5e-6);
-      final currents = photo.calculateCurrents(Solution([5.0, 0.0], {}));
-      expect(currents['collector'], greaterThan(4.9e-6));
-      expect(currents['base'], lessThan(0.0));
-      expect(currents.values.reduce((a, b) => a + b), closeTo(0.0, 1e-15));
-    });
+    test(
+      'phototransistor adds light-generated collector current and obeys KCL',
+      () {
+        final photo = Phototransistor(1, 2, 0, photocurrent: 5e-6);
+        final currents = photo.calculateCurrents(Solution([5.0, 0.0], {}));
+        expect(currents['collector'], greaterThan(4.9e-6));
+        expect(currents['base'], lessThan(0.0));
+        expect(currents.values.reduce((a, b) => a + b), closeTo(0.0, 1e-15));
+      },
+    );
 
     test('depletion-mode MOSFET conducts at zero gate bias', () {
-      final fet = DepletionModeMOSFET(1, 2, 0, k: 0.001, thresholdMagnitude: 2.0);
+      final fet = DepletionModeMOSFET(
+        1,
+        2,
+        0,
+        k: 0.001,
+        thresholdMagnitude: 2.0,
+      );
       final currents = fet.calculateCurrents(Solution([3.0, 0.0], {}));
       expect(currents['drain'], greaterThan(0.0));
     });
 
     test('enhancement-mode MOSFET remains off below threshold', () {
-      final fet = EnhancementModeMOSFET(1, 2, 0, k: 0.001, thresholdMagnitude: 2.0);
+      final fet = EnhancementModeMOSFET(
+        1,
+        2,
+        0,
+        k: 0.001,
+        thresholdMagnitude: 2.0,
+      );
       final currents = fet.calculateCurrents(Solution([3.0, 0.0], {}));
       expect(currents['drain'], 0.0);
     });
 
     test('transistor models reject invalid physical parameters', () {
       final c = Circuit(3);
-      expect(() => c.addJFET(1, 2, 0, idss: 0.0, pinchOffVoltage: 2.0), throwsArgumentError);
-      expect(() => c.addJFET(1, 2, 0, idss: 0.01, pinchOffVoltage: 0.0), throwsArgumentError);
-      expect(() => c.addPhototransistor(1, 2, 0, photocurrent: -1e-6), throwsArgumentError);
-      expect(() => c.addDepletionModeMOSFET(1, 2, 0, k: 0.001, thresholdMagnitude: 0.0), throwsArgumentError);
-      expect(() => c.addEnhancementModeMOSFET(1, 2, 0, k: 0.001, thresholdMagnitude: 0.0), throwsArgumentError);
+      expect(
+        () => c.addJFET(1, 2, 0, idss: 0.0, pinchOffVoltage: 2.0),
+        throwsArgumentError,
+      );
+      expect(
+        () => c.addJFET(1, 2, 0, idss: 0.01, pinchOffVoltage: 0.0),
+        throwsArgumentError,
+      );
+      expect(
+        () => c.addPhototransistor(1, 2, 0, photocurrent: -1e-6),
+        throwsArgumentError,
+      );
+      expect(
+        () => c.addDepletionModeMOSFET(
+          1,
+          2,
+          0,
+          k: 0.001,
+          thresholdMagnitude: 0.0,
+        ),
+        throwsArgumentError,
+      );
+      expect(
+        () => c.addEnhancementModeMOSFET(
+          1,
+          2,
+          0,
+          k: 0.001,
+          thresholdMagnitude: 0.0,
+        ),
+        throwsArgumentError,
+      );
     });
   });
-
-
 
   group('Operational amplifier models', () {
     test('ideal op-amp closes a non-inverting feedback loop', () {
@@ -1469,7 +1614,9 @@ group('Remaining passive components batch', () {
       circuit.addResistor(2, 0, 100000.0);
       circuit.addResistor(3, 0, 100.0);
       circuit.addNonIdealOpAmp(
-        1, 2, 3,
+        1,
+        2,
+        3,
         openLoopGain: 1e6,
         inputResistance: 1e9,
         outputResistance: 100.0,
@@ -1480,12 +1627,91 @@ group('Remaining passive components batch', () {
       expect(solution.voltage(3), closeTo(5.0, 0.02));
     });
 
-    test('Schmitt trigger retains its state inside the hysteresis band', () {
-      final trigger = SchmittTrigger(1, 2, 3);
-      expect(trigger.outputTarget(Solution([0.2, 0.0, 0.0], {})), 5.0);
-      expect(trigger.outputTarget(Solution([0.0, 0.0, 0.0], {})), 5.0);
-      expect(trigger.outputTarget(Solution([-0.2, 0.0, 0.0], {})), 0.0);
-      expect(trigger.outputTarget(Solution([0.0, 0.0, 0.0], {})), 0.0);
+    test(
+      'Schmitt trigger commits hysteresis only after an accepted solution',
+      () {
+        final trigger = SchmittTrigger(1, 2, 3);
+        final highInput = Solution([0.2, 0.0, 0.0], {});
+        final lowInput = Solution([-0.2, 0.0, 0.0], {});
+        final insideBand = Solution([0.0, 0.0, 0.0], {});
+
+        // A temporary Newton guess may request a high output, but must not
+        // mutate persistent state before the solver accepts a solution.
+        expect(trigger.outputTarget(highInput), 5.0);
+        expect(trigger.outputTarget(insideBand), 0.0);
+
+        trigger.commitState(highInput);
+        expect(trigger.outputTarget(insideBand), 5.0);
+
+        // A temporary low-going guess also must not overwrite the committed
+        // high state until the solver commits that solution.
+        expect(trigger.outputTarget(lowInput), 0.0);
+        expect(trigger.outputTarget(insideBand), 5.0);
+
+        trigger.commitState(lowInput);
+        expect(trigger.outputTarget(insideBand), 0.0);
+      },
+    );
+
+    test('clamped varistor law has zero Jacobian outside its clamp', () {
+      final varistor = Varistor(
+        1,
+        0,
+        referenceVoltage: 100.0,
+        referenceCurrent: 1e-3,
+        alpha: 5.0,
+      );
+      final matrix = [List<double>.filled(1, 0.0)];
+      final rhs = List<double>.filled(1, 0.0);
+      varistor.stamp(
+        matrix,
+        rhs,
+        0.0,
+        Solution([1000.0], {}), // alpha * V / Vref = 50, beyond +40.
+      );
+      expect(matrix[0][0], 0.0);
+    });
+
+    test('TRIAC main-current Jacobian includes gate-control coupling', () {
+      final triac = TRIAC(
+        1,
+        2,
+        3,
+        onConductance: 10.0,
+        offConductance: 1e-8,
+        gateTriggerVoltage: 0.7,
+        transitionVoltage: 0.1,
+      );
+      final matrix = List.generate(3, (_) => List<double>.filled(3, 0.0));
+      final rhs = List<double>.filled(3, 0.0);
+      triac.stamp(matrix, rhs, 0.0, Solution([1.0, 0.0, 0.8], {}));
+
+      // Row for MT2, column for gate: the controlled main conductance
+      // changes with gate voltage and must appear in the Newton Jacobian.
+      expect(matrix[1][2].abs(), greaterThan(0.0));
+    });
+
+    test('clamped diode exponential has zero Jacobian outside clamp', () {
+      final diode = Diode(1, 0);
+      final highMatrix = [List<double>.filled(1, 0.0)];
+      final highRhs = List<double>.filled(1, 0.0);
+      diode.stamp(highMatrix, highRhs, 0.0, Solution([81.0 * diode.Vt], {}));
+      expect(highMatrix[0][0], 0.0);
+
+      final lowMatrix = [List<double>.filled(1, 0.0)];
+      final lowRhs = List<double>.filled(1, 0.0);
+      diode.stamp(lowMatrix, lowRhs, 0.0, Solution([-81.0 * diode.Vt], {}));
+      expect(lowMatrix[0][0], 0.0);
+
+      final interiorMatrix = [List<double>.filled(1, 0.0)];
+      final interiorRhs = List<double>.filled(1, 0.0);
+      diode.stamp(
+        interiorMatrix,
+        interiorRhs,
+        0.0,
+        Solution([79.0 * diode.Vt], {}),
+      );
+      expect(interiorMatrix[0][0], greaterThan(0.0));
     });
 
     test('all eight model constructors expose finite defaults', () {
@@ -1509,16 +1735,28 @@ group('Remaining passive components batch', () {
     });
 
     test('rejects invalid op-amp electrical parameters', () {
-      expect(() => Circuit(3).addIdealOpAmp(1, 2, 3, openLoopGain: 0),
-          throwsArgumentError);
-      expect(() => Circuit(3).addLM741(1, 2, 3, inputResistance: double.infinity),
-          throwsArgumentError);
-      expect(() => Circuit(3).addLM358(1, 2, 3, outputResistance: 0),
-          throwsArgumentError);
-      expect(() => Circuit(3).addTL081(1, 2, 3, outputLow: 5, outputHigh: 5),
-          throwsArgumentError);
-      expect(() => Circuit(3).addSchmittTrigger(1, 2, 3,
-          lowerThreshold: 0.2, upperThreshold: 0.1), throwsArgumentError);
+      expect(
+        () => Circuit(3).addIdealOpAmp(1, 2, 3, openLoopGain: 0),
+        throwsArgumentError,
+      );
+      expect(
+        () => Circuit(3).addLM741(1, 2, 3, inputResistance: double.infinity),
+        throwsArgumentError,
+      );
+      expect(
+        () => Circuit(3).addLM358(1, 2, 3, outputResistance: 0),
+        throwsArgumentError,
+      );
+      expect(
+        () => Circuit(3).addTL081(1, 2, 3, outputLow: 5, outputHigh: 5),
+        throwsArgumentError,
+      );
+      expect(
+        () => Circuit(
+          3,
+        ).addSchmittTrigger(1, 2, 3, lowerThreshold: 0.2, upperThreshold: 0.1),
+        throwsArgumentError,
+      );
       expect(() => Circuit(3).addComparator(1, 4, 3), throwsArgumentError);
     });
 
@@ -1536,5 +1774,4 @@ group('Remaining passive components batch', () {
       expect(currents.every((value) => value.isFinite), isTrue);
     });
   });
-
 }

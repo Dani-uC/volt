@@ -192,14 +192,18 @@ void main() {
     engine.loadCircuit(5, [
       ComponentSpec('vcvs', 'E1', [1, 0, 4, 0], {'gain': 2.0}),
       ComponentSpec('vccs', 'G1', [2, 0, 4, 0], {'gm': 0.001}),
-      ComponentSpec('cccs', 'F1', [3, 0], {
-        'gain': 2.0,
-        'controlLabel': 'VCTRL',
-      }),
-      ComponentSpec('ccvs', 'H1', [5, 0], {
-        'transresistance': 100.0,
-        'controlLabel': 'VCTRL',
-      }),
+      ComponentSpec(
+        'cccs',
+        'F1',
+        [3, 0],
+        {'gain': 2.0, 'controlLabel': 'VCTRL'},
+      ),
+      ComponentSpec(
+        'ccvs',
+        'H1',
+        [5, 0],
+        {'transresistance': 100.0, 'controlLabel': 'VCTRL'},
+      ),
       ComponentSpec('voltageSource', 'VCTRL', [4, 0], {'volts': 5.0}),
       ComponentSpec('resistor', 'RCTRL', [4, 0], {'ohms': 1000.0}),
       ComponentSpec('resistor', 'RE1', [1, 0], {'ohms': 1000.0}),
@@ -1034,12 +1038,12 @@ void main() {
       (
         name: 'invalid BJT polarity value',
         spec: ComponentSpec('bjt', 'Q1', [0, 0, 0], {'isPnp': 2}),
-        expected: 'to be 0 or 1',
+        expected: 'to be a boolean or numeric 0/1',
       ),
       (
         name: 'string BJT polarity value',
         spec: ComponentSpec('bjt', 'Q1', [0, 0, 0], {'isPnp': 'true'}),
-        expected: 'to be 0 or 1',
+        expected: 'to be a boolean or numeric 0/1',
       ),
 
       // MOSFET polarity
@@ -1051,7 +1055,7 @@ void main() {
           [0, 0, 0],
           {'k': 0.001, 'vth': 2.0, 'isPmos': -1},
         ),
-        expected: 'to be 0 or 1',
+        expected: 'to be a boolean or numeric 0/1',
       ),
       (
         name: 'infinite MOSFET polarity value',
@@ -1061,7 +1065,7 @@ void main() {
           [0, 0, 0],
           {'k': 0.001, 'vth': 2.0, 'isPmos': double.infinity},
         ),
-        expected: 'to be 0 or 1',
+        expected: 'to be a boolean or numeric 0/1',
       ),
     ];
 
@@ -1071,6 +1075,266 @@ void main() {
       expect(error, contains(testCase.expected), reason: testCase.name);
     }
   });
+
+  group('Transient energy state across topology rebuilds', () {
+    test(
+      'preserves capacitor voltage so it discharges after a rebuild',
+      () async {
+        final engine = CircuitEngineHandle();
+        await engine.start();
+        await engine.ready;
+        try {
+          final initiallyLoaded = await engine.loadCircuit(2, [
+            ComponentSpec('voltageSource', 'V1', [1, 0], {'volts': 10.0}),
+            ComponentSpec(
+              'spstSwitch',
+              'S1',
+              [1, 2],
+              {'closed': true, 'onResistance': 0.001, 'offResistance': 1e9},
+            ),
+            ComponentSpec('resistor', 'R1', [2, 0], {'ohms': 10.0}),
+            ComponentSpec('capacitor', 'C1', [2, 0], {'farads': 0.001}),
+          ], dt: 0.01);
+          expect(initiallyLoaded, isTrue);
+
+          engine.startSimulation(stepsPerFrame: 1);
+          final charged = await _nextSnapshotWhere(
+            engine,
+            (snapshot) => snapshot.componentCurrents.containsKey('C1'),
+          );
+          expect(charged.nodeVoltages[1], closeTo(10.0, 1e-3));
+
+          // Flip the same SPST switch open. The source is still present, but
+          // isolated from the capacitor's resistor discharge path.
+          final replacementLoaded = await engine.loadCircuit(2, [
+            ComponentSpec('voltageSource', 'V1', [1, 0], {'volts': 10.0}),
+            ComponentSpec(
+              'spstSwitch',
+              'S1',
+              [1, 2],
+              {'closed': false, 'onResistance': 0.001, 'offResistance': 1e9},
+            ),
+            ComponentSpec('resistor', 'R1', [2, 0], {'ohms': 10.0}),
+            ComponentSpec('capacitor', 'C1', [2, 0], {'farads': 0.001}),
+          ], dt: 0.01);
+          expect(replacementLoaded, isTrue);
+
+          engine.startSimulation(stepsPerFrame: 1);
+          final discharging = await _nextSnapshotWhere(
+            engine,
+            (snapshot) => snapshot.componentCurrents.containsKey('C1'),
+          );
+          expect(discharging.nodeVoltages[1], closeTo(5.0, 1e-3));
+          expect(discharging.componentCurrents['C1'], closeTo(-0.5, 1e-3));
+          expect(discharging.componentCurrents['R1'], closeTo(0.5, 1e-3));
+        } finally {
+          engine.dispose();
+        }
+      },
+    );
+
+    test('explicit reset clears capacitor voltage to zero', () async {
+      final engine = CircuitEngineHandle();
+      await engine.start();
+      await engine.ready;
+      try {
+        final circuit = [
+          ComponentSpec('voltageSource', 'V1', [1, 0], {'volts': 0.0}),
+          ComponentSpec('resistor', 'R1', [1, 2], {'ohms': 1.0}),
+          ComponentSpec('capacitor', 'C1', [2, 0], {'farads': 1.0}),
+        ];
+
+        expect(await engine.loadCircuit(2, circuit, dt: 0.1), isTrue);
+        engine.setValue('V1', 5.0);
+        final chargedFuture = _nextSnapshotWhere(
+          engine,
+          (snapshot) => snapshot.simTime >= 0.3,
+        );
+        engine.startSimulation(stepsPerFrame: 1);
+        final charged = await chargedFuture;
+        expect(charged.nodeVoltages[1], greaterThan(1.0));
+
+        final stopped = engine.events
+            .where((event) => event is EngineStoppedEvent)
+            .first;
+        engine.stopSimulation();
+        await stopped.timeout(const Duration(seconds: 3));
+
+        // Reset differs from a switch/topology rebuild: the capacitor starts
+        // at 0 V, even though the DC operating point is 5 V.
+        expect(
+          await engine.loadCircuit(
+            2,
+            [
+              ComponentSpec('voltageSource', 'V1', [1, 0], {'volts': 5.0}),
+              ComponentSpec('resistor', 'R1', [1, 2], {'ohms': 1.0}),
+              ComponentSpec('capacitor', 'C1', [2, 0], {'farads': 1.0}),
+            ],
+            dt: 0.1,
+            preserveTransientState: false,
+          ),
+          isTrue,
+        );
+
+        final firstAfterResetFuture = _nextSnapshotWhere(
+          engine,
+          (snapshot) => snapshot.simTime >= 0.1,
+        );
+        engine.startSimulation(stepsPerFrame: 1);
+        final firstAfterReset = await firstAfterResetFuture;
+
+        // Backward Euler from Vc(0) = 0: Vc(1) = 5 / (1 + R*C/dt).
+        expect(firstAfterReset.nodeVoltages[1], closeTo(5.0 / 11.0, 1e-6));
+      } finally {
+        engine.dispose();
+      }
+    });
+
+    test(
+      'preserves inductor current so it freewheels after a rebuild',
+      () async {
+        final engine = CircuitEngineHandle();
+        await engine.start();
+        await engine.ready;
+        try {
+          final initiallyLoaded = await engine.loadCircuit(2, [
+            ComponentSpec('voltageSource', 'V1', [1, 0], {'volts': 10.0}),
+            ComponentSpec('resistor', 'R1', [1, 2], {'ohms': 10.0}),
+            ComponentSpec('inductor', 'L1', [2, 0], {'henries': 0.1}),
+          ], dt: 0.01);
+          expect(initiallyLoaded, isTrue);
+
+          engine.startSimulation(stepsPerFrame: 1);
+          final energized = await _nextSnapshotWhere(
+            engine,
+            (snapshot) => snapshot.componentCurrents.containsKey('L1'),
+          );
+          expect(energized.componentCurrents['L1'], closeTo(1.0, 1e-5));
+
+          // Simulate opening the source switch while retaining a valid
+          // freewheel path across the inductor.
+          final replacementLoaded = await engine.loadCircuit(1, [
+            ComponentSpec('inductor', 'L1', [1, 0], {'henries': 0.1}),
+            ComponentSpec('resistor', 'R1', [1, 0], {'ohms': 10.0}),
+          ], dt: 0.01);
+          expect(replacementLoaded, isTrue);
+
+          engine.startSimulation(stepsPerFrame: 1);
+          final freewheeling = await _nextSnapshotWhere(
+            engine,
+            (snapshot) => snapshot.componentCurrents.containsKey('L1'),
+          );
+          expect(freewheeling.componentCurrents['L1'], closeTo(0.5, 1e-5));
+          expect(freewheeling.componentCurrents['L1'], greaterThan(0.0));
+          expect(freewheeling.componentCurrents['R1'], closeTo(-0.5, 1e-5));
+        } finally {
+          engine.dispose();
+        }
+      },
+    );
+  });
+
+  group('Circuit load acknowledgement and boolean model flags', () {
+    test('loadCircuit acknowledges a successfully committed circuit', () async {
+      final engine = CircuitEngineHandle();
+      await engine.start();
+      await engine.ready;
+      try {
+        final loaded = await engine.loadCircuit(1, [
+          ComponentSpec('voltageSource', 'V1', [1, 0], {'volts': 5.0}),
+          ComponentSpec('resistor', 'R1', [1, 0], {'ohms': 1000.0}),
+        ]);
+        expect(loaded, isTrue);
+      } finally {
+        engine.dispose();
+      }
+    });
+
+    test(
+      'loadCircuit reports a rejected replacement without throwing',
+      () async {
+        final engine = CircuitEngineHandle();
+        await engine.start();
+        await engine.ready;
+        try {
+          final loaded = await engine.loadCircuit(1, [
+            ComponentSpec('unknownElement', 'X1', [1, 0], {}),
+          ]);
+          expect(loaded, isFalse);
+        } finally {
+          engine.dispose();
+        }
+      },
+    );
+
+    test('BJT factory accepts boolean polarity defaults', () async {
+      final engine = CircuitEngineHandle();
+      await engine.start();
+      await engine.ready;
+      try {
+        final loaded = await engine.loadCircuit(1, [
+          ComponentSpec('bjt', 'Q1', [1, 0, 0], {'isPnp': true}),
+          ComponentSpec('resistor', 'R1', [1, 0], {'ohms': 1000.0}),
+        ]);
+        expect(loaded, isTrue);
+      } finally {
+        engine.dispose();
+      }
+    });
+
+    test('MOSFET factory accepts boolean polarity defaults', () async {
+      final engine = CircuitEngineHandle();
+      await engine.start();
+      await engine.ready;
+      try {
+        final loaded = await engine.loadCircuit(1, [
+          ComponentSpec(
+            'mosfet',
+            'M1',
+            [1, 0, 0],
+            {'k': 0.001, 'vth': 2.0, 'isPmos': true},
+          ),
+          ComponentSpec('resistor', 'R1', [1, 0], {'ohms': 1000.0}),
+        ]);
+        expect(loaded, isTrue);
+      } finally {
+        engine.dispose();
+      }
+    });
+  });
+
+  test(
+    'SPDT and DPDT accept integral double positions from the properties panel',
+    () async {
+      final engine = CircuitEngineHandle();
+      await engine.start();
+      await engine.ready;
+      try {
+        // SPDT has three non-ground terminals, so its circuit node count is 3.
+        final spdtLoaded = await engine.loadCircuit(3, [
+          ComponentSpec('spdtSwitch', 'S1', [1, 2, 3], {'position': 1.0}),
+          ComponentSpec('resistor', 'R1', [1, 0], {'ohms': 1000.0}),
+        ]);
+        expect(spdtLoaded, isTrue);
+
+        // Reuse the same worker to ensure the second switch can be loaded after
+        // the SPDT circuit has been replaced.
+        final dpdtLoaded = await engine.loadCircuit(6, [
+          ComponentSpec(
+            'dpdtSwitch',
+            'S2',
+            [1, 2, 3, 4, 5, 6],
+            {'position': 1.0},
+          ),
+          ComponentSpec('resistor', 'R2', [1, 0], {'ohms': 1000.0}),
+          ComponentSpec('resistor', 'R3', [4, 0], {'ohms': 1000.0}),
+        ]);
+        expect(dpdtLoaded, isTrue);
+      } finally {
+        engine.dispose();
+      }
+    },
+  );
 
   group('Circuit isolate load validation', () {
     test('rejects a negative node count', () async {
@@ -1948,6 +2212,33 @@ void main() {
     // Insert the test here.
   });
 
+  test('Zener current extraction matches its piecewise device law', () async {
+    final engine = CircuitEngineHandle();
+    await engine.start();
+    await engine.ready;
+
+    try {
+      final loaded = await engine.loadCircuit(1, [
+        ComponentSpec('voltageSource', 'V1', [1, 0], {'volts': 0.5}),
+        ComponentSpec('zener', 'Z1', [1, 0], {'breakdownVoltage': 5.1}),
+      ]);
+      expect(loaded, isTrue);
+
+      final nextSnapshot = _nextSnapshotWhere(
+        engine,
+        (snapshot) => snapshot.componentCurrents.containsKey('Z1'),
+      );
+      engine.startSimulation(stepsPerFrame: 1);
+      final snapshot = await nextSnapshot;
+
+      final zener = ZenerDiode(1, 0, breakdownVoltage: 5.1);
+      final expected = zener.calculateCurrent(Solution([0.5], {}));
+      expect(snapshot.componentCurrents['Z1'], closeTo(expected, 1e-13));
+    } finally {
+      engine.dispose();
+    }
+  });
+
   group('Potentiometer tests', () {
     test('factory loads and simulates a potentiometer correctly', () async {
       final engine = CircuitEngineHandle();
@@ -2053,96 +2344,240 @@ void main() {
     });
   });
 
-group('Remaining passive component isolate factory batch', () {
-  test('rejects incorrect terminal counts for the new passive components', () async {
-    final cases = <ComponentSpec>[
-      ComponentSpec('variableResistor', 'VR1', [1], {'maxOhms': 1000.0, 'position': 0.5}),
-      ComponentSpec('ntc', 'NTC1', [1], {'r0': 1000.0, 'beta': 3950.0, 'temperatureK': 298.15}),
-      ComponentSpec('ptc', 'PTC1', [1], {'r0': 1000.0, 'alpha': 0.004, 'temperatureK': 298.15}),
-      ComponentSpec('ldr', 'LDR1', [1], {'referenceOhms': 1000.0, 'lux': 10.0}),
-      ComponentSpec('varistor', 'MOV1', [1], {}),
-      ComponentSpec('crystal', 'X1', [1], {'motionalResistance': 10.0, 'motionalInductance': 1e-3, 'motionalCapacitance': 1e-12}),
-      ComponentSpec('coupledInductors', 'K1', [1, 0, 1], {'l1': 1e-3, 'l2': 1e-3, 'coupling': 0.9}),
-      ComponentSpec('transformer', 'T1', [1, 0, 1], {'turnsRatio': 2.0}),
-    ];
-    for (final spec in cases) {
-      final error = await _getLoadError(spec, nodeCount: 2);
-      expect(error, contains('requires'));
-    }
+  group('Remaining passive component isolate factory batch', () {
+    test(
+      'rejects incorrect terminal counts for the new passive components',
+      () async {
+        final cases = <ComponentSpec>[
+          ComponentSpec(
+            'variableResistor',
+            'VR1',
+            [1],
+            {'maxOhms': 1000.0, 'position': 0.5},
+          ),
+          ComponentSpec(
+            'ntc',
+            'NTC1',
+            [1],
+            {'r0': 1000.0, 'beta': 3950.0, 'temperatureK': 298.15},
+          ),
+          ComponentSpec(
+            'ptc',
+            'PTC1',
+            [1],
+            {'r0': 1000.0, 'alpha': 0.004, 'temperatureK': 298.15},
+          ),
+          ComponentSpec(
+            'ldr',
+            'LDR1',
+            [1],
+            {'referenceOhms': 1000.0, 'lux': 10.0},
+          ),
+          ComponentSpec('varistor', 'MOV1', [1], {}),
+          ComponentSpec(
+            'crystal',
+            'X1',
+            [1],
+            {
+              'motionalResistance': 10.0,
+              'motionalInductance': 1e-3,
+              'motionalCapacitance': 1e-12,
+            },
+          ),
+          ComponentSpec(
+            'coupledInductors',
+            'K1',
+            [1, 0, 1],
+            {'l1': 1e-3, 'l2': 1e-3, 'coupling': 0.9},
+          ),
+          ComponentSpec('transformer', 'T1', [1, 0, 1], {'turnsRatio': 2.0}),
+        ];
+        for (final spec in cases) {
+          final error = await _getLoadError(spec, nodeCount: 2);
+          expect(error, contains('requires'));
+        }
+      },
+    );
+
+    test('loads the new two-terminal passive component factories', () async {
+      final valid = <ComponentSpec>[
+        ComponentSpec(
+          'variableResistor',
+          'VR1',
+          [1, 0],
+          {'maxOhms': 1000.0, 'position': 0.5},
+        ),
+        ComponentSpec(
+          'ntc',
+          'NTC1',
+          [1, 0],
+          {'r0': 1000.0, 'beta': 3950.0, 'temperatureK': 298.15},
+        ),
+        ComponentSpec(
+          'ptc',
+          'PTC1',
+          [1, 0],
+          {'r0': 1000.0, 'alpha': 0.004, 'temperatureK': 298.15},
+        ),
+        ComponentSpec(
+          'ldr',
+          'LDR1',
+          [1, 0],
+          {'referenceOhms': 1000.0, 'lux': 10.0},
+        ),
+        ComponentSpec('varistor', 'MOV1', [1, 0], {}),
+        ComponentSpec(
+          'crystal',
+          'X1',
+          [1, 0],
+          {
+            'motionalResistance': 10.0,
+            'motionalInductance': 1e-3,
+            'motionalCapacitance': 1e-12,
+          },
+        ),
+      ];
+      for (final spec in valid) {
+        final engine = CircuitEngineHandle();
+        await engine.start();
+        await engine.ready;
+        final errors = <EngineErrorEvent>[];
+        final subscription = engine.events.listen((event) {
+          if (event is EngineErrorEvent) errors.add(event);
+        });
+        engine.loadCircuit(1, [
+          spec,
+          ComponentSpec('resistor', 'Rload', [1, 0], {'ohms': 1e6}),
+        ]);
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+        expect(
+          errors,
+          isEmpty,
+          reason:
+              'Factory failed for ${spec.type}: ${errors.map((e) => e.message).join('; ')}',
+        );
+        await subscription.cancel();
+        engine.dispose();
+      }
+    });
+
+    test('loads coupled-inductor and transformer factories', () async {
+      Future<List<String>> loadErrors(
+        int nodeCount,
+        List<ComponentSpec> specs,
+      ) async {
+        final engine = CircuitEngineHandle();
+        await engine.start();
+        await engine.ready;
+        final errors = <EngineErrorEvent>[];
+        final subscription = engine.events.listen((event) {
+          if (event is EngineErrorEvent) errors.add(event);
+        });
+        engine.loadCircuit(nodeCount, specs);
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+        await subscription.cancel();
+        engine.dispose();
+        return errors.map((e) => e.message).toList();
+      }
+
+      final coupledErrors = await loadErrors(2, [
+        ComponentSpec(
+          'coupledInductors',
+          'K1',
+          [1, 0, 2, 0],
+          {'l1': 10e-3, 'l2': 40e-3, 'coupling': 0.9},
+        ),
+        ComponentSpec('resistor', 'R1', [1, 0], {'ohms': 1000.0}),
+        ComponentSpec('resistor', 'R2', [2, 0], {'ohms': 1000.0}),
+      ]);
+      expect(coupledErrors, isEmpty);
+
+      final transformerErrors = await loadErrors(2, [
+        ComponentSpec('voltageSource', 'V1', [1, 0], {'volts': 10.0}),
+        ComponentSpec('transformer', 'T1', [1, 0, 2, 0], {'turnsRatio': 2.0}),
+        ComponentSpec('resistor', 'R1', [2, 0], {'ohms': 100.0}),
+      ]);
+      expect(transformerErrors, isEmpty);
+    });
   });
-
-  test('loads the new two-terminal passive component factories', () async {
-    final valid = <ComponentSpec>[
-      ComponentSpec('variableResistor', 'VR1', [1, 0], {'maxOhms': 1000.0, 'position': 0.5}),
-      ComponentSpec('ntc', 'NTC1', [1, 0], {'r0': 1000.0, 'beta': 3950.0, 'temperatureK': 298.15}),
-      ComponentSpec('ptc', 'PTC1', [1, 0], {'r0': 1000.0, 'alpha': 0.004, 'temperatureK': 298.15}),
-      ComponentSpec('ldr', 'LDR1', [1, 0], {'referenceOhms': 1000.0, 'lux': 10.0}),
-      ComponentSpec('varistor', 'MOV1', [1, 0], {}),
-      ComponentSpec('crystal', 'X1', [1, 0], {'motionalResistance': 10.0, 'motionalInductance': 1e-3, 'motionalCapacitance': 1e-12}),
-    ];
-    for (final spec in valid) {
-      final engine = CircuitEngineHandle();
-      await engine.start();
-      await engine.ready;
-      final errors = <EngineErrorEvent>[];
-      final subscription = engine.events.listen((event) {
-        if (event is EngineErrorEvent) errors.add(event);
-      });
-      engine.loadCircuit(1, [spec, ComponentSpec('resistor', 'Rload', [1, 0], {'ohms': 1e6})]);
-      await Future<void>.delayed(const Duration(milliseconds: 200));
-      expect(errors, isEmpty, reason: 'Factory failed for ${spec.type}: ${errors.map((e) => e.message).join('; ')}');
-      await subscription.cancel();
-      engine.dispose();
-    }
-  });
-
-  test('loads coupled-inductor and transformer factories', () async {
-    Future<List<String>> loadErrors(int nodeCount, List<ComponentSpec> specs) async {
-      final engine = CircuitEngineHandle();
-      await engine.start();
-      await engine.ready;
-      final errors = <EngineErrorEvent>[];
-      final subscription = engine.events.listen((event) {
-        if (event is EngineErrorEvent) errors.add(event);
-      });
-      engine.loadCircuit(nodeCount, specs);
-      await Future<void>.delayed(const Duration(milliseconds: 200));
-      await subscription.cancel();
-      engine.dispose();
-      return errors.map((e) => e.message).toList();
-    }
-
-    final coupledErrors = await loadErrors(2, [
-      ComponentSpec('coupledInductors', 'K1', [1, 0, 2, 0],
-          {'l1': 10e-3, 'l2': 40e-3, 'coupling': 0.9}),
-      ComponentSpec('resistor', 'R1', [1, 0], {'ohms': 1000.0}),
-      ComponentSpec('resistor', 'R2', [2, 0], {'ohms': 1000.0}),
-    ]);
-    expect(coupledErrors, isEmpty);
-
-    final transformerErrors = await loadErrors(2, [
-      ComponentSpec('voltageSource', 'V1', [1, 0], {'volts': 10.0}),
-      ComponentSpec('transformer', 'T1', [1, 0, 2, 0], {'turnsRatio': 2.0}),
-      ComponentSpec('resistor', 'R1', [2, 0], {'ohms': 100.0}),
-    ]);
-    expect(transformerErrors, isEmpty);
-  });
-
-});
 
   group('Independent source isolate factory batch', () {
     test('loads all waveform source types through ComponentSpec', () async {
       final cases = <ComponentSpec>[
-        ComponentSpec('acVoltageSource', 'VAC', [1, 0], {'rmsVolts': 5.0, 'frequencyHz': 50.0}),
-        ComponentSpec('acCurrentSource', 'IAC', [1, 0], {'rmsAmps': 0.01, 'frequencyHz': 50.0}),
-        ComponentSpec('pulseVoltageSource', 'VPULSE', [1, 0], {'low': 0.0, 'high': 5.0, 'period': 0.01, 'pulseWidth': 0.004, 'riseTime': 0.001, 'fallTime': 0.001}),
-        ComponentSpec('pulseCurrentSource', 'IPULSE', [1, 0], {'low': 0.0, 'high': 0.01, 'period': 0.01, 'pulseWidth': 0.004, 'riseTime': 0.001, 'fallTime': 0.001}),
-        ComponentSpec('squareWaveVoltageSource', 'VSQ', [1, 0], {'amplitude': 5.0, 'frequencyHz': 50.0}),
-        ComponentSpec('squareWaveCurrentSource', 'ISQ', [1, 0], {'amplitude': 0.01, 'frequencyHz': 50.0}),
-        ComponentSpec('triangleWaveSource', 'VTRI', [1, 0], {'amplitude': 5.0, 'frequencyHz': 50.0}),
-        ComponentSpec('sawtoothWaveSource', 'VSAW', [1, 0], {'amplitude': 5.0, 'frequencyHz': 50.0}),
-        ComponentSpec('sinusoidalVoltageSource', 'VSIN', [1, 0], {'amplitude': 5.0, 'frequencyHz': 50.0}),
-        ComponentSpec('sinusoidalCurrentSource', 'ISIN', [1, 0], {'amplitude': 0.01, 'frequencyHz': 50.0}),
+        ComponentSpec(
+          'acVoltageSource',
+          'VAC',
+          [1, 0],
+          {'rmsVolts': 5.0, 'frequencyHz': 50.0},
+        ),
+        ComponentSpec(
+          'acCurrentSource',
+          'IAC',
+          [1, 0],
+          {'rmsAmps': 0.01, 'frequencyHz': 50.0},
+        ),
+        ComponentSpec(
+          'pulseVoltageSource',
+          'VPULSE',
+          [1, 0],
+          {
+            'low': 0.0,
+            'high': 5.0,
+            'period': 0.01,
+            'pulseWidth': 0.004,
+            'riseTime': 0.001,
+            'fallTime': 0.001,
+          },
+        ),
+        ComponentSpec(
+          'pulseCurrentSource',
+          'IPULSE',
+          [1, 0],
+          {
+            'low': 0.0,
+            'high': 0.01,
+            'period': 0.01,
+            'pulseWidth': 0.004,
+            'riseTime': 0.001,
+            'fallTime': 0.001,
+          },
+        ),
+        ComponentSpec(
+          'squareWaveVoltageSource',
+          'VSQ',
+          [1, 0],
+          {'amplitude': 5.0, 'frequencyHz': 50.0},
+        ),
+        ComponentSpec(
+          'squareWaveCurrentSource',
+          'ISQ',
+          [1, 0],
+          {'amplitude': 0.01, 'frequencyHz': 50.0},
+        ),
+        ComponentSpec(
+          'triangleWaveSource',
+          'VTRI',
+          [1, 0],
+          {'amplitude': 5.0, 'frequencyHz': 50.0},
+        ),
+        ComponentSpec(
+          'sawtoothWaveSource',
+          'VSAW',
+          [1, 0],
+          {'amplitude': 5.0, 'frequencyHz': 50.0},
+        ),
+        ComponentSpec(
+          'sinusoidalVoltageSource',
+          'VSIN',
+          [1, 0],
+          {'amplitude': 5.0, 'frequencyHz': 50.0},
+        ),
+        ComponentSpec(
+          'sinusoidalCurrentSource',
+          'ISIN',
+          [1, 0],
+          {'amplitude': 0.01, 'frequencyHz': 50.0},
+        ),
       ];
 
       for (final spec in cases) {
@@ -2158,34 +2593,49 @@ group('Remaining passive component isolate factory batch', () {
           ComponentSpec('resistor', 'RLOAD', [1, 0], {'ohms': 1000.0}),
         ]);
         await Future<void>.delayed(const Duration(milliseconds: 120));
-        expect(errors, isEmpty, reason: 'Failed to load ${spec.type}: ${errors.map((e) => e.message)}');
+        expect(
+          errors,
+          isEmpty,
+          reason:
+              'Failed to load ${spec.type}: ${errors.map((e) => e.message)}',
+        );
         await subscription.cancel();
         engine.dispose();
       }
     });
 
-    test('sinusoidal voltage source updates the simulation snapshot over time', () async {
-      final engine = CircuitEngineHandle();
-      await engine.start();
-      await engine.ready;
-      final errors = <EngineErrorEvent>[];
-      final subscription = engine.events.listen((event) {
-        if (event is EngineErrorEvent) errors.add(event);
-      });
-      engine.loadCircuit(1, [
-        ComponentSpec('sinusoidalVoltageSource', 'VSIN', [1, 0], {'amplitude': 5.0, 'frequencyHz': 1.0}),
-        ComponentSpec('resistor', 'R1', [1, 0], {'ohms': 1000.0}),
-      ], dt: 0.25);
-      final snapshotFuture = _nextSnapshotWhere(engine, (snapshot) => snapshot.simTime >= 0.25);
-      engine.startSimulation(stepsPerFrame: 1);
-      final snapshot = await snapshotFuture;
-      expect(snapshot.nodeVoltages[0], closeTo(5.0, 1e-6));
-      expect(errors, isEmpty);
-      await subscription.cancel();
-      engine.dispose();
-    });
+    test(
+      'sinusoidal voltage source updates the simulation snapshot over time',
+      () async {
+        final engine = CircuitEngineHandle();
+        await engine.start();
+        await engine.ready;
+        final errors = <EngineErrorEvent>[];
+        final subscription = engine.events.listen((event) {
+          if (event is EngineErrorEvent) errors.add(event);
+        });
+        engine.loadCircuit(1, [
+          ComponentSpec(
+            'sinusoidalVoltageSource',
+            'VSIN',
+            [1, 0],
+            {'amplitude': 5.0, 'frequencyHz': 1.0},
+          ),
+          ComponentSpec('resistor', 'R1', [1, 0], {'ohms': 1000.0}),
+        ], dt: 0.25);
+        final snapshotFuture = _nextSnapshotWhere(
+          engine,
+          (snapshot) => snapshot.simTime >= 0.25,
+        );
+        engine.startSimulation(stepsPerFrame: 1);
+        final snapshot = await snapshotFuture;
+        expect(snapshot.nodeVoltages[0], closeTo(5.0, 1e-6));
+        expect(errors, isEmpty);
+        await subscription.cancel();
+        engine.dispose();
+      },
+    );
   });
-
 
   group('Diodes and semiconductor devices isolate factory batch', () {
     test('constructs all six new semiconductor component types', () async {
@@ -2198,49 +2648,131 @@ group('Remaining passive component isolate factory batch', () {
       });
       engine.loadCircuit(8, [
         ComponentSpec('schottky', 'Dsch', [1, 0], {}),
-        ComponentSpec('photodiode', 'Dphoto', [2, 0], {'Is': 1e-14, 'n': 1.0, 'photocurrent': 1e-6}),
+        ComponentSpec(
+          'photodiode',
+          'Dphoto',
+          [2, 0],
+          {'Is': 1e-14, 'n': 1.0, 'photocurrent': 1e-6},
+        ),
         ComponentSpec('tvs', 'DTVS', [3, 0], {'breakdownVoltage': 12.0}),
-        ComponentSpec('tunnel', 'Dtun', [4, 0], {'peakCurrent': 0.005, 'peakVoltage': 0.1, 'valleyConductance': 0.001}),
+        ComponentSpec(
+          'tunnel',
+          'Dtun',
+          [4, 0],
+          {
+            'peakCurrent': 0.005,
+            'peakVoltage': 0.1,
+            'valleyConductance': 0.001,
+          },
+        ),
         ComponentSpec('diac', 'DA', [5, 0], {'breakoverVoltage': 30.0}),
-        ComponentSpec('triac', 'Qtriac', [6, 7, 8], {'onConductance': 10.0, 'offConductance': 1e-8, 'gateTriggerVoltage': 0.7}),
+        ComponentSpec(
+          'triac',
+          'Qtriac',
+          [6, 7, 8],
+          {
+            'onConductance': 10.0,
+            'offConductance': 1e-8,
+            'gateTriggerVoltage': 0.7,
+          },
+        ),
       ]);
       await Future<void>.delayed(const Duration(milliseconds: 200));
-      expect(errors, isEmpty, reason: errors.isEmpty ? null : errors.first.message);
+      expect(
+        errors,
+        isEmpty,
+        reason: errors.isEmpty ? null : errors.first.message,
+      );
       await subscription.cancel();
       engine.dispose();
     });
 
-    test('photodiode current is included in live terminal-current snapshots', () async {
-      final engine = CircuitEngineHandle();
-      await engine.start();
-      await engine.ready;
-      final errors = <EngineErrorEvent>[];
-      final subscription = engine.events.listen((event) {
-        if (event is EngineErrorEvent) errors.add(event);
-      });
-      engine.loadCircuit(1, [
-        ComponentSpec('voltageSource', 'VBIAS', [1, 0], {'volts': 0.0}),
-        ComponentSpec('photodiode', 'DPH', [1, 0], {'Is': 1e-14, 'n': 1.0, 'photocurrent': 2e-6}),
-      ]);
-      final snapshotFuture = _nextSnapshotWhere(engine, (snapshot) => snapshot.simTime > 0.0);
-      engine.startSimulation(stepsPerFrame: 1);
-      final snapshot = await snapshotFuture;
-      expect(snapshot.componentCurrents['DPH'], closeTo(-2e-6, 1e-9));
-      expect(snapshot.terminalCurrents['DPH']!.terminalCurrents, hasLength(2));
-      expect(errors, isEmpty);
-      await subscription.cancel();
-      engine.dispose();
-    });
+    test(
+      'photodiode current is included in live terminal-current snapshots',
+      () async {
+        final engine = CircuitEngineHandle();
+        await engine.start();
+        await engine.ready;
+        final errors = <EngineErrorEvent>[];
+        final subscription = engine.events.listen((event) {
+          if (event is EngineErrorEvent) errors.add(event);
+        });
+        engine.loadCircuit(1, [
+          ComponentSpec('voltageSource', 'VBIAS', [1, 0], {'volts': 0.0}),
+          ComponentSpec(
+            'photodiode',
+            'DPH',
+            [1, 0],
+            {'Is': 1e-14, 'n': 1.0, 'photocurrent': 2e-6},
+          ),
+        ]);
+        final snapshotFuture = _nextSnapshotWhere(
+          engine,
+          (snapshot) => snapshot.simTime > 0.0,
+        );
+        engine.startSimulation(stepsPerFrame: 1);
+        final snapshot = await snapshotFuture;
+        expect(snapshot.componentCurrents['DPH'], closeTo(-2e-6, 1e-9));
+        expect(
+          snapshot.terminalCurrents['DPH']!.terminalCurrents,
+          hasLength(2),
+        );
+        expect(errors, isEmpty);
+        await subscription.cancel();
+        engine.dispose();
+      },
+    );
 
     test('rejects invalid new semiconductor parameters', () async {
-      expect(await _getLoadError(ComponentSpec('photodiode', 'D1', [1, 0], {'Is': 1e-14, 'n': 1.0, 'photocurrent': -1e-6})), contains('Photodiode photocurrent'));
-      expect(await _getLoadError(ComponentSpec('tvs', 'D1', [1, 0], {'breakdownVoltage': 0.0})), contains('breakdownVoltage'));
-      expect(await _getLoadError(ComponentSpec('triac', 'Q1', [1, 2, 3], {'onConductance': 0.0, 'offConductance': 1e-8, 'gateTriggerVoltage': 0.7})), contains('onConductance'));
-      expect(await _getLoadError(ComponentSpec('triac', 'Q1', [1, 2], {'onConductance': 10.0, 'offConductance': 1e-8, 'gateTriggerVoltage': 0.7})), contains('requires 3 nodes'));
+      expect(
+        await _getLoadError(
+          ComponentSpec(
+            'photodiode',
+            'D1',
+            [1, 0],
+            {'Is': 1e-14, 'n': 1.0, 'photocurrent': -1e-6},
+          ),
+        ),
+        contains('Photodiode photocurrent'),
+      );
+      expect(
+        await _getLoadError(
+          ComponentSpec('tvs', 'D1', [1, 0], {'breakdownVoltage': 0.0}),
+        ),
+        contains('breakdownVoltage'),
+      );
+      expect(
+        await _getLoadError(
+          ComponentSpec(
+            'triac',
+            'Q1',
+            [1, 2, 3],
+            {
+              'onConductance': 0.0,
+              'offConductance': 1e-8,
+              'gateTriggerVoltage': 0.7,
+            },
+          ),
+        ),
+        contains('onConductance'),
+      );
+      expect(
+        await _getLoadError(
+          ComponentSpec(
+            'triac',
+            'Q1',
+            [1, 2],
+            {
+              'onConductance': 10.0,
+              'offConductance': 1e-8,
+              'gateTriggerVoltage': 0.7,
+            },
+          ),
+        ),
+        contains('requires 3 nodes'),
+      );
     });
   });
-
-
 
   group('Transistors isolate factory batch', () {
     test('constructs all six additional transistor component types', () async {
@@ -2253,124 +2785,278 @@ group('Remaining passive component isolate factory batch', () {
       });
 
       final components = <ComponentSpec>[
-        ComponentSpec('jfet', 'J1', [1, 2, 3], {'idss': 0.01, 'pinchOffVoltage': 2.0}),
+        ComponentSpec(
+          'jfet',
+          'J1',
+          [1, 2, 3],
+          {'idss': 0.01, 'pinchOffVoltage': 2.0},
+        ),
         ComponentSpec('igbt', 'QIGBT', [4, 5, 6], {'k': 0.001, 'vth': 2.0}),
-        ComponentSpec('phototransistor', 'QPHOTO', [7, 8, 9], {'photocurrent': 0.0}),
-        ComponentSpec('depletionMosfet', 'MD', [10, 11, 12], {'k': 0.001, 'thresholdMagnitude': 2.0}),
-        ComponentSpec('enhancementMosfet', 'ME', [13, 14, 15], {'k': 0.001, 'thresholdMagnitude': 2.0}),
-        ComponentSpec('jfet', 'JP1', [16, 17, 18], {'idss': 0.01, 'pinchOffVoltage': 2.0, 'isPchannel': 1}),
+        ComponentSpec(
+          'phototransistor',
+          'QPHOTO',
+          [7, 8, 9],
+          {'photocurrent': 0.0},
+        ),
+        ComponentSpec(
+          'depletionMosfet',
+          'MD',
+          [10, 11, 12],
+          {'k': 0.001, 'thresholdMagnitude': 2.0},
+        ),
+        ComponentSpec(
+          'enhancementMosfet',
+          'ME',
+          [13, 14, 15],
+          {'k': 0.001, 'thresholdMagnitude': 2.0},
+        ),
+        ComponentSpec(
+          'jfet',
+          'JP1',
+          [16, 17, 18],
+          {'idss': 0.01, 'pinchOffVoltage': 2.0, 'isPchannel': 1},
+        ),
       ];
       for (var node = 1; node <= 18; node++) {
-        components.add(ComponentSpec('resistor', 'R$node', [node, 0], {'ohms': 1e6}));
+        components.add(
+          ComponentSpec('resistor', 'R$node', [node, 0], {'ohms': 1e6}),
+        );
       }
       engine.loadCircuit(18, components);
       await Future<void>.delayed(const Duration(milliseconds: 250));
-      expect(errors, isEmpty, reason: errors.isEmpty ? null : errors.first.message);
+      expect(
+        errors,
+        isEmpty,
+        reason: errors.isEmpty ? null : errors.first.message,
+      );
       await subscription.cancel();
       engine.dispose();
     });
 
     test('rejects invalid transistor parameters and terminal counts', () async {
-      expect(await _getLoadError(ComponentSpec('jfet', 'J1', [1, 2, 3], {'idss': 0.0, 'pinchOffVoltage': 2.0})), contains('idss'));
-      expect(await _getLoadError(ComponentSpec('jfet', 'J1', [1, 2, 3], {'idss': 0.01, 'pinchOffVoltage': -2.0})), contains('pinchOffVoltage'));
-      expect(await _getLoadError(ComponentSpec('igbt', 'Q1', [1, 2, 3], {'k': 0.001, 'vth': 0.0})), contains('vth'));
-      expect(await _getLoadError(ComponentSpec('phototransistor', 'Q1', [1, 2, 3], {'photocurrent': -1e-6})), contains('Phototransistor photocurrent'));
-      expect(await _getLoadError(ComponentSpec('depletionMosfet', 'MD', [1, 2, 3], {'k': 0.001, 'thresholdMagnitude': 0.0})), contains('thresholdMagnitude'));
-      expect(await _getLoadError(ComponentSpec('enhancementMosfet', 'ME', [1, 2], {'k': 0.001, 'thresholdMagnitude': 2.0})), contains('requires 3 nodes'));
+      expect(
+        await _getLoadError(
+          ComponentSpec(
+            'jfet',
+            'J1',
+            [1, 2, 3],
+            {'idss': 0.0, 'pinchOffVoltage': 2.0},
+          ),
+        ),
+        contains('idss'),
+      );
+      expect(
+        await _getLoadError(
+          ComponentSpec(
+            'jfet',
+            'J1',
+            [1, 2, 3],
+            {'idss': 0.01, 'pinchOffVoltage': -2.0},
+          ),
+        ),
+        contains('pinchOffVoltage'),
+      );
+      expect(
+        await _getLoadError(
+          ComponentSpec('igbt', 'Q1', [1, 2, 3], {'k': 0.001, 'vth': 0.0}),
+        ),
+        contains('vth'),
+      );
+      expect(
+        await _getLoadError(
+          ComponentSpec(
+            'phototransistor',
+            'Q1',
+            [1, 2, 3],
+            {'photocurrent': -1e-6},
+          ),
+        ),
+        contains('Phototransistor photocurrent'),
+      );
+      expect(
+        await _getLoadError(
+          ComponentSpec(
+            'depletionMosfet',
+            'MD',
+            [1, 2, 3],
+            {'k': 0.001, 'thresholdMagnitude': 0.0},
+          ),
+        ),
+        contains('thresholdMagnitude'),
+      );
+      expect(
+        await _getLoadError(
+          ComponentSpec(
+            'enhancementMosfet',
+            'ME',
+            [1, 2],
+            {'k': 0.001, 'thresholdMagnitude': 2.0},
+          ),
+        ),
+        contains('requires 3 nodes'),
+      );
     });
 
-    test('phototransistor terminal currents appear in simulation snapshots', () async {
-      final engine = CircuitEngineHandle();
-      await engine.start();
-      await engine.ready;
-      final errors = <EngineErrorEvent>[];
-      final subscription = engine.events.listen((event) {
-        if (event is EngineErrorEvent) errors.add(event);
-      });
-      engine.loadCircuit(4, [
-        ComponentSpec('voltageSource', 'VC', [1, 0], {'volts': 5.0}),
-        ComponentSpec('voltageSource', 'VB', [2, 0], {'volts': 0.0}),
-        ComponentSpec('phototransistor', 'QPHOTO', [1, 2, 0], {'photocurrent': 5e-6}),
-        ComponentSpec('voltageSource', 'VIC', [3, 0], {'volts': 5.0}),
-        ComponentSpec('voltageSource', 'VIG', [4, 0], {'volts': 3.0}),
-        ComponentSpec('igbt', 'QIGBT', [3, 4, 0], {'k': 0.001, 'vth': 1.0}),
-      ]);
-      final snapshotFuture = _nextSnapshotWhere(engine, (snapshot) => snapshot.simTime > 0.0);
-      engine.startSimulation(stepsPerFrame: 1);
-      final snapshot = await snapshotFuture;
-      final terminals = snapshot.terminalCurrents['QPHOTO']!.terminalCurrents;
-      expect(terminals, hasLength(3));
-      expect(terminals[0], greaterThan(4.9e-6));
-      expect(terminals.reduce((a, b) => a + b), closeTo(0.0, 1e-12));
-      final igbtTerminals = snapshot.terminalCurrents['QIGBT']!.terminalCurrents;
-      expect(igbtTerminals, hasLength(3));
-      expect(igbtTerminals[0], closeTo(0.002, 1e-9));
-      expect(igbtTerminals.reduce((a, b) => a + b), closeTo(0.0, 1e-12));
-      expect(errors, isEmpty, reason: errors.isEmpty ? null : errors.first.message);
-      await subscription.cancel();
-      engine.dispose();
-    });
+    test(
+      'phototransistor terminal currents appear in simulation snapshots',
+      () async {
+        final engine = CircuitEngineHandle();
+        await engine.start();
+        await engine.ready;
+        final errors = <EngineErrorEvent>[];
+        final subscription = engine.events.listen((event) {
+          if (event is EngineErrorEvent) errors.add(event);
+        });
+        engine.loadCircuit(4, [
+          ComponentSpec('voltageSource', 'VC', [1, 0], {'volts': 5.0}),
+          ComponentSpec('voltageSource', 'VB', [2, 0], {'volts': 0.0}),
+          ComponentSpec(
+            'phototransistor',
+            'QPHOTO',
+            [1, 2, 0],
+            {'photocurrent': 5e-6},
+          ),
+          ComponentSpec('voltageSource', 'VIC', [3, 0], {'volts': 5.0}),
+          ComponentSpec('voltageSource', 'VIG', [4, 0], {'volts': 3.0}),
+          ComponentSpec('igbt', 'QIGBT', [3, 4, 0], {'k': 0.001, 'vth': 1.0}),
+        ]);
+        final snapshotFuture = _nextSnapshotWhere(
+          engine,
+          (snapshot) => snapshot.simTime > 0.0,
+        );
+        engine.startSimulation(stepsPerFrame: 1);
+        final snapshot = await snapshotFuture;
+        final terminals = snapshot.terminalCurrents['QPHOTO']!.terminalCurrents;
+        expect(terminals, hasLength(3));
+        expect(terminals[0], greaterThan(4.9e-6));
+        expect(terminals.reduce((a, b) => a + b), closeTo(0.0, 1e-12));
+        final igbtTerminals =
+            snapshot.terminalCurrents['QIGBT']!.terminalCurrents;
+        expect(igbtTerminals, hasLength(3));
+        expect(igbtTerminals[0], closeTo(0.002, 1e-9));
+        expect(igbtTerminals.reduce((a, b) => a + b), closeTo(0.0, 1e-12));
+        expect(
+          errors,
+          isEmpty,
+          reason: errors.isEmpty ? null : errors.first.message,
+        );
+        await subscription.cancel();
+        engine.dispose();
+      },
+    );
   });
 
-
-
   group('Operational amplifier isolate factory batch', () {
-    test('constructs all eight operational amplifier component types', () async {
-      final engine = CircuitEngineHandle();
-      await engine.start();
-      await engine.ready;
-      final errors = <EngineErrorEvent>[];
-      final subscription = engine.events.listen((event) {
-        if (event is EngineErrorEvent) errors.add(event);
-      });
+    test(
+      'constructs all eight operational amplifier component types',
+      () async {
+        final engine = CircuitEngineHandle();
+        await engine.start();
+        await engine.ready;
+        final errors = <EngineErrorEvent>[];
+        final subscription = engine.events.listen((event) {
+          if (event is EngineErrorEvent) errors.add(event);
+        });
 
-      final specs = <ComponentSpec>[];
-      final types = [
-        'idealOpAmp', 'nonIdealOpAmp', 'lm741', 'lm358',
-        'tl081', 'railToRailOpAmp', 'comparator', 'schmittTrigger',
-      ];
-      for (var i = 0; i < types.length; i++) {
-        final base = i * 3;
-        specs.add(ComponentSpec('voltageSource', 'VIN$i', [base + 1, 0],
-            {'volts': 0.001}));
-        specs.add(ComponentSpec('resistor', 'RIN$i', [base + 2, 0],
-            {'ohms': 100000.0}));
-        specs.add(ComponentSpec('resistor', 'ROUT$i', [base + 3, 0],
-            {'ohms': 10000.0}));
-        specs.add(ComponentSpec(types[i], 'U$i',
-            [base + 1, base + 2, base + 3], {}));
-      }
+        final specs = <ComponentSpec>[];
+        final types = [
+          'idealOpAmp',
+          'nonIdealOpAmp',
+          'lm741',
+          'lm358',
+          'tl081',
+          'railToRailOpAmp',
+          'comparator',
+          'schmittTrigger',
+        ];
+        for (var i = 0; i < types.length; i++) {
+          final base = i * 3;
+          specs.add(
+            ComponentSpec(
+              'voltageSource',
+              'VIN$i',
+              [base + 1, 0],
+              {'volts': 0.001},
+            ),
+          );
+          specs.add(
+            ComponentSpec(
+              'resistor',
+              'RIN$i',
+              [base + 2, 0],
+              {'ohms': 100000.0},
+            ),
+          );
+          specs.add(
+            ComponentSpec(
+              'resistor',
+              'ROUT$i',
+              [base + 3, 0],
+              {'ohms': 10000.0},
+            ),
+          );
+          specs.add(
+            ComponentSpec(types[i], 'U$i', [base + 1, base + 2, base + 3], {}),
+          );
+        }
 
-      engine.loadCircuit(24, specs);
-      await Future<void>.delayed(const Duration(milliseconds: 250));
-      expect(errors, isEmpty, reason: errors.map((e) => e.message).join('\n'));
+        engine.loadCircuit(24, specs);
+        await Future<void>.delayed(const Duration(milliseconds: 250));
+        expect(
+          errors,
+          isEmpty,
+          reason: errors.map((e) => e.message).join('\n'),
+        );
 
-      await subscription.cancel();
-      engine.dispose();
-    });
+        await subscription.cancel();
+        engine.dispose();
+      },
+    );
 
     test('factory rejects invalid op-amp node counts and parameters', () async {
       final invalidSpecs = <ComponentSpec>[
         ComponentSpec('idealOpAmp', 'U1', [1, 2], {}),
-        ComponentSpec('nonIdealOpAmp', 'U1', [1, 2, 3],
-            {'openLoopGain': 0.0}),
-        ComponentSpec('lm741', 'U1', [1, 2, 3],
-            {'inputResistance': double.infinity}),
-        ComponentSpec('lm358', 'U1', [1, 2, 3],
-            {'outputLow': 5.0, 'outputHigh': 5.0}),
-        ComponentSpec('tl081', 'U1', [1, 2, 3],
-            {'outputResistance': 0.0}),
-        ComponentSpec('railToRailOpAmp', 'U1', [1, 2, 3],
-            {'offsetVoltage': double.nan}),
-        ComponentSpec('comparator', 'U1', [1, 2, 3],
-            {'outputHigh': double.infinity}),
-        ComponentSpec('schmittTrigger', 'U1', [1, 2, 3],
-            {'lowerThreshold': 0.2, 'upperThreshold': 0.1}),
+        ComponentSpec('nonIdealOpAmp', 'U1', [1, 2, 3], {'openLoopGain': 0.0}),
+        ComponentSpec(
+          'lm741',
+          'U1',
+          [1, 2, 3],
+          {'inputResistance': double.infinity},
+        ),
+        ComponentSpec(
+          'lm358',
+          'U1',
+          [1, 2, 3],
+          {'outputLow': 5.0, 'outputHigh': 5.0},
+        ),
+        ComponentSpec('tl081', 'U1', [1, 2, 3], {'outputResistance': 0.0}),
+        ComponentSpec(
+          'railToRailOpAmp',
+          'U1',
+          [1, 2, 3],
+          {'offsetVoltage': double.nan},
+        ),
+        ComponentSpec(
+          'comparator',
+          'U1',
+          [1, 2, 3],
+          {'outputHigh': double.infinity},
+        ),
+        ComponentSpec(
+          'schmittTrigger',
+          'U1',
+          [1, 2, 3],
+          {'lowerThreshold': 0.2, 'upperThreshold': 0.1},
+        ),
       ];
 
       for (final spec in invalidSpecs) {
         final error = await _getLoadError(spec, nodeCount: 3);
-        expect(error, isNotEmpty, reason: 'Expected ${spec.type} to be rejected');
+        expect(
+          error,
+          isNotEmpty,
+          reason: 'Expected ${spec.type} to be rejected',
+        );
       }
     });
 
@@ -2383,13 +3069,14 @@ group('Remaining passive component isolate factory batch', () {
         if (event is EngineErrorEvent) errors.add(event);
       });
 
-      engine.loadCircuit(3, [
+      // Nodes 1, 2, and 3 are all used by this circuit.
+      final loaded = await engine.loadCircuit(3, [
         ComponentSpec('voltageSource', 'VIN', [1, 0], {'volts': 1.0}),
         ComponentSpec('resistor', 'RIN', [2, 0], {'ohms': 10000.0}),
         ComponentSpec('resistor', 'RLOAD', [3, 0], {'ohms': 1000.0}),
         ComponentSpec('idealOpAmp', 'U1', [1, 2, 3], {}),
       ]);
-      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(loaded, isTrue);
       final nextSnapshot = _nextSnapshotWhere(engine, (_) => true);
       engine.startSimulation(stepsPerFrame: 1);
       final snapshot = await nextSnapshot;
@@ -2403,5 +3090,4 @@ group('Remaining passive component isolate factory batch', () {
       engine.dispose();
     });
   });
-
 }

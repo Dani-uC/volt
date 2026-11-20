@@ -13,6 +13,9 @@ class CircuitSymbolPainter extends CustomPainter {
     required this.definition,
     required this.strokeColor,
     this.strokeWidth = 1.8,
+    this.ledColor = const Color(0xFFFF4545),
+    this.ledIntensity = 0.0,
+    this.rotorPhase = 0.0,
   });
 
   /// Component definition to draw. This makes the painter usable both
@@ -21,6 +24,9 @@ class CircuitSymbolPainter extends CustomPainter {
 
   Color strokeColor;
   final double strokeWidth;
+  final Color ledColor;
+  final double ledIntensity;
+  final double rotorPhase;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -52,27 +58,61 @@ class CircuitSymbolPainter extends CustomPainter {
 
     switch (def.type) {
       case 'Resistor':
+      case 'Variable resistor (rheostat)':
+      case 'Thermistor (NTC)':
+      case 'Thermistor (PTC)':
+      case 'Photoresistor (LDR)':
+      case 'Varistor (MOV)':
         _drawResistor(canvas, line, p, paint);
         break;
-      
+
       case 'Potentiometer':
-        _drawResistor(canvas, line, p, paint);
+        _drawPotentiometer(canvas, line, p, paint);
         break;
 
       case 'Capacitor':
         _drawCapacitor(canvas, line, p);
         break;
 
-      case 'Polarized Capacitor':
+      case 'Crystal resonator':
         _drawCapacitor(canvas, line, p);
+        line(2.2, .2, 2.2, 1.8);
+        line(3.8, .2, 3.8, 1.8);
         break;
 
       case 'LED':
         _drawLed(canvas, line, p, paint);
         break;
 
+      case 'DC motor equivalent model':
+      case 'AC motor equivalent model':
+        _drawMotor(canvas, line, p, paint);
+        break;
+
       case 'Voltage Source':
+      case 'DC voltage source':
         _drawVoltageSource(canvas, line, p, paint);
+        break;
+
+      case 'Current Source':
+      case 'DC current source':
+        _drawCurrentSource(canvas, line, p, paint);
+        break;
+
+      case 'AC voltage source':
+      case 'Pulse voltage source':
+      case 'Square-wave voltage source':
+      case 'Triangle-wave source':
+      case 'Sawtooth-wave source':
+      case 'Sinusoidal voltage source':
+        _drawVoltageSource(canvas, line, p, paint);
+        break;
+
+      case 'AC current source':
+      case 'Pulse current source':
+      case 'Square-wave current source':
+      case 'Sinusoidal current source':
+        _drawCurrentSource(canvas, line, p, paint);
         break;
 
       case 'Ground':
@@ -83,32 +123,94 @@ class CircuitSymbolPainter extends CustomPainter {
         _drawInductor(canvas, line, p, paint);
         break;
 
-      case 'ZenerDiode':
+      case 'Zener diode':
+      case 'TVS diode':
         _drawZenerDiode(canvas, line, p, paint);
         break;
 
-      case 'NPN_BJT':
-        _drawBjt(canvas, line, p, paint, fillPaint);
+      case 'PN junction diode':
+      case 'Schottky diode':
+      case 'Photodiode':
+      case 'Tunnel diode':
+      case 'DIAC':
+        _drawBasicDiode(canvas, line, p, paint);
         break;
 
-      case 'PNP_BJT':
-        _drawBjt(canvas, line, p, paint, fillPaint);
+      case 'NPN BJT':
+      case 'Phototransistor':
+        _drawBjt(canvas, line, p, paint, fillPaint, pnp: false);
         break;
 
-      case 'N_MOSFET':
+      case 'PNP BJT':
+        _drawBjt(canvas, line, p, paint, fillPaint, pnp: true);
+        break;
+
+      case 'N-channel MOSFET':
+      case 'P-channel MOSFET':
+      case 'N-channel JFET':
+      case 'P-channel JFET':
+      case 'IGBT':
+      case 'Depletion-mode MOSFET':
+      case 'Enhancement-mode MOSFET':
         _drawMosfet(canvas, line, p, paint);
         break;
-      
-      case 'P_MOSFET':
-        _drawMosfet(canvas, line, p, paint);
+
+      case 'Ideal op-amp':
+      case 'Non-ideal op-amp':
+      case 'LM741':
+      case 'LM358':
+      case 'TL081':
+      case 'Rail-to-rail op-amp':
+      case 'General-purpose comparator':
+      case 'Schmitt trigger':
+        _drawOpAmp(canvas, line, p, paint);
         break;
 
       default:
-        // Unknown palette symbols get a simple placeholder box rather than
-        // silently disappearing.
-        canvas.drawRect(
-          Rect.fromLTWH(2, 2, math.max(0, size.width - 4), math.max(0, size.height - 4)),
+        // Specialized blocks that do not have a dedicated schematic glyph
+        // remain identifiable instead of rendering as an empty rectangle.
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromLTWH(
+              2,
+              2,
+              math.max(0.0, size.width - 4),
+              math.max(0.0, size.height - 4),
+            ),
+            const Radius.circular(4),
+          ),
           paint,
+        );
+        final words = def.type
+            .replaceAll(RegExp(r'[^A-Za-z0-9]+'), ' ')
+            .trim()
+            .split(RegExp(r'\s+'));
+        final abbreviation = words.length == 1
+            ? words.first
+                  .substring(0, math.min(3, words.first.length))
+                  .toUpperCase()
+            : words
+                  .take(2)
+                  .map((word) => word.isEmpty ? '' : word[0].toUpperCase())
+                  .join();
+        final text = TextPainter(
+          text: TextSpan(
+            text: abbreviation,
+            style: TextStyle(
+              color: strokeColor,
+              fontSize: math.min(10.0, size.height * 0.32),
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          textDirection: TextDirection.ltr,
+          maxLines: 1,
+        )..layout(maxWidth: math.max(0.0, size.width - 8));
+        text.paint(
+          canvas,
+          Offset(
+            (size.width - text.width) / 2,
+            (size.height - text.height) / 2,
+          ),
         );
         break;
     }
@@ -123,9 +225,27 @@ class CircuitSymbolPainter extends CustomPainter {
     line(0, 1, 1.2, 1);
 
     final path = Rect.fromPoints(p(1.2, 0.5), p(4.8, 1.5));
-    
+
     canvas.drawRect(path, paint);
     line(4.8, 1, 6, 1);
+  }
+
+  void _drawPotentiometer(
+    Canvas canvas,
+    void Function(double, double, double, double) line,
+    Offset Function(double, double) p,
+    Paint paint,
+  ) {
+    // A and B are the two ends of the resistive track; W is the wiper.
+    line(0, 2, 1.2, 2);
+    canvas.drawRect(Rect.fromPoints(p(1.2, 1.5), p(4.8, 2.5)), paint);
+    line(4.8, 2, 6, 2);
+    line(3, 0, 3, 1.05);
+    final arrow = Path()
+      ..moveTo(p(2.68, 0.72).dx, p(2.68, 0.72).dy)
+      ..lineTo(p(3.0, 1.18).dx, p(3.0, 1.18).dy)
+      ..lineTo(p(3.32, 0.72).dx, p(3.32, 0.72).dy);
+    canvas.drawPath(arrow, paint);
   }
 
   void _drawCapacitor(
@@ -145,6 +265,28 @@ class CircuitSymbolPainter extends CustomPainter {
     Offset Function(double, double) p,
     Paint paint,
   ) {
+    final cell = math.min(p(1, 0).dx - p(0, 0).dx, p(0, 1).dy - p(0, 0).dy);
+    final center = p(3.0, 1.0);
+    final intensity = ledIntensity.clamp(0.0, 1.0).toDouble();
+
+    // The unpowered LED is colourless: only its normal symbol outline remains.
+    // When forward current is present, build a bright multi-layer glow. The
+    // blurred layers intentionally extend beyond the diode triangle.
+    if (intensity > 0.001) {
+      final outerGlow = Paint()
+        ..color = ledColor.withValues(alpha: 0.38 + intensity * 0.42)
+        ..maskFilter = MaskFilter.blur(
+          BlurStyle.normal,
+          cell * (0.65 + intensity * 0.75),
+        );
+      canvas.drawCircle(center, cell * (1.15 + intensity * 0.55), outerGlow);
+
+      final innerGlow = Paint()
+        ..color = ledColor.withValues(alpha: 0.62 + intensity * 0.36)
+        ..maskFilter = MaskFilter.blur(BlurStyle.normal, cell * 0.58);
+      canvas.drawCircle(center, cell * (0.82 + intensity * 0.28), innerGlow);
+    }
+
     line(0, 1, 2.1, 1);
     line(3.9, 1, 6, 1);
 
@@ -153,13 +295,56 @@ class CircuitSymbolPainter extends CustomPainter {
       ..lineTo(p(2.15, 1.75).dx, p(2.15, 1.75).dy)
       ..lineTo(p(3.75, 1).dx, p(3.75, 1).dy)
       ..close();
-    canvas.drawPath(triangle, paint);
 
+    if (intensity > 0.001) {
+      final fill = Paint()
+        ..color = ledColor.withValues(alpha: 0.42 + intensity * 0.52);
+      canvas.drawPath(triangle, fill);
+    }
+    canvas.drawPath(triangle, paint);
     line(3.75, .25, 3.75, 1.75);
 
-    // Light rays.
+    // Light rays brighten and extend outside the triangle only while on.
+    if (intensity > 0.001) {
+      final rayGlow = Paint()
+        ..color = ledColor.withValues(alpha: 0.8)
+        ..strokeWidth = cell * 0.24
+        ..strokeCap = StrokeCap.round
+        ..maskFilter = MaskFilter.blur(BlurStyle.normal, cell * 0.35);
+      canvas.drawLine(p(2.9, .2), p(2.45, -.35), rayGlow);
+      canvas.drawLine(p(3.35, .2), p(3.0, -.4), rayGlow);
+    }
     line(2.9, .2, 2.45, -.35);
     line(3.35, .2, 3.0, -.4);
+  }
+
+  void _drawMotor(
+    Canvas canvas,
+    void Function(double, double, double, double) line,
+    Offset Function(double, double) p,
+    Paint paint,
+  ) {
+    line(0, 1, 1.65, 1);
+    line(4.35, 1, 6, 1);
+    final center = p(3, 1);
+    final radius = math.min(
+      0.82 * (p(1, 0).dx - p(0, 0).dx),
+      0.82 * (p(0, 1).dy - p(0, 0).dy),
+    );
+    canvas.drawCircle(center, radius, paint);
+    final rotor = Paint()
+      ..color = strokeColor
+      ..strokeWidth = strokeWidth * 1.25
+      ..strokeCap = StrokeCap.round;
+    for (var i = 0; i < 3; i++) {
+      final a = rotorPhase * math.pi * 2 + i * math.pi * 2 / 3;
+      canvas.drawLine(
+        center + Offset(math.cos(a) * radius * .18, math.sin(a) * radius * .18),
+        center + Offset(math.cos(a) * radius * .78, math.sin(a) * radius * .78),
+        rotor,
+      );
+    }
+    canvas.drawCircle(center, radius * .16, Paint()..color = strokeColor);
   }
 
   void _drawVoltageSource(
@@ -182,6 +367,24 @@ class CircuitSymbolPainter extends CustomPainter {
     line(3, .48, 3, .82);
     line(2.83, .65, 3.17, .65);
     line(3, 1.18, 3, 1.52);
+  }
+
+  void _drawCurrentSource(
+    Canvas canvas,
+    void Function(double, double, double, double) line,
+    Offset Function(double, double) p,
+    Paint paint,
+  ) {
+    line(0, 1, 2.15, 1);
+    line(3.85, 1, 6, 1);
+    final radius = math.min(
+      0.72 * (p(1, 0).dx - p(0, 0).dx),
+      0.72 * (p(0, 1).dy - p(0, 0).dy),
+    );
+    canvas.drawCircle(p(3, 1), radius, paint);
+    line(3, 1.48, 3, .52);
+    line(2.78, .76, 3, .52);
+    line(3.22, .76, 3, .52);
   }
 
   void _drawGround(
@@ -223,6 +426,23 @@ class CircuitSymbolPainter extends CustomPainter {
     line(5, 1, 6, 1);
   }
 
+  void _drawBasicDiode(
+    Canvas canvas,
+    void Function(double, double, double, double) line,
+    Offset Function(double, double) p,
+    Paint paint,
+  ) {
+    line(0, 1, 2.15, 1);
+    line(3.85, 1, 6, 1);
+    final triangle = Path()
+      ..moveTo(p(2.15, .25).dx, p(2.15, .25).dy)
+      ..lineTo(p(2.15, 1.75).dx, p(2.15, 1.75).dy)
+      ..lineTo(p(3.85, 1).dx, p(3.85, 1).dy)
+      ..close();
+    canvas.drawPath(triangle, paint);
+    line(3.85, .25, 3.85, 1.75);
+  }
+
   void _drawZenerDiode(
     Canvas canvas,
     void Function(double, double, double, double) line,
@@ -250,10 +470,11 @@ class CircuitSymbolPainter extends CustomPainter {
     void Function(double, double, double, double) line,
     Offset Function(double, double) p,
     Paint paint,
-    Paint fillPaint,
-  ) {
+    Paint fillPaint, {
+    required bool pnp,
+  }) {
     // Base.
-    line(1.15, 2, 2.05, 2);
+    line(0, 2, 2.05, 2);
     line(2.05, .8, 2.05, 3.2);
 
     // Collector and emitter.
@@ -263,12 +484,43 @@ class CircuitSymbolPainter extends CustomPainter {
     line(3.25, 3.65, 4, 4);
 
     // Emitter arrow.
-    final arrow = Path()
-      ..moveTo(p(3.15, 3.25).dx, p(3.15, 3.25).dy)
-      ..lineTo(p(3.65, 3.55).dx, p(3.65, 3.55).dy)
-      ..lineTo(p(3.38, 3.0).dx, p(3.38, 3.0).dy)
-      ..close();
+    final arrow = Path();
+    if (pnp) {
+      // PNP arrow points inward, toward the base.
+      arrow
+        ..moveTo(p(3.65, 3.55).dx, p(3.65, 3.55).dy)
+        ..lineTo(p(3.15, 3.25).dx, p(3.15, 3.25).dy)
+        ..lineTo(p(3.38, 3.0).dx, p(3.38, 3.0).dy)
+        ..close();
+    } else {
+      // NPN arrow points outward, away from the base.
+      arrow
+        ..moveTo(p(3.15, 3.25).dx, p(3.15, 3.25).dy)
+        ..lineTo(p(3.65, 3.55).dx, p(3.65, 3.55).dy)
+        ..lineTo(p(3.38, 3.0).dx, p(3.38, 3.0).dy)
+        ..close();
+    }
     canvas.drawPath(arrow, fillPaint);
+  }
+
+  void _drawOpAmp(
+    Canvas canvas,
+    void Function(double, double, double, double) line,
+    Offset Function(double, double) p,
+    Paint paint,
+  ) {
+    line(0, 1, .55, 1);
+    line(0, 3, .55, 3);
+    line(3.45, 2, 4, 2);
+    final triangle = Path()
+      ..moveTo(p(.55, .25).dx, p(.55, .25).dy)
+      ..lineTo(p(.55, 3.75).dx, p(.55, 3.75).dy)
+      ..lineTo(p(3.45, 2).dx, p(3.45, 2).dy)
+      ..close();
+    canvas.drawPath(triangle, paint);
+    line(.78, 1, 1.08, 1);
+    line(.93, .85, .93, 1.15);
+    line(.78, 3, 1.08, 3);
   }
 
   void _drawMosfet(
@@ -299,6 +551,9 @@ class CircuitSymbolPainter extends CustomPainter {
   bool shouldRepaint(covariant CircuitSymbolPainter oldDelegate) {
     return oldDelegate.definition != definition ||
         oldDelegate.strokeColor != strokeColor ||
-        oldDelegate.strokeWidth != strokeWidth;
+        oldDelegate.strokeWidth != strokeWidth ||
+        oldDelegate.ledColor != ledColor ||
+        oldDelegate.ledIntensity != ledIntensity ||
+        oldDelegate.rotorPhase != rotorPhase;
   }
 }

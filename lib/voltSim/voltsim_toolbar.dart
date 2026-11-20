@@ -14,6 +14,8 @@ class VoltSimToolbar extends StatelessWidget implements PreferredSizeWidget {
     required this.sim,
     required this.selectedComponentId,
     required this.onDuplicate,
+    required this.onUndo,
+    required this.onRedo,
     required this.board,
   });
 
@@ -21,6 +23,8 @@ class VoltSimToolbar extends StatelessWidget implements PreferredSizeWidget {
   final CircuitBoard board;
   final String? selectedComponentId;
   final VoidCallback onDuplicate;
+  final VoidCallback onUndo;
+  final VoidCallback onRedo;
 
   static const _panel = Color(0xFF1A1F29);
   static const _text = Color(0xFFE7ECF2);
@@ -59,8 +63,8 @@ class VoltSimToolbar extends StatelessWidget implements PreferredSizeWidget {
         backgroundColor: _panel,
         title: const Text('Clear circuit?', style: TextStyle(color: _text)),
         content: const Text(
-          'This will permanently delete all components and wires '
-          'from the current circuit.',
+          'This removes all components and wires from the current circuit. '
+          'You can undo this action afterward.',
           style: TextStyle(color: _textDim),
         ),
         actions: [
@@ -90,8 +94,8 @@ class VoltSimToolbar extends StatelessWidget implements PreferredSizeWidget {
       ..showSnackBar(const SnackBar(content: Text('Circuit cleared')));
   }
 
-  /// Compact icon button (40x40 instead of the default 48x48) so five
-  /// actions fit next to the title on a 360dp-wide phone.
+  /// Compact icon button (40x40) so the editing and simulation actions
+  /// remain usable on phone-sized screens.
   Widget _action({
     required String tooltip,
     required IconData icon,
@@ -117,7 +121,7 @@ class VoltSimToolbar extends StatelessWidget implements PreferredSizeWidget {
     // Rebuilds on every snapshot so the clock, play/pause icon and
     // info sheet values stay live.
     return ListenableBuilder(
-      listenable: sim,
+      listenable: Listenable.merge([sim, board]),
       builder: (context, _) {
         final isRunning = sim.running;
         return AppBar(
@@ -149,6 +153,18 @@ class VoltSimToolbar extends StatelessWidget implements PreferredSizeWidget {
             ],
           ),
           actions: [
+            _action(
+              tooltip: 'Undo',
+              icon: Icons.undo,
+              color: board.canUndo ? _text : _textDim.withOpacity(0.45),
+              onPressed: board.canUndo ? onUndo : null,
+            ),
+            _action(
+              tooltip: 'Redo',
+              icon: Icons.redo,
+              color: board.canRedo ? _text : _textDim.withOpacity(0.45),
+              onPressed: board.canRedo ? onRedo : null,
+            ),
             _action(
               tooltip: isRunning ? 'Pause' : 'Run',
               icon: isRunning ? Icons.pause : Icons.play_arrow,

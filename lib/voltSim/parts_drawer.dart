@@ -3,12 +3,8 @@ import 'circuit_model.dart';
 import 'component_palette.dart';
 import 'circuit_symbols.dart';
 
-
 class PartsDrawer extends StatelessWidget {
-  const PartsDrawer({
-    super.key,
-    required this.onSelect,
-  });
+  const PartsDrawer({super.key, required this.onSelect});
 
   final ValueChanged<ComponentDef> onSelect;
 
@@ -33,12 +29,7 @@ class PartsDrawer extends StatelessWidget {
             // HEADER
             // --------------------------------------------------
             const Padding(
-              padding: EdgeInsets.fromLTRB(
-                20,
-                20,
-                20,
-                6,
-              ),
+              padding: EdgeInsets.fromLTRB(20, 20, 20, 6),
 
               child: Text(
                 'Parts',
@@ -52,9 +43,7 @@ class PartsDrawer extends StatelessWidget {
             ),
 
             const Padding(
-              padding: EdgeInsets.symmetric(
-                horizontal: 20,
-              ),
+              padding: EdgeInsets.symmetric(horizontal: 20),
 
               child: Text(
                 'Choose a component to place on the canvas.',
@@ -69,37 +58,30 @@ class PartsDrawer extends StatelessWidget {
             const SizedBox(height: 18),
 
             // --------------------------------------------------
-            // COMPONENT GRID
+            // COLLAPSIBLE COMPONENT CATEGORIES
             // --------------------------------------------------
             Expanded(
-              child: GridView.builder(
-                padding: const EdgeInsets.fromLTRB(
-                  16,
-                  0,
-                  16,
-                  24,
-                ),
-
-                gridDelegate:
-                    const SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: 2,
-
-                  crossAxisSpacing: 12,
-                  mainAxisSpacing: 12,
-
-                  childAspectRatio: 0.88,
-                ),
-
-                itemCount: kComponentPalette.length,
-
-                itemBuilder: (context, index) {
-                  final def = kComponentPalette[index];
-
-                  return _PartTile(
-                    def: def,
-                    onTap: () => onSelect(def),
-                  );
-                },
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 24),
+                children: [
+                  _buildCategory(
+                    'Passive Components',
+                    _passiveParts,
+                    initiallyExpanded: true,
+                  ),
+                  _buildCategory('Independent Sources', _sourceParts),
+                  _buildCategory('Diodes & Semiconductors', _diodeParts),
+                  _buildCategory('Transistors', _transistorParts),
+                  _buildCategory('Controlled Sources', _controlledSourceParts),
+                  _buildCategory('Op-amps & Comparators', _opAmpParts),
+                  _buildCategory(
+                    'Electromechanical & Magnetic',
+                    _electromechanicalParts,
+                  ),
+                  _buildCategory('Specialized Analog', _specializedParts),
+                  _buildCategory('Advanced Analog', _advancedParts),
+                  _buildCategory('Connections', _connectionParts),
+                ],
               ),
             ),
           ],
@@ -107,12 +89,190 @@ class PartsDrawer extends StatelessWidget {
       ),
     );
   }
-}
-class _PartTile extends StatelessWidget {
-  const _PartTile({
-    required this.def,
-    required this.onTap,
+
+  List<ComponentDef> _partsIn(Set<String> names) =>
+      kComponentPalette.where((d) => names.contains(d.type)).toList();
+
+  List<ComponentDef> get _passiveParts => _partsIn(const {
+    'Resistor',
+    'Capacitor',
+    'Inductor',
+    'Potentiometer',
+    'Variable resistor (rheostat)',
+    'Thermistor (NTC)',
+    'Thermistor (PTC)',
+    'Photoresistor (LDR)',
+    'Varistor (MOV)',
+    'Crystal resonator',
+    'Coupled inductors',
+    'Transformer',
   });
+
+  List<ComponentDef> get _sourceParts => _partsIn(const {
+    'DC voltage source',
+    'DC current source',
+    'AC voltage source',
+    'AC current source',
+    'Pulse voltage source',
+    'Pulse current source',
+    'Square-wave voltage source',
+    'Square-wave current source',
+    'Triangle-wave source',
+    'Sawtooth-wave source',
+    'Sinusoidal voltage source',
+    'Sinusoidal current source',
+  });
+
+  List<ComponentDef> get _diodeParts => _partsIn(const {
+    'PN junction diode',
+    'LED',
+    'Zener diode',
+    'Schottky diode',
+    'Photodiode',
+    'TVS diode',
+    'Tunnel diode',
+    'DIAC',
+    'TRIAC',
+  });
+
+  List<ComponentDef> get _transistorParts => _partsIn(const {
+    'NPN BJT',
+    'PNP BJT',
+    'N-channel MOSFET',
+    'P-channel MOSFET',
+    'N-channel JFET',
+    'P-channel JFET',
+    'IGBT',
+    'Phototransistor',
+    'Depletion-mode MOSFET',
+    'Enhancement-mode MOSFET',
+  });
+
+  List<ComponentDef> get _controlledSourceParts =>
+      _partsIn(const {'VCVS', 'VCCS', 'CCCS', 'CCVS'});
+
+  List<ComponentDef> get _opAmpParts => _partsIn(const {
+    'Ideal op-amp',
+    'Non-ideal op-amp',
+    'LM741',
+    'LM358',
+    'TL081',
+    'Rail-to-rail op-amp',
+    'General-purpose comparator',
+    'Schmitt trigger',
+  });
+
+  List<ComponentDef> get _electromechanicalParts => _partsIn(const {
+    'Relay',
+    'Electromagnetic coil',
+    'Solenoid',
+    'DC motor equivalent model',
+    'AC motor equivalent model',
+    'Generator equivalent model',
+    'Magnetic core with saturation',
+    'Saturable reactor',
+    'Electromagnetic actuator',
+  });
+
+  List<ComponentDef> get _specializedParts => _partsIn(const {
+    'SPST switch',
+    'SPDT switch',
+    'DPDT switch',
+    'Analog switch',
+    'Voltage-controlled switch',
+    'Current-controlled switch',
+    'Fuse',
+    'Circuit breaker',
+    'Battery model',
+    'Photovoltaic model',
+    'Electrochemical cell model',
+  });
+
+  List<ComponentDef> get _advancedParts => _partsIn(const {
+    '555 timer',
+    'Voltage regulator',
+    'Adjustable voltage regulator',
+    'Differential amplifier',
+    'Instrumentation amplifier',
+    'Current mirror',
+    'Voltage reference',
+    'Oscillator',
+    'Active low-pass filter',
+    'Active high-pass filter',
+    'Band-pass filter',
+    'Band-stop filter',
+    'Integrator',
+    'Differentiator',
+    'Rectifier',
+    'Clipper',
+    'Clamper',
+    'Peak detector',
+    'Sample-and-hold circuit',
+    'Charge pump',
+    'Phase-locked loop (PLL)',
+  });
+
+  List<ComponentDef> get _connectionParts => _partsIn(const {'Ground'});
+
+  Widget _buildCategory(
+    String title,
+    List<ComponentDef> parts, {
+    bool initiallyExpanded = false,
+  }) {
+    if (parts.isEmpty) return const SizedBox.shrink();
+    return Theme(
+      data: ThemeData(
+        dividerColor: Colors.transparent,
+        colorScheme: const ColorScheme.dark(primary: _phosphor),
+      ),
+      child: ExpansionTile(
+        initiallyExpanded: initiallyExpanded,
+        tilePadding: const EdgeInsets.symmetric(horizontal: 8),
+        childrenPadding: const EdgeInsets.fromLTRB(4, 0, 4, 12),
+        iconColor: _phosphor,
+        collapsedIconColor: _secondaryText,
+        title: Row(
+          children: [
+            Expanded(
+              child: Text(
+                title,
+                style: const TextStyle(
+                  color: _text,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+            Text(
+              '${parts.length}',
+              style: const TextStyle(color: _secondaryText, fontSize: 11),
+            ),
+          ],
+        ),
+        children: [
+          GridView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 2,
+              crossAxisSpacing: 10,
+              mainAxisSpacing: 10,
+              childAspectRatio: 0.88,
+            ),
+            itemCount: parts.length,
+            itemBuilder: (context, index) {
+              final def = parts[index];
+              return _PartTile(def: def, onTap: () => onSelect(def));
+            },
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PartTile extends StatelessWidget {
+  const _PartTile({required this.def, required this.onTap});
 
   final ComponentDef def;
   final VoidCallback onTap;
@@ -137,10 +297,7 @@ class _PartTile extends StatelessWidget {
 
             borderRadius: BorderRadius.circular(14),
 
-            border: Border.all(
-              color: _tileBorder,
-              width: 1,
-            ),
+            border: Border.all(color: _tileBorder, width: 1),
 
             boxShadow: const [
               BoxShadow(
@@ -190,8 +347,7 @@ class _PartTile extends StatelessWidget {
                         decoration: BoxDecoration(
                           color: _iconBackground,
 
-                          borderRadius:
-                              BorderRadius.circular(10),
+                          borderRadius: BorderRadius.circular(10),
 
                           border: Border.all(
                             color: Colors.white.withValues(alpha: 0.18),
@@ -200,14 +356,14 @@ class _PartTile extends StatelessWidget {
                         ),
 
                         child: Transform.scale(
-                            scale: 0.85,
-                            child: CustomPaint(
+                          scale: 0.85,
+                          child: CustomPaint(
                             size: const Size(120, 40),
                             painter: CircuitSymbolPainter(
                               strokeColor: const Color(0xFFB8C4D0),
-                           definition: def,
-                         ),
-                         ),
+                              definition: def,
+                            ),
+                          ),
                         ),
                       ),
                     ),
@@ -246,4 +402,3 @@ class _PartTile extends StatelessWidget {
     );
   }
 }
-

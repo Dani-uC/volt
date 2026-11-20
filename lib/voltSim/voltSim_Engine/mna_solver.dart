@@ -175,7 +175,11 @@ class Circuit {
     _validateFinite(phaseRadians, 'phaseRadians');
     if (waveform == SourceWaveform.square &&
         (!dutyCycle.isFinite || dutyCycle <= 0.0 || dutyCycle >= 1.0)) {
-      throw ArgumentError.value(dutyCycle, 'dutyCycle', 'Must be finite and strictly between 0 and 1.');
+      throw ArgumentError.value(
+        dutyCycle,
+        'dutyCycle',
+        'Must be finite and strictly between 0 and 1.',
+      );
     }
     if (waveform == SourceWaveform.pulse) {
       _validateFinite(low, 'low');
@@ -185,9 +189,13 @@ class Circuit {
       _validateFinite(fallTime, 'fallTime');
       _validatePositiveFinite(pulseWidth, 'pulseWidth');
       _validatePositiveFinite(period, 'period');
-      if (delay < 0 || riseTime < 0 || fallTime < 0 ||
+      if (delay < 0 ||
+          riseTime < 0 ||
+          fallTime < 0 ||
           riseTime + pulseWidth + fallTime >= period) {
-        throw ArgumentError('Pulse timing must be non-negative and fit within the period.');
+        throw ArgumentError(
+          'Pulse timing must be non-negative and fit within the period.',
+        );
       }
     }
   }
@@ -195,8 +203,7 @@ class Circuit {
   void _validateComponentValues(Element e) {
     if (e is Resistor) {
       _validatePositiveFinite(e.resistance, 'resistance');
-    }
-    else if (e is Potentiometer) {
+    } else if (e is Potentiometer) {
       _validatePositiveFinite(e.resistance, 'resistance');
 
       if (!e.position.isFinite || e.position <= 0.0 || e.position >= 1.0) {
@@ -208,25 +215,82 @@ class Circuit {
       }
     } else if (e is VariableResistor) {
       _validatePositiveFinite(e.maxResistance, 'maxResistance');
-      if (!e.position.isFinite || e.position <= 0 || e.position > 1) throw ArgumentError.value(e.position, 'position', 'Must be finite and in (0,1].');
+      if (!e.position.isFinite || e.position <= 0 || e.position > 1)
+        throw ArgumentError.value(
+          e.position,
+          'position',
+          'Must be finite and in (0,1].',
+        );
     } else if (e is NTCThermistor) {
-      _validatePositiveFinite(e.nominalResistance, 'nominalResistance'); _validatePositiveFinite(e.beta, 'beta'); _validatePositiveFinite(e.temperature, 'temperature'); _validatePositiveFinite(e.referenceTemperature, 'referenceTemperature'); _validatePositiveFinite(e.resistance, 'calculated resistance');
+      _validatePositiveFinite(e.nominalResistance, 'nominalResistance');
+      _validatePositiveFinite(e.beta, 'beta');
+      _validatePositiveFinite(e.temperature, 'temperature');
+      _validatePositiveFinite(e.referenceTemperature, 'referenceTemperature');
+      _validatePositiveFinite(e.resistance, 'calculated resistance');
     } else if (e is PTCThermistor) {
-      _validatePositiveFinite(e.nominalResistance, 'nominalResistance'); _validatePositiveFinite(e.alpha, 'alpha'); _validatePositiveFinite(e.temperature, 'temperature'); _validatePositiveFinite(e.referenceTemperature, 'referenceTemperature'); _validatePositiveFinite(e.resistance, 'calculated resistance');
+      _validatePositiveFinite(e.nominalResistance, 'nominalResistance');
+      _validatePositiveFinite(e.alpha, 'alpha');
+      _validatePositiveFinite(e.temperature, 'temperature');
+      _validatePositiveFinite(e.referenceTemperature, 'referenceTemperature');
+      _validatePositiveFinite(e.resistance, 'calculated resistance');
     } else if (e is Photoresistor) {
-      _validatePositiveFinite(e.referenceResistance, 'referenceResistance'); _validatePositiveFinite(e.illuminationLux, 'illuminationLux'); _validatePositiveFinite(e.referenceLux, 'referenceLux'); _validatePositiveFinite(e.gamma, 'gamma'); _validatePositiveFinite(e.resistance, 'calculated resistance');
+      _validatePositiveFinite(e.referenceResistance, 'referenceResistance');
+      _validatePositiveFinite(e.illuminationLux, 'illuminationLux');
+      _validatePositiveFinite(e.referenceLux, 'referenceLux');
+      _validatePositiveFinite(e.gamma, 'gamma');
+      _validatePositiveFinite(e.resistance, 'calculated resistance');
     } else if (e is Varistor) {
-      _validatePositiveFinite(e.referenceVoltage, 'referenceVoltage'); _validatePositiveFinite(e.referenceCurrent, 'referenceCurrent'); _validatePositiveFinite(e.alpha, 'alpha');
+      _validatePositiveFinite(e.referenceVoltage, 'referenceVoltage');
+      _validatePositiveFinite(e.referenceCurrent, 'referenceCurrent');
+      _validatePositiveFinite(e.alpha, 'alpha');
     } else if (e is CrystalResonator) {
-      _validatePositiveFinite(e.motionalResistance, 'motionalResistance'); _validatePositiveFinite(e.motionalInductance, 'motionalInductance'); _validatePositiveFinite(e.motionalCapacitance, 'motionalCapacitance'); _validatePositiveFinite(e.shuntCapacitance, 'shuntCapacitance');
+      _validatePositiveFinite(e.motionalResistance, 'motionalResistance');
+      _validatePositiveFinite(e.motionalInductance, 'motionalInductance');
+      _validatePositiveFinite(e.motionalCapacitance, 'motionalCapacitance');
+      _validatePositiveFinite(e.shuntCapacitance, 'shuntCapacitance');
     } else if (e is CoupledInductors) {
-      _validatePositiveFinite(e.inductance1, 'inductance1'); _validatePositiveFinite(e.inductance2, 'inductance2');
-      if (!e.coupling.isFinite || e.coupling < 0 || e.coupling >= 1) throw ArgumentError.value(e.coupling, 'coupling', 'Must be finite and in [0,1).');
-    } else if (e is Transformer) { _validatePositiveFinite(e.turnsRatio, 'turnsRatio');
+      _validatePositiveFinite(e.inductance1, 'inductance1');
+      _validatePositiveFinite(e.inductance2, 'inductance2');
+      if (!e.coupling.isFinite || e.coupling < 0 || e.coupling >= 1)
+        throw ArgumentError.value(
+          e.coupling,
+          'coupling',
+          'Must be finite and in [0,1).',
+        );
+    } else if (e is Transformer) {
+      _validatePositiveFinite(e.turnsRatio, 'turnsRatio');
     } else if (e is WaveformVoltageSource) {
-      _validateWaveformSource(e.waveform, e.amplitude, e.frequency, e.offset, e.phaseRadians, e.dutyCycle, e.low, e.high, e.delay, e.riseTime, e.fallTime, e.pulseWidth, e.period);
+      _validateWaveformSource(
+        e.waveform,
+        e.amplitude,
+        e.frequency,
+        e.offset,
+        e.phaseRadians,
+        e.dutyCycle,
+        e.low,
+        e.high,
+        e.delay,
+        e.riseTime,
+        e.fallTime,
+        e.pulseWidth,
+        e.period,
+      );
     } else if (e is WaveformCurrentSource) {
-      _validateWaveformSource(e.waveform, e.amplitude, e.frequency, e.offset, e.phaseRadians, e.dutyCycle, e.low, e.high, e.delay, e.riseTime, e.fallTime, e.pulseWidth, e.period);
+      _validateWaveformSource(
+        e.waveform,
+        e.amplitude,
+        e.frequency,
+        e.offset,
+        e.phaseRadians,
+        e.dutyCycle,
+        e.low,
+        e.high,
+        e.delay,
+        e.riseTime,
+        e.fallTime,
+        e.pulseWidth,
+        e.period,
+      );
     } else if (e is Capacitor) {
       _validatePositiveFinite(e.capacitance, 'capacitance');
       _validateFinite(e.initialVoltage, 'initialVoltage');
@@ -245,30 +309,60 @@ class Circuit {
       _validatePositiveFinite(e.n, 'n');
       _validatePositiveFinite(e.Vt, 'Vt');
     } else if (e is Photodiode) {
-      _validatePositiveFinite(e.Is,'Is'); _validatePositiveFinite(e.n,'n');
-      _validatePositiveFinite(e.Vt,'Vt'); _validateFinite(e.photocurrent,'photocurrent');
-      if (e.photocurrent < 0) throw ArgumentError.value(e.photocurrent,'photocurrent','Must be non-negative.');
+      _validatePositiveFinite(e.Is, 'Is');
+      _validatePositiveFinite(e.n, 'n');
+      _validatePositiveFinite(e.Vt, 'Vt');
+      _validateFinite(e.photocurrent, 'photocurrent');
+      if (e.photocurrent < 0)
+        throw ArgumentError.value(
+          e.photocurrent,
+          'photocurrent',
+          'Must be non-negative.',
+        );
     } else if (e is SchottkyDiode) {
-      _validatePositiveFinite(e.Is,'Is'); _validatePositiveFinite(e.n,'n'); _validatePositiveFinite(e.Vt,'Vt');
+      _validatePositiveFinite(e.Is, 'Is');
+      _validatePositiveFinite(e.n, 'n');
+      _validatePositiveFinite(e.Vt, 'Vt');
     } else if (e is TVSDiode) {
-      _validatePositiveFinite(e.Is,'Is'); _validatePositiveFinite(e.n,'n'); _validatePositiveFinite(e.Vt,'Vt');
-      _validatePositiveFinite(e.breakdownVoltage,'breakdownVoltage'); _validatePositiveFinite(e.breakdownIs,'breakdownIs'); _validatePositiveFinite(e.breakdownN,'breakdownN');
+      _validatePositiveFinite(e.Is, 'Is');
+      _validatePositiveFinite(e.n, 'n');
+      _validatePositiveFinite(e.Vt, 'Vt');
+      _validatePositiveFinite(e.breakdownVoltage, 'breakdownVoltage');
+      _validatePositiveFinite(e.breakdownIs, 'breakdownIs');
+      _validatePositiveFinite(e.breakdownN, 'breakdownN');
     } else if (e is TunnelDiode) {
-      _validatePositiveFinite(e.peakCurrent,'peakCurrent'); _validatePositiveFinite(e.peakVoltage,'peakVoltage');
-      _validatePositiveFinite(e.valleyConductance,'valleyConductance'); _validatePositiveFinite(e.Is,'Is'); _validatePositiveFinite(e.n,'n'); _validatePositiveFinite(e.Vt,'Vt');
+      _validatePositiveFinite(e.peakCurrent, 'peakCurrent');
+      _validatePositiveFinite(e.peakVoltage, 'peakVoltage');
+      _validatePositiveFinite(e.valleyConductance, 'valleyConductance');
+      _validatePositiveFinite(e.Is, 'Is');
+      _validatePositiveFinite(e.n, 'n');
+      _validatePositiveFinite(e.Vt, 'Vt');
     } else if (e is DIAC) {
-      _validatePositiveFinite(e.breakoverVoltage,'breakoverVoltage'); _validatePositiveFinite(e.Is,'Is'); _validatePositiveFinite(e.n,'n'); _validatePositiveFinite(e.Vt,'Vt'); _validatePositiveFinite(e.offConductance,'offConductance');
+      _validatePositiveFinite(e.breakoverVoltage, 'breakoverVoltage');
+      _validatePositiveFinite(e.Is, 'Is');
+      _validatePositiveFinite(e.n, 'n');
+      _validatePositiveFinite(e.Vt, 'Vt');
+      _validatePositiveFinite(e.offConductance, 'offConductance');
     } else if (e is TRIAC) {
-      _validatePositiveFinite(e.onConductance,'onConductance'); _validatePositiveFinite(e.offConductance,'offConductance');
-      _validatePositiveFinite(e.gateTriggerVoltage,'gateTriggerVoltage'); _validatePositiveFinite(e.transitionVoltage,'transitionVoltage');
-      _validatePositiveFinite(e.gateIs,'gateIs'); _validatePositiveFinite(e.gateN,'gateN'); _validatePositiveFinite(e.Vt,'Vt');
+      _validatePositiveFinite(e.onConductance, 'onConductance');
+      _validatePositiveFinite(e.offConductance, 'offConductance');
+      _validatePositiveFinite(e.gateTriggerVoltage, 'gateTriggerVoltage');
+      _validatePositiveFinite(e.transitionVoltage, 'transitionVoltage');
+      _validatePositiveFinite(e.gateIs, 'gateIs');
+      _validatePositiveFinite(e.gateN, 'gateN');
+      _validatePositiveFinite(e.Vt, 'Vt');
     } else if (e is Phototransistor) {
       _validatePositiveFinite(e.Is, 'Is');
       _validatePositiveFinite(e.BF, 'BF');
       _validatePositiveFinite(e.BR, 'BR');
       _validatePositiveFinite(e.Vt, 'Vt');
       _validateFinite(e.photocurrent, 'photocurrent');
-      if (e.photocurrent < 0) throw ArgumentError.value(e.photocurrent, 'photocurrent', 'Must be non-negative.');
+      if (e.photocurrent < 0)
+        throw ArgumentError.value(
+          e.photocurrent,
+          'photocurrent',
+          'Must be non-negative.',
+        );
     } else if (e is BJT) {
       _validatePositiveFinite(e.Is, 'Is');
       _validatePositiveFinite(e.BF, 'BF');
@@ -279,21 +373,41 @@ class Circuit {
       _validatePositiveFinite(e.pinchOffVoltage, 'pinchOffVoltage');
       _validatePositiveFinite(e.k, 'k');
       _validateFinite(e.vth, 'vth');
-      if (!e.lambda.isFinite || e.lambda < 0) throw ArgumentError.value(e.lambda, 'lambda', 'Must be finite and non-negative.');
+      if (!e.lambda.isFinite || e.lambda < 0)
+        throw ArgumentError.value(
+          e.lambda,
+          'lambda',
+          'Must be finite and non-negative.',
+        );
     } else if (e is DepletionModeMOSFET) {
       _validatePositiveFinite(e.thresholdMagnitude, 'thresholdMagnitude');
       _validatePositiveFinite(e.k, 'k');
       _validateFinite(e.vth, 'vth');
-      if (!e.lambda.isFinite || e.lambda < 0) throw ArgumentError.value(e.lambda, 'lambda', 'Must be finite and non-negative.');
+      if (!e.lambda.isFinite || e.lambda < 0)
+        throw ArgumentError.value(
+          e.lambda,
+          'lambda',
+          'Must be finite and non-negative.',
+        );
     } else if (e is EnhancementModeMOSFET) {
       _validatePositiveFinite(e.thresholdMagnitude, 'thresholdMagnitude');
       _validatePositiveFinite(e.k, 'k');
       _validateFinite(e.vth, 'vth');
-      if (!e.lambda.isFinite || e.lambda < 0) throw ArgumentError.value(e.lambda, 'lambda', 'Must be finite and non-negative.');
+      if (!e.lambda.isFinite || e.lambda < 0)
+        throw ArgumentError.value(
+          e.lambda,
+          'lambda',
+          'Must be finite and non-negative.',
+        );
     } else if (e is IGBT) {
       _validatePositiveFinite(e.k, 'k');
       _validatePositiveFinite(e.vth, 'vth');
-      if (!e.lambda.isFinite || e.lambda < 0) throw ArgumentError.value(e.lambda, 'lambda', 'Must be finite and non-negative.');
+      if (!e.lambda.isFinite || e.lambda < 0)
+        throw ArgumentError.value(
+          e.lambda,
+          'lambda',
+          'Must be finite and non-negative.',
+        );
     } else if (e is MOSFET) {
       _validatePositiveFinite(e.k, 'k');
       _validateFinite(e.vth, 'vth');
@@ -320,13 +434,17 @@ class Circuit {
       _validateFinite(e.outputHigh, 'outputHigh');
       _validateFinite(e.offsetVoltage, 'offsetVoltage');
       if (e.outputLow >= e.outputHigh) {
-        throw ArgumentError('Operational amplifier outputLow must be below outputHigh.');
+        throw ArgumentError(
+          'Operational amplifier outputLow must be below outputHigh.',
+        );
       }
       if (e.hysteretic) {
         _validateFinite(e.upperThreshold, 'upperThreshold');
         _validateFinite(e.lowerThreshold, 'lowerThreshold');
         if (e.lowerThreshold >= e.upperThreshold) {
-          throw ArgumentError('Schmitt trigger lowerThreshold must be below upperThreshold.');
+          throw ArgumentError(
+            'Schmitt trigger lowerThreshold must be below upperThreshold.',
+          );
         }
       }
     }
@@ -354,7 +472,9 @@ class Circuit {
     }
 
     if (e is NetworkElement) {
-      for (final node in e.nodes) { _validateNode(node); }
+      for (final node in e.nodes) {
+        _validateNode(node);
+      }
     } else if (e is Resistor) {
       _validateNode(e.nodeA);
       _validateNode(e.nodeB);
@@ -362,17 +482,41 @@ class Circuit {
       _validateNode(e.nodeA);
       _validateNode(e.nodeW);
       _validateNode(e.nodeB);
-    } else if (e is VariableResistor || e is NTCThermistor || e is PTCThermistor || e is Photoresistor || e is Varistor || e is CrystalResonator) {
-      if (e is VariableResistor) { _validateNode(e.nodeA); _validateNode(e.nodeB); }
-      else if (e is NTCThermistor) { _validateNode(e.nodeA); _validateNode(e.nodeB); }
-      else if (e is PTCThermistor) { _validateNode(e.nodeA); _validateNode(e.nodeB); }
-      else if (e is Photoresistor) { _validateNode(e.nodeA); _validateNode(e.nodeB); }
-      else if (e is Varistor) { _validateNode(e.nodeA); _validateNode(e.nodeB); }
-      else if (e is CrystalResonator) { _validateNode(e.nodeA); _validateNode(e.nodeB); }
+    } else if (e is VariableResistor ||
+        e is NTCThermistor ||
+        e is PTCThermistor ||
+        e is Photoresistor ||
+        e is Varistor ||
+        e is CrystalResonator) {
+      if (e is VariableResistor) {
+        _validateNode(e.nodeA);
+        _validateNode(e.nodeB);
+      } else if (e is NTCThermistor) {
+        _validateNode(e.nodeA);
+        _validateNode(e.nodeB);
+      } else if (e is PTCThermistor) {
+        _validateNode(e.nodeA);
+        _validateNode(e.nodeB);
+      } else if (e is Photoresistor) {
+        _validateNode(e.nodeA);
+        _validateNode(e.nodeB);
+      } else if (e is Varistor) {
+        _validateNode(e.nodeA);
+        _validateNode(e.nodeB);
+      } else if (e is CrystalResonator) {
+        _validateNode(e.nodeA);
+        _validateNode(e.nodeB);
+      }
     } else if (e is CoupledInductors) {
-      _validateNode(e.nodeA); _validateNode(e.nodeB); _validateNode(e.nodeC); _validateNode(e.nodeD);
+      _validateNode(e.nodeA);
+      _validateNode(e.nodeB);
+      _validateNode(e.nodeC);
+      _validateNode(e.nodeD);
     } else if (e is Transformer) {
-      _validateNode(e.primaryPlus); _validateNode(e.primaryMinus); _validateNode(e.secondaryPlus); _validateNode(e.secondaryMinus);
+      _validateNode(e.primaryPlus);
+      _validateNode(e.primaryMinus);
+      _validateNode(e.secondaryPlus);
+      _validateNode(e.secondaryMinus);
     } else if (e is CurrentSource) {
       _validateNode(e.nodeFrom);
       _validateNode(e.nodeTo);
@@ -417,14 +561,31 @@ class Circuit {
     } else if (e is ZenerDiode) {
       _validateNode(e.anode);
       _validateNode(e.cathode);
-    } else if (e is Photodiode || e is SchottkyDiode || e is TVSDiode || e is TunnelDiode || e is DIAC) {
-      if (e is Photodiode) { _validateNode(e.anode); _validateNode(e.cathode); }
-      else if (e is Diode) { _validateNode(e.anode); _validateNode(e.cathode); }
-      else if (e is ZenerDiode) { _validateNode(e.anode); _validateNode(e.cathode); }
-      else if (e is TunnelDiode) { _validateNode(e.anode); _validateNode(e.cathode); }
-      else if (e is DIAC) { _validateNode(e.terminal1); _validateNode(e.terminal2); }
+    } else if (e is Photodiode ||
+        e is SchottkyDiode ||
+        e is TVSDiode ||
+        e is TunnelDiode ||
+        e is DIAC) {
+      if (e is Photodiode) {
+        _validateNode(e.anode);
+        _validateNode(e.cathode);
+      } else if (e is Diode) {
+        _validateNode(e.anode);
+        _validateNode(e.cathode);
+      } else if (e is ZenerDiode) {
+        _validateNode(e.anode);
+        _validateNode(e.cathode);
+      } else if (e is TunnelDiode) {
+        _validateNode(e.anode);
+        _validateNode(e.cathode);
+      } else if (e is DIAC) {
+        _validateNode(e.terminal1);
+        _validateNode(e.terminal2);
+      }
     } else if (e is TRIAC) {
-      _validateNode(e.mt1); _validateNode(e.mt2); _validateNode(e.gate);
+      _validateNode(e.mt1);
+      _validateNode(e.mt2);
+      _validateNode(e.gate);
     } else if (e is BJT) {
       _validateNode(e.nodeC);
       _validateNode(e.nodeB);
@@ -463,14 +624,140 @@ class Circuit {
     return e;
   }
 
-  VariableResistor addVariableResistor(int a,int b,double maxResistance,double position) { final e=VariableResistor(a,b,maxResistance,position); add(e); return e; }
-  NTCThermistor addNTCThermistor(int a,int b,double r0,double beta,double temperature,{double referenceTemperature=298.15}) { final e=NTCThermistor(a,b,r0,beta,temperature,referenceTemperature:referenceTemperature); add(e); return e; }
-  PTCThermistor addPTCThermistor(int a,int b,double r0,double alpha,double temperature,{double referenceTemperature=298.15}) { final e=PTCThermistor(a,b,r0,alpha,temperature,referenceTemperature:referenceTemperature); add(e); return e; }
-  Photoresistor addPhotoresistor(int a,int b,double referenceResistance,double illuminationLux,{double referenceLux=10.0,double gamma=0.7}) { final e=Photoresistor(a,b,referenceResistance,illuminationLux,referenceLux:referenceLux,gamma:gamma); add(e); return e; }
-  Varistor addVaristor(int a,int b,{double referenceVoltage=100.0,double referenceCurrent=1e-3,double alpha=5.0}) { final e=Varistor(a,b,referenceVoltage:referenceVoltage,referenceCurrent:referenceCurrent,alpha:alpha); add(e); return e; }
-  CrystalResonator addCrystalResonator(int a,int b,{required double motionalResistance,required double motionalInductance,required double motionalCapacitance,double shuntCapacitance=1e-12}) { final e=CrystalResonator(a,b,motionalResistance:motionalResistance,motionalInductance:motionalInductance,motionalCapacitance:motionalCapacitance,shuntCapacitance:shuntCapacitance); add(e); return e; }
-  CoupledInductors addCoupledInductors(int a,int b,int c,int d,double l1,double l2,double coupling) { final e=CoupledInductors(a,b,c,d,l1,l2,coupling); add(e); return e; }
-  Transformer addTransformer(int pPlus,int pMinus,int sPlus,int sMinus,double turnsRatio) { final e=Transformer(pPlus,pMinus,sPlus,sMinus,turnsRatio); add(e); return e; }
+  VariableResistor addVariableResistor(
+    int a,
+    int b,
+    double maxResistance,
+    double position,
+  ) {
+    final e = VariableResistor(a, b, maxResistance, position);
+    add(e);
+    return e;
+  }
+
+  NTCThermistor addNTCThermistor(
+    int a,
+    int b,
+    double r0,
+    double beta,
+    double temperature, {
+    double referenceTemperature = 298.15,
+  }) {
+    final e = NTCThermistor(
+      a,
+      b,
+      r0,
+      beta,
+      temperature,
+      referenceTemperature: referenceTemperature,
+    );
+    add(e);
+    return e;
+  }
+
+  PTCThermistor addPTCThermistor(
+    int a,
+    int b,
+    double r0,
+    double alpha,
+    double temperature, {
+    double referenceTemperature = 298.15,
+  }) {
+    final e = PTCThermistor(
+      a,
+      b,
+      r0,
+      alpha,
+      temperature,
+      referenceTemperature: referenceTemperature,
+    );
+    add(e);
+    return e;
+  }
+
+  Photoresistor addPhotoresistor(
+    int a,
+    int b,
+    double referenceResistance,
+    double illuminationLux, {
+    double referenceLux = 10.0,
+    double gamma = 0.7,
+  }) {
+    final e = Photoresistor(
+      a,
+      b,
+      referenceResistance,
+      illuminationLux,
+      referenceLux: referenceLux,
+      gamma: gamma,
+    );
+    add(e);
+    return e;
+  }
+
+  Varistor addVaristor(
+    int a,
+    int b, {
+    double referenceVoltage = 100.0,
+    double referenceCurrent = 1e-3,
+    double alpha = 5.0,
+  }) {
+    final e = Varistor(
+      a,
+      b,
+      referenceVoltage: referenceVoltage,
+      referenceCurrent: referenceCurrent,
+      alpha: alpha,
+    );
+    add(e);
+    return e;
+  }
+
+  CrystalResonator addCrystalResonator(
+    int a,
+    int b, {
+    required double motionalResistance,
+    required double motionalInductance,
+    required double motionalCapacitance,
+    double shuntCapacitance = 1e-12,
+  }) {
+    final e = CrystalResonator(
+      a,
+      b,
+      motionalResistance: motionalResistance,
+      motionalInductance: motionalInductance,
+      motionalCapacitance: motionalCapacitance,
+      shuntCapacitance: shuntCapacitance,
+    );
+    add(e);
+    return e;
+  }
+
+  CoupledInductors addCoupledInductors(
+    int a,
+    int b,
+    int c,
+    int d,
+    double l1,
+    double l2,
+    double coupling,
+  ) {
+    final e = CoupledInductors(a, b, c, d, l1, l2, coupling);
+    add(e);
+    return e;
+  }
+
+  Transformer addTransformer(
+    int pPlus,
+    int pMinus,
+    int sPlus,
+    int sMinus,
+    double turnsRatio,
+  ) {
+    final e = Transformer(pPlus, pMinus, sPlus, sMinus, turnsRatio);
+    add(e);
+    return e;
+  }
 
   CurrentSource addCurrentSource(int from, int to, double amps) {
     final e = CurrentSource(from, to, amps);
@@ -484,45 +771,264 @@ class Circuit {
     return e;
   }
 
+  WaveformVoltageSource addACVoltageSource(
+    int plus,
+    int minus,
+    double rmsVolts,
+    double frequencyHz, {
+    double phaseRadians = 0.0,
+    double offset = 0.0,
+  }) => _addVoltageWaveform(
+    plus,
+    minus,
+    SourceWaveform.sine,
+    amplitude: rmsVolts * math.sqrt(2.0),
+    frequency: frequencyHz,
+    phaseRadians: phaseRadians,
+    offset: offset,
+  );
 
-  WaveformVoltageSource addACVoltageSource(int plus, int minus, double rmsVolts, double frequencyHz, {double phaseRadians = 0.0, double offset = 0.0}) =>
-      _addVoltageWaveform(plus, minus, SourceWaveform.sine, amplitude: rmsVolts * math.sqrt(2.0), frequency: frequencyHz, phaseRadians: phaseRadians, offset: offset);
+  WaveformCurrentSource addACCurrentSource(
+    int from,
+    int to,
+    double rmsAmps,
+    double frequencyHz, {
+    double phaseRadians = 0.0,
+    double offset = 0.0,
+  }) => _addCurrentWaveform(
+    from,
+    to,
+    SourceWaveform.sine,
+    amplitude: rmsAmps * math.sqrt(2.0),
+    frequency: frequencyHz,
+    phaseRadians: phaseRadians,
+    offset: offset,
+  );
 
-  WaveformCurrentSource addACCurrentSource(int from, int to, double rmsAmps, double frequencyHz, {double phaseRadians = 0.0, double offset = 0.0}) =>
-      _addCurrentWaveform(from, to, SourceWaveform.sine, amplitude: rmsAmps * math.sqrt(2.0), frequency: frequencyHz, phaseRadians: phaseRadians, offset: offset);
+  WaveformVoltageSource addSinusoidalVoltageSource(
+    int plus,
+    int minus,
+    double peakVolts,
+    double frequencyHz, {
+    double phaseRadians = 0.0,
+    double offset = 0.0,
+  }) => _addVoltageWaveform(
+    plus,
+    minus,
+    SourceWaveform.sine,
+    amplitude: peakVolts,
+    frequency: frequencyHz,
+    phaseRadians: phaseRadians,
+    offset: offset,
+  );
 
-  WaveformVoltageSource addSinusoidalVoltageSource(int plus, int minus, double peakVolts, double frequencyHz, {double phaseRadians = 0.0, double offset = 0.0}) =>
-      _addVoltageWaveform(plus, minus, SourceWaveform.sine, amplitude: peakVolts, frequency: frequencyHz, phaseRadians: phaseRadians, offset: offset);
+  WaveformCurrentSource addSinusoidalCurrentSource(
+    int from,
+    int to,
+    double peakAmps,
+    double frequencyHz, {
+    double phaseRadians = 0.0,
+    double offset = 0.0,
+  }) => _addCurrentWaveform(
+    from,
+    to,
+    SourceWaveform.sine,
+    amplitude: peakAmps,
+    frequency: frequencyHz,
+    phaseRadians: phaseRadians,
+    offset: offset,
+  );
 
-  WaveformCurrentSource addSinusoidalCurrentSource(int from, int to, double peakAmps, double frequencyHz, {double phaseRadians = 0.0, double offset = 0.0}) =>
-      _addCurrentWaveform(from, to, SourceWaveform.sine, amplitude: peakAmps, frequency: frequencyHz, phaseRadians: phaseRadians, offset: offset);
+  WaveformVoltageSource addPulseVoltageSource(
+    int plus,
+    int minus, {
+    required double low,
+    required double high,
+    required double period,
+    double delay = 0.0,
+    double riseTime = 0.0,
+    double fallTime = 0.0,
+    required double pulseWidth,
+  }) => _addVoltageWaveform(
+    plus,
+    minus,
+    SourceWaveform.pulse,
+    low: low,
+    high: high,
+    period: period,
+    delay: delay,
+    riseTime: riseTime,
+    fallTime: fallTime,
+    pulseWidth: pulseWidth,
+  );
 
-  WaveformVoltageSource addPulseVoltageSource(int plus, int minus, {required double low, required double high, required double period, double delay = 0.0, double riseTime = 0.0, double fallTime = 0.0, required double pulseWidth}) =>
-      _addVoltageWaveform(plus, minus, SourceWaveform.pulse, low: low, high: high, period: period, delay: delay, riseTime: riseTime, fallTime: fallTime, pulseWidth: pulseWidth);
+  WaveformCurrentSource addPulseCurrentSource(
+    int from,
+    int to, {
+    required double low,
+    required double high,
+    required double period,
+    double delay = 0.0,
+    double riseTime = 0.0,
+    double fallTime = 0.0,
+    required double pulseWidth,
+  }) => _addCurrentWaveform(
+    from,
+    to,
+    SourceWaveform.pulse,
+    low: low,
+    high: high,
+    period: period,
+    delay: delay,
+    riseTime: riseTime,
+    fallTime: fallTime,
+    pulseWidth: pulseWidth,
+  );
 
-  WaveformCurrentSource addPulseCurrentSource(int from, int to, {required double low, required double high, required double period, double delay = 0.0, double riseTime = 0.0, double fallTime = 0.0, required double pulseWidth}) =>
-      _addCurrentWaveform(from, to, SourceWaveform.pulse, low: low, high: high, period: period, delay: delay, riseTime: riseTime, fallTime: fallTime, pulseWidth: pulseWidth);
+  WaveformVoltageSource addSquareWaveVoltageSource(
+    int plus,
+    int minus,
+    double amplitude,
+    double frequencyHz, {
+    double offset = 0.0,
+    double dutyCycle = 0.5,
+    double phaseRadians = 0.0,
+  }) => _addVoltageWaveform(
+    plus,
+    minus,
+    SourceWaveform.square,
+    amplitude: amplitude,
+    frequency: frequencyHz,
+    offset: offset,
+    dutyCycle: dutyCycle,
+    phaseRadians: phaseRadians,
+  );
 
-  WaveformVoltageSource addSquareWaveVoltageSource(int plus, int minus, double amplitude, double frequencyHz, {double offset = 0.0, double dutyCycle = 0.5, double phaseRadians = 0.0}) =>
-      _addVoltageWaveform(plus, minus, SourceWaveform.square, amplitude: amplitude, frequency: frequencyHz, offset: offset, dutyCycle: dutyCycle, phaseRadians: phaseRadians);
+  WaveformCurrentSource addSquareWaveCurrentSource(
+    int from,
+    int to,
+    double amplitude,
+    double frequencyHz, {
+    double offset = 0.0,
+    double dutyCycle = 0.5,
+    double phaseRadians = 0.0,
+  }) => _addCurrentWaveform(
+    from,
+    to,
+    SourceWaveform.square,
+    amplitude: amplitude,
+    frequency: frequencyHz,
+    offset: offset,
+    dutyCycle: dutyCycle,
+    phaseRadians: phaseRadians,
+  );
 
-  WaveformCurrentSource addSquareWaveCurrentSource(int from, int to, double amplitude, double frequencyHz, {double offset = 0.0, double dutyCycle = 0.5, double phaseRadians = 0.0}) =>
-      _addCurrentWaveform(from, to, SourceWaveform.square, amplitude: amplitude, frequency: frequencyHz, offset: offset, dutyCycle: dutyCycle, phaseRadians: phaseRadians);
+  WaveformVoltageSource addTriangleWaveSource(
+    int plus,
+    int minus,
+    double amplitude,
+    double frequencyHz, {
+    double offset = 0.0,
+    double phaseRadians = 0.0,
+  }) => _addVoltageWaveform(
+    plus,
+    minus,
+    SourceWaveform.triangle,
+    amplitude: amplitude,
+    frequency: frequencyHz,
+    offset: offset,
+    phaseRadians: phaseRadians,
+  );
 
-  WaveformVoltageSource addTriangleWaveSource(int plus, int minus, double amplitude, double frequencyHz, {double offset = 0.0, double phaseRadians = 0.0}) =>
-      _addVoltageWaveform(plus, minus, SourceWaveform.triangle, amplitude: amplitude, frequency: frequencyHz, offset: offset, phaseRadians: phaseRadians);
+  WaveformVoltageSource addSawtoothWaveSource(
+    int plus,
+    int minus,
+    double amplitude,
+    double frequencyHz, {
+    double offset = 0.0,
+    double phaseRadians = 0.0,
+  }) => _addVoltageWaveform(
+    plus,
+    minus,
+    SourceWaveform.sawtooth,
+    amplitude: amplitude,
+    frequency: frequencyHz,
+    offset: offset,
+    phaseRadians: phaseRadians,
+  );
 
-  WaveformVoltageSource addSawtoothWaveSource(int plus, int minus, double amplitude, double frequencyHz, {double offset = 0.0, double phaseRadians = 0.0}) =>
-      _addVoltageWaveform(plus, minus, SourceWaveform.sawtooth, amplitude: amplitude, frequency: frequencyHz, offset: offset, phaseRadians: phaseRadians);
-
-  WaveformVoltageSource _addVoltageWaveform(int plus, int minus, SourceWaveform waveform, {double amplitude = 1.0, double frequency = 1.0, double offset = 0.0, double phaseRadians = 0.0, double dutyCycle = 0.5, double low = 0.0, double high = 1.0, double delay = 0.0, double riseTime = 0.0, double fallTime = 0.0, double pulseWidth = 0.5, double period = 1.0}) {
-    final e = WaveformVoltageSource(nodePlus: plus, nodeMinus: minus, waveform: waveform, amplitude: amplitude, frequency: frequency, offset: offset, phaseRadians: phaseRadians, dutyCycle: dutyCycle, low: low, high: high, delay: delay, riseTime: riseTime, fallTime: fallTime, pulseWidth: pulseWidth, period: period);
+  WaveformVoltageSource _addVoltageWaveform(
+    int plus,
+    int minus,
+    SourceWaveform waveform, {
+    double amplitude = 1.0,
+    double frequency = 1.0,
+    double offset = 0.0,
+    double phaseRadians = 0.0,
+    double dutyCycle = 0.5,
+    double low = 0.0,
+    double high = 1.0,
+    double delay = 0.0,
+    double riseTime = 0.0,
+    double fallTime = 0.0,
+    double pulseWidth = 0.5,
+    double period = 1.0,
+  }) {
+    final e = WaveformVoltageSource(
+      nodePlus: plus,
+      nodeMinus: minus,
+      waveform: waveform,
+      amplitude: amplitude,
+      frequency: frequency,
+      offset: offset,
+      phaseRadians: phaseRadians,
+      dutyCycle: dutyCycle,
+      low: low,
+      high: high,
+      delay: delay,
+      riseTime: riseTime,
+      fallTime: fallTime,
+      pulseWidth: pulseWidth,
+      period: period,
+    );
     add(e);
     return e;
   }
 
-  WaveformCurrentSource _addCurrentWaveform(int from, int to, SourceWaveform waveform, {double amplitude = 1.0, double frequency = 1.0, double offset = 0.0, double phaseRadians = 0.0, double dutyCycle = 0.5, double low = 0.0, double high = 1.0, double delay = 0.0, double riseTime = 0.0, double fallTime = 0.0, double pulseWidth = 0.5, double period = 1.0}) {
-    final e = WaveformCurrentSource(nodeFrom: from, nodeTo: to, waveform: waveform, amplitude: amplitude, frequency: frequency, offset: offset, phaseRadians: phaseRadians, dutyCycle: dutyCycle, low: low, high: high, delay: delay, riseTime: riseTime, fallTime: fallTime, pulseWidth: pulseWidth, period: period);
+  WaveformCurrentSource _addCurrentWaveform(
+    int from,
+    int to,
+    SourceWaveform waveform, {
+    double amplitude = 1.0,
+    double frequency = 1.0,
+    double offset = 0.0,
+    double phaseRadians = 0.0,
+    double dutyCycle = 0.5,
+    double low = 0.0,
+    double high = 1.0,
+    double delay = 0.0,
+    double riseTime = 0.0,
+    double fallTime = 0.0,
+    double pulseWidth = 0.5,
+    double period = 1.0,
+  }) {
+    final e = WaveformCurrentSource(
+      nodeFrom: from,
+      nodeTo: to,
+      waveform: waveform,
+      amplitude: amplitude,
+      frequency: frequency,
+      offset: offset,
+      phaseRadians: phaseRadians,
+      dutyCycle: dutyCycle,
+      low: low,
+      high: high,
+      delay: delay,
+      riseTime: riseTime,
+      fallTime: fallTime,
+      pulseWidth: pulseWidth,
+      period: period,
+    );
     add(e);
     return e;
   }
@@ -568,7 +1074,10 @@ class Circuit {
     return e;
   }
 
-  IdealOpAmp addIdealOpAmp(int nonInverting, int inverting, int output, {
+  IdealOpAmp addIdealOpAmp(
+    int nonInverting,
+    int inverting,
+    int output, {
     double openLoopGain = 1e6,
     double inputResistance = 1e12,
     double outputResistance = 1e-3,
@@ -576,14 +1085,25 @@ class Circuit {
     double outputHigh = 15.0,
     double offsetVoltage = 0.0,
   }) {
-    final e = IdealOpAmp(nonInverting, inverting, output,
-      openLoopGain: openLoopGain, inputResistance: inputResistance,
-      outputResistance: outputResistance, outputLow: outputLow,
-      outputHigh: outputHigh, offsetVoltage: offsetVoltage);
-    add(e); return e;
+    final e = IdealOpAmp(
+      nonInverting,
+      inverting,
+      output,
+      openLoopGain: openLoopGain,
+      inputResistance: inputResistance,
+      outputResistance: outputResistance,
+      outputLow: outputLow,
+      outputHigh: outputHigh,
+      offsetVoltage: offsetVoltage,
+    );
+    add(e);
+    return e;
   }
 
-  NonIdealOpAmp addNonIdealOpAmp(int nonInverting, int inverting, int output, {
+  NonIdealOpAmp addNonIdealOpAmp(
+    int nonInverting,
+    int inverting,
+    int output, {
     double openLoopGain = 100000.0,
     double inputResistance = 2e6,
     double outputResistance = 75.0,
@@ -591,94 +1111,197 @@ class Circuit {
     double outputHigh = 12.0,
     double offsetVoltage = 0.0,
   }) {
-    final e = NonIdealOpAmp(nonInverting, inverting, output,
-      openLoopGain: openLoopGain, inputResistance: inputResistance,
-      outputResistance: outputResistance, outputLow: outputLow,
-      outputHigh: outputHigh, offsetVoltage: offsetVoltage);
-    add(e); return e;
+    final e = NonIdealOpAmp(
+      nonInverting,
+      inverting,
+      output,
+      openLoopGain: openLoopGain,
+      inputResistance: inputResistance,
+      outputResistance: outputResistance,
+      outputLow: outputLow,
+      outputHigh: outputHigh,
+      offsetVoltage: offsetVoltage,
+    );
+    add(e);
+    return e;
   }
 
-  LM741 addLM741(int nonInverting, int inverting, int output, {
-    double openLoopGain = 200000.0, double inputResistance = 2e6,
-    double outputResistance = 75.0, double outputLow = -13.0,
-    double outputHigh = 13.0, double offsetVoltage = 0.0,
+  LM741 addLM741(
+    int nonInverting,
+    int inverting,
+    int output, {
+    double openLoopGain = 200000.0,
+    double inputResistance = 2e6,
+    double outputResistance = 75.0,
+    double outputLow = -13.0,
+    double outputHigh = 13.0,
+    double offsetVoltage = 0.0,
   }) {
-    final e = LM741(nonInverting, inverting, output,
-      openLoopGain: openLoopGain, inputResistance: inputResistance,
-      outputResistance: outputResistance, outputLow: outputLow,
-      outputHigh: outputHigh, offsetVoltage: offsetVoltage);
-    add(e); return e;
+    final e = LM741(
+      nonInverting,
+      inverting,
+      output,
+      openLoopGain: openLoopGain,
+      inputResistance: inputResistance,
+      outputResistance: outputResistance,
+      outputLow: outputLow,
+      outputHigh: outputHigh,
+      offsetVoltage: offsetVoltage,
+    );
+    add(e);
+    return e;
   }
 
-  LM358 addLM358(int nonInverting, int inverting, int output, {
-    double openLoopGain = 100000.0, double inputResistance = 2e6,
-    double outputResistance = 50.0, double outputLow = 0.0,
-    double outputHigh = 28.0, double offsetVoltage = 0.0,
+  LM358 addLM358(
+    int nonInverting,
+    int inverting,
+    int output, {
+    double openLoopGain = 100000.0,
+    double inputResistance = 2e6,
+    double outputResistance = 50.0,
+    double outputLow = 0.0,
+    double outputHigh = 28.0,
+    double offsetVoltage = 0.0,
   }) {
-    final e = LM358(nonInverting, inverting, output,
-      openLoopGain: openLoopGain, inputResistance: inputResistance,
-      outputResistance: outputResistance, outputLow: outputLow,
-      outputHigh: outputHigh, offsetVoltage: offsetVoltage);
-    add(e); return e;
+    final e = LM358(
+      nonInverting,
+      inverting,
+      output,
+      openLoopGain: openLoopGain,
+      inputResistance: inputResistance,
+      outputResistance: outputResistance,
+      outputLow: outputLow,
+      outputHigh: outputHigh,
+      offsetVoltage: offsetVoltage,
+    );
+    add(e);
+    return e;
   }
 
-  TL081 addTL081(int nonInverting, int inverting, int output, {
-    double openLoopGain = 200000.0, double inputResistance = 1e12,
-    double outputResistance = 100.0, double outputLow = -13.5,
-    double outputHigh = 13.5, double offsetVoltage = 0.0,
+  TL081 addTL081(
+    int nonInverting,
+    int inverting,
+    int output, {
+    double openLoopGain = 200000.0,
+    double inputResistance = 1e12,
+    double outputResistance = 100.0,
+    double outputLow = -13.5,
+    double outputHigh = 13.5,
+    double offsetVoltage = 0.0,
   }) {
-    final e = TL081(nonInverting, inverting, output,
-      openLoopGain: openLoopGain, inputResistance: inputResistance,
-      outputResistance: outputResistance, outputLow: outputLow,
-      outputHigh: outputHigh, offsetVoltage: offsetVoltage);
-    add(e); return e;
+    final e = TL081(
+      nonInverting,
+      inverting,
+      output,
+      openLoopGain: openLoopGain,
+      inputResistance: inputResistance,
+      outputResistance: outputResistance,
+      outputLow: outputLow,
+      outputHigh: outputHigh,
+      offsetVoltage: offsetVoltage,
+    );
+    add(e);
+    return e;
   }
 
-  RailToRailOpAmp addRailToRailOpAmp(int nonInverting, int inverting, int output, {
-    double openLoopGain = 100000.0, double inputResistance = 10e6,
-    double outputResistance = 20.0, double outputLow = 0.0,
-    double outputHigh = 5.0, double offsetVoltage = 0.0,
+  RailToRailOpAmp addRailToRailOpAmp(
+    int nonInverting,
+    int inverting,
+    int output, {
+    double openLoopGain = 100000.0,
+    double inputResistance = 10e6,
+    double outputResistance = 20.0,
+    double outputLow = 0.0,
+    double outputHigh = 5.0,
+    double offsetVoltage = 0.0,
   }) {
-    final e = RailToRailOpAmp(nonInverting, inverting, output,
-      openLoopGain: openLoopGain, inputResistance: inputResistance,
-      outputResistance: outputResistance, outputLow: outputLow,
-      outputHigh: outputHigh, offsetVoltage: offsetVoltage);
-    add(e); return e;
+    final e = RailToRailOpAmp(
+      nonInverting,
+      inverting,
+      output,
+      openLoopGain: openLoopGain,
+      inputResistance: inputResistance,
+      outputResistance: outputResistance,
+      outputLow: outputLow,
+      outputHigh: outputHigh,
+      offsetVoltage: offsetVoltage,
+    );
+    add(e);
+    return e;
   }
 
-  GeneralPurposeComparator addComparator(int nonInverting, int inverting, int output, {
-    double openLoopGain = 1e6, double inputResistance = 1e9,
-    double outputResistance = 50.0, double outputLow = 0.0,
-    double outputHigh = 5.0, double offsetVoltage = 0.0,
+  GeneralPurposeComparator addComparator(
+    int nonInverting,
+    int inverting,
+    int output, {
+    double openLoopGain = 1e6,
+    double inputResistance = 1e9,
+    double outputResistance = 50.0,
+    double outputLow = 0.0,
+    double outputHigh = 5.0,
+    double offsetVoltage = 0.0,
   }) {
-    final e = GeneralPurposeComparator(nonInverting, inverting, output,
-      openLoopGain: openLoopGain, inputResistance: inputResistance,
-      outputResistance: outputResistance, outputLow: outputLow,
-      outputHigh: outputHigh, offsetVoltage: offsetVoltage);
-    add(e); return e;
+    final e = GeneralPurposeComparator(
+      nonInverting,
+      inverting,
+      output,
+      openLoopGain: openLoopGain,
+      inputResistance: inputResistance,
+      outputResistance: outputResistance,
+      outputLow: outputLow,
+      outputHigh: outputHigh,
+      offsetVoltage: offsetVoltage,
+    );
+    add(e);
+    return e;
   }
 
   GeneralPurposeComparator addGeneralPurposeComparator(
-    int nonInverting, int inverting, int output, {
-    double openLoopGain = 1e6, double inputResistance = 1e9,
-    double outputResistance = 50.0, double outputLow = 0.0,
-    double outputHigh = 5.0, double offsetVoltage = 0.0,
+    int nonInverting,
+    int inverting,
+    int output, {
+    double openLoopGain = 1e6,
+    double inputResistance = 1e9,
+    double outputResistance = 50.0,
+    double outputLow = 0.0,
+    double outputHigh = 5.0,
+    double offsetVoltage = 0.0,
   }) => addComparator(
-    nonInverting, inverting, output,
-    openLoopGain: openLoopGain, inputResistance: inputResistance,
-    outputResistance: outputResistance, outputLow: outputLow,
-    outputHigh: outputHigh, offsetVoltage: offsetVoltage);
+    nonInverting,
+    inverting,
+    output,
+    openLoopGain: openLoopGain,
+    inputResistance: inputResistance,
+    outputResistance: outputResistance,
+    outputLow: outputLow,
+    outputHigh: outputHigh,
+    offsetVoltage: offsetVoltage,
+  );
 
-  SchmittTrigger addSchmittTrigger(int nonInverting, int inverting, int output, {
-    double upperThreshold = 0.1, double lowerThreshold = -0.1,
-    double inputResistance = 1e9, double outputResistance = 50.0,
-    double outputLow = 0.0, double outputHigh = 5.0,
+  SchmittTrigger addSchmittTrigger(
+    int nonInverting,
+    int inverting,
+    int output, {
+    double upperThreshold = 0.1,
+    double lowerThreshold = -0.1,
+    double inputResistance = 1e9,
+    double outputResistance = 50.0,
+    double outputLow = 0.0,
+    double outputHigh = 5.0,
   }) {
-    final e = SchmittTrigger(nonInverting, inverting, output,
-      upperThreshold: upperThreshold, lowerThreshold: lowerThreshold,
-      inputResistance: inputResistance, outputResistance: outputResistance,
-      outputLow: outputLow, outputHigh: outputHigh);
-    add(e); return e;
+    final e = SchmittTrigger(
+      nonInverting,
+      inverting,
+      output,
+      upperThreshold: upperThreshold,
+      lowerThreshold: lowerThreshold,
+      inputResistance: inputResistance,
+      outputResistance: outputResistance,
+      outputLow: outputLow,
+      outputHigh: outputHigh,
+    );
+    add(e);
+    return e;
   }
 
   Capacitor addCapacitor(
@@ -725,23 +1348,77 @@ class Circuit {
     return e;
   }
 
-  SchottkyDiode addSchottkyDiode(int a,int c,{double Is=2e-8,double n=1.05}) {
-    final e=SchottkyDiode(a,c,Is:Is,n:n); add(e); return e;
+  SchottkyDiode addSchottkyDiode(
+    int a,
+    int c, {
+    double Is = 2e-8,
+    double n = 1.05,
+  }) {
+    final e = SchottkyDiode(a, c, Is: Is, n: n);
+    add(e);
+    return e;
   }
-  Photodiode addPhotodiode(int a,int c,{double Is=1e-14,double n=1.0,double photocurrent=1e-6}) {
-    final e=Photodiode(a,c,Is:Is,n:n,photocurrent:photocurrent); add(e); return e;
+
+  Photodiode addPhotodiode(
+    int a,
+    int c, {
+    double Is = 1e-14,
+    double n = 1.0,
+    double photocurrent = 1e-6,
+  }) {
+    final e = Photodiode(a, c, Is: Is, n: n, photocurrent: photocurrent);
+    add(e);
+    return e;
   }
-  TVSDiode addTVSDiode(int a,int c,{required double breakdownVoltage}) {
-    final e=TVSDiode(a,c,breakdownVoltage:breakdownVoltage); add(e); return e;
+
+  TVSDiode addTVSDiode(int a, int c, {required double breakdownVoltage}) {
+    final e = TVSDiode(a, c, breakdownVoltage: breakdownVoltage);
+    add(e);
+    return e;
   }
-  TunnelDiode addTunnelDiode(int a,int c,{double peakCurrent=5e-3,double peakVoltage=0.1,double valleyConductance=1e-3}) {
-    final e=TunnelDiode(a,c,peakCurrent:peakCurrent,peakVoltage:peakVoltage,valleyConductance:valleyConductance); add(e); return e;
+
+  TunnelDiode addTunnelDiode(
+    int a,
+    int c, {
+    double peakCurrent = 5e-3,
+    double peakVoltage = 0.1,
+    double valleyConductance = 1e-3,
+  }) {
+    final e = TunnelDiode(
+      a,
+      c,
+      peakCurrent: peakCurrent,
+      peakVoltage: peakVoltage,
+      valleyConductance: valleyConductance,
+    );
+    add(e);
+    return e;
   }
-  DIAC addDIAC(int a,int c,{double breakoverVoltage=30.0}) {
-    final e=DIAC(a,c,breakoverVoltage:breakoverVoltage); add(e); return e;
+
+  DIAC addDIAC(int a, int c, {double breakoverVoltage = 30.0}) {
+    final e = DIAC(a, c, breakoverVoltage: breakoverVoltage);
+    add(e);
+    return e;
   }
-  TRIAC addTRIAC(int mt1,int mt2,int gate,{double onConductance=10.0,double offConductance=1e-8,double gateTriggerVoltage=0.7}) {
-    final e=TRIAC(mt1,mt2,gate,onConductance:onConductance,offConductance:offConductance,gateTriggerVoltage:gateTriggerVoltage); add(e); return e;
+
+  TRIAC addTRIAC(
+    int mt1,
+    int mt2,
+    int gate, {
+    double onConductance = 10.0,
+    double offConductance = 1e-8,
+    double gateTriggerVoltage = 0.7,
+  }) {
+    final e = TRIAC(
+      mt1,
+      mt2,
+      gate,
+      onConductance: onConductance,
+      offConductance: offConductance,
+      gateTriggerVoltage: gateTriggerVoltage,
+    );
+    add(e);
+    return e;
   }
 
   BJT addBJT(
@@ -788,32 +1465,105 @@ class Circuit {
     return e;
   }
 
-  JFET addJFET(int drain, int gate, int source, {required double idss, required double pinchOffVoltage, bool isPchannel = false, double lambda = 0.0}) {
-    final e = JFET(drain, gate, source, idss: idss, pinchOffVoltage: pinchOffVoltage, isPchannel: isPchannel, lambda: lambda);
+  JFET addJFET(
+    int drain,
+    int gate,
+    int source, {
+    required double idss,
+    required double pinchOffVoltage,
+    bool isPchannel = false,
+    double lambda = 0.0,
+  }) {
+    final e = JFET(
+      drain,
+      gate,
+      source,
+      idss: idss,
+      pinchOffVoltage: pinchOffVoltage,
+      isPchannel: isPchannel,
+      lambda: lambda,
+    );
     add(e);
     return e;
   }
 
-  IGBT addIGBT(int collector, int gate, int emitter, {required double k, required double vth, double lambda = 0.0}) {
+  IGBT addIGBT(
+    int collector,
+    int gate,
+    int emitter, {
+    required double k,
+    required double vth,
+    double lambda = 0.0,
+  }) {
     final e = IGBT(collector, gate, emitter, k: k, vth: vth, lambda: lambda);
     add(e);
     return e;
   }
 
-  Phototransistor addPhototransistor(int collector, int base, int emitter, {double Is = 1e-14, double BF = 100.0, double BR = 4.0, bool isPnp = false, double photocurrent = 1e-6}) {
-    final e = Phototransistor(collector, base, emitter, Is: Is, BF: BF, BR: BR, isPnp: isPnp, photocurrent: photocurrent);
+  Phototransistor addPhototransistor(
+    int collector,
+    int base,
+    int emitter, {
+    double Is = 1e-14,
+    double BF = 100.0,
+    double BR = 4.0,
+    bool isPnp = false,
+    double photocurrent = 1e-6,
+  }) {
+    final e = Phototransistor(
+      collector,
+      base,
+      emitter,
+      Is: Is,
+      BF: BF,
+      BR: BR,
+      isPnp: isPnp,
+      photocurrent: photocurrent,
+    );
     add(e);
     return e;
   }
 
-  DepletionModeMOSFET addDepletionModeMOSFET(int drain, int gate, int source, {required double k, required double thresholdMagnitude, double lambda = 0.0, bool isPmos = false}) {
-    final e = DepletionModeMOSFET(drain, gate, source, k: k, thresholdMagnitude: thresholdMagnitude, lambda: lambda, isPmos: isPmos);
+  DepletionModeMOSFET addDepletionModeMOSFET(
+    int drain,
+    int gate,
+    int source, {
+    required double k,
+    required double thresholdMagnitude,
+    double lambda = 0.0,
+    bool isPmos = false,
+  }) {
+    final e = DepletionModeMOSFET(
+      drain,
+      gate,
+      source,
+      k: k,
+      thresholdMagnitude: thresholdMagnitude,
+      lambda: lambda,
+      isPmos: isPmos,
+    );
     add(e);
     return e;
   }
 
-  EnhancementModeMOSFET addEnhancementModeMOSFET(int drain, int gate, int source, {required double k, required double thresholdMagnitude, double lambda = 0.0, bool isPmos = false}) {
-    final e = EnhancementModeMOSFET(drain, gate, source, k: k, thresholdMagnitude: thresholdMagnitude, lambda: lambda, isPmos: isPmos);
+  EnhancementModeMOSFET addEnhancementModeMOSFET(
+    int drain,
+    int gate,
+    int source, {
+    required double k,
+    required double thresholdMagnitude,
+    double lambda = 0.0,
+    bool isPmos = false,
+  }) {
+    final e = EnhancementModeMOSFET(
+      drain,
+      gate,
+      source,
+      k: k,
+      thresholdMagnitude: thresholdMagnitude,
+      lambda: lambda,
+      isPmos: isPmos,
+    );
     add(e);
     return e;
   }
@@ -1039,6 +1789,9 @@ class Circuit {
       _setOpAmpGainScale(1.0);
     }
 
+    for (final opAmp in elements.whereType<OperationalAmplifier>()) {
+      opAmp.commitState(guess);
+    }
     _lastSolution = guess;
     return guess;
   }
@@ -1066,9 +1819,7 @@ class Circuit {
     Solution? guess = _lastSolution;
 
     if (hasNonlinearElements) {
-      final gainScales = guess == null
-          ? _opAmpGainContinuationScales()
-          : [1.0];
+      final gainScales = guess == null ? _opAmpGainContinuationScales() : [1.0];
 
       try {
         for (final gainScale in gainScales) {
@@ -1154,6 +1905,9 @@ class Circuit {
       }
     }
 
+    for (final opAmp in elements.whereType<OperationalAmplifier>()) {
+      opAmp.commitState(s);
+    }
     _simulationTime = nextTime;
     _lastSolution = s;
     return s;

@@ -16,7 +16,8 @@ class _SimOutputPanelState extends State<SimOutputPanel> {
   static const _phosphor = Color(0xFF46F0A0);
 
   bool _expanded = true;
-  int _scopeNode = 1; // node index shown on the scope
+  int _scopeNode =
+      1; // raw solver node ID for the selected logical monitor node
 
   String _fmt(double v, String unit) {
     final a = v.abs();
@@ -34,6 +35,10 @@ class _SimOutputPanelState extends State<SimOutputPanel> {
       builder: (context, _) {
         final sim = widget.sim;
         final snap = sim.snapshot;
+        final monitorNodeIds = sim.monitorNodeIds;
+        final selectedScopeNode = monitorNodeIds.contains(_scopeNode)
+            ? _scopeNode
+            : (monitorNodeIds.isNotEmpty ? monitorNodeIds.first : 0);
 
         return Container(
           decoration: BoxDecoration(
@@ -51,14 +56,20 @@ class _SimOutputPanelState extends State<SimOutputPanel> {
                 onTap: () => setState(() => _expanded = !_expanded),
                 child: Row(
                   children: [
-                    const Text('Output',
-                        style: TextStyle(
-                            color: _text,
-                            fontWeight: FontWeight.w700,
-                            fontSize: 13)),
+                    const Text(
+                      'Output',
+                      style: TextStyle(
+                        color: _text,
+                        fontWeight: FontWeight.w700,
+                        fontSize: 13,
+                      ),
+                    ),
                     const Spacer(),
-                    Icon(_expanded ? Icons.expand_less : Icons.expand_more,
-                        color: _dim, size: 20),
+                    Icon(
+                      _expanded ? Icons.expand_less : Icons.expand_more,
+                      color: _dim,
+                      size: 20,
+                    ),
                   ],
                 ),
               ),
@@ -69,70 +80,110 @@ class _SimOutputPanelState extends State<SimOutputPanel> {
                 // Problems first
                 if (sim.errors.isNotEmpty)
                   for (final e in sim.errors)
-                    Text(e,
-                        style: const TextStyle(
-                            color: Color(0xFFFFB454), fontSize: 12)),
-                if (sim.engineError != null)
-                  Text(sim.engineError!,
+                    Text(
+                      e,
                       style: const TextStyle(
-                          color: Color(0xFFFF6B6B), fontSize: 12)),
+                        color: Color(0xFFFFB454),
+                        fontSize: 12,
+                      ),
+                    ),
+                if (sim.engineError != null)
+                  Text(
+                    sim.engineError!,
+                    style: const TextStyle(
+                      color: Color(0xFFFF6B6B),
+                      fontSize: 12,
+                    ),
+                  ),
 
                 if (sim.errors.isEmpty && snap == null)
-                  const Text('Press Run to start the simulation.',
-                      style: TextStyle(color: _dim, fontSize: 12)),
+                  const Text(
+                    'Press Run to start the simulation.',
+                    style: TextStyle(color: _dim, fontSize: 12),
+                  ),
 
                 if (snap != null) ...[
                   // Scope
-                  Row(
-                    children: [
-                      const Text('Scope  ',
-                          style: TextStyle(color: _dim, fontSize: 12)),
-                      DropdownButton<int>(
-                        value: _scopeNode.clamp(1, snap.nodeVoltages.length),
-                        dropdownColor: const Color(0xFF1A1F29),
-                        isDense: true,
-                        underline: const SizedBox.shrink(),
-                        style: const TextStyle(color: _phosphor, fontSize: 12),
-                        items: [
-                          for (var n = 1; n <= snap.nodeVoltages.length; n++)
-                            DropdownMenuItem(value: n, child: Text('N$n')),
-                        ],
-                        onChanged: (n) => setState(() => _scopeNode = n ?? 1),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 4),
-                  SizedBox(
-                    height: 90,
-                    width: double.infinity,
-                    child: CustomPaint(
-                      painter: _ScopePainter(
-                        sim.scope[_scopeNode] ?? const [],
+                  if (monitorNodeIds.isNotEmpty) ...[
+                    Row(
+                      children: [
+                        const Text(
+                          'Scope  ',
+                          style: TextStyle(color: _dim, fontSize: 12),
+                        ),
+                        DropdownButton<int>(
+                          value: selectedScopeNode,
+                          dropdownColor: const Color(0xFF1A1F29),
+                          isDense: true,
+                          underline: const SizedBox.shrink(),
+                          style: const TextStyle(
+                            color: _phosphor,
+                            fontSize: 12,
+                          ),
+                          items: [
+                            for (var i = 0; i < monitorNodeIds.length; i++)
+                              DropdownMenuItem(
+                                value: monitorNodeIds[i],
+                                child: Text('N${i + 1}'),
+                              ),
+                          ],
+                          onChanged: (node) {
+                            if (node != null) setState(() => _scopeNode = node);
+                          },
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    SizedBox(
+                      height: 90,
+                      width: double.infinity,
+                      child: CustomPaint(
+                        painter: _ScopePainter(
+                          sim.scope[selectedScopeNode] ?? const [],
+                        ),
                       ),
                     ),
-                  ),
-                  const SizedBox(height: 8),
+                    const SizedBox(height: 8),
+                  ],
 
-                  // Node voltages
-                  const Text('Node voltages',
-                      style: TextStyle(color: _dim, fontSize: 11)),
-                  for (var i = 0; i < snap.nodeVoltages.length; i++)
-                    Text('N${i + 1}  ${_fmt(snap.nodeVoltages[i], 'V')}',
-                        style: const TextStyle(
-                            color: _text,
-                            fontSize: 12,
-                            fontFamily: 'monospace')),
+                  // Logical node voltages: wire endpoints are grouped so the
+                  // monitor does not expose the solver's internal wire nodes.
+                  const Text(
+                    'Node voltages',
+                    style: TextStyle(color: _dim, fontSize: 11),
+                  ),
+                  if (monitorNodeIds.isEmpty)
+                    const Text(
+                      'No measurable nodes.',
+                      style: TextStyle(color: _dim, fontSize: 12),
+                    ),
+                  for (var i = 0; i < monitorNodeIds.length; i++)
+                    Text(
+                      'N${i + 1}  ${_fmt(sim.voltageAtNodeId(monitorNodeIds[i]) ?? 0.0, 'V')}',
+                      style: const TextStyle(
+                        color: _text,
+                        fontSize: 12,
+                        fontFamily: 'monospace',
+                      ),
+                    ),
                   const SizedBox(height: 6),
 
-                  // Component currents
-                  const Text('Currents',
-                      style: TextStyle(color: _dim, fontSize: 11)),
+                  // Internal wire branches stay available to the canvas and
+                  // selected-wire panel, but are hidden from this component list.
+                  const Text(
+                    'Currents',
+                    style: TextStyle(color: _dim, fontSize: 11),
+                  ),
                   for (final e in snap.componentCurrents.entries)
-                    Text('${e.key}  ${_fmt(e.value, 'A')}',
+                    if (!e.key.startsWith('__WIRE_'))
+                      Text(
+                        '${e.key}  ${_fmt(e.value, 'A')}',
                         style: const TextStyle(
-                            color: _text,
-                            fontSize: 12,
-                            fontFamily: 'monospace')),
+                          color: _text,
+                          fontSize: 12,
+                          fontFamily: 'monospace',
+                        ),
+                      ),
                 ],
               ],
             ],
