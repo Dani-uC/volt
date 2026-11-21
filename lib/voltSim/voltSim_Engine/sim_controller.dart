@@ -220,12 +220,83 @@ class SimController extends ChangeNotifier {
   }
 
   /// Current at a particular canvas pin.
+  ///
+  /// Terminal currents use the solver convention: positive current enters
+  /// the component at that terminal.
   double? currentAtPin(PinRef ref) {
     final label = _labelByComponentId[ref.componentId];
 
     if (label == null) return null;
 
     return terminalCurrent(label, ref.pinIndex);
+  }
+
+  /// Primary current through a placed component.
+  ///
+  /// The engine's primary component current follows the component's defined
+  /// terminal/branch orientation. For multi-terminal parts, use
+  /// [currentAtPin] when a specific terminal current is required.
+  double? currentThroughComponent(PlacedComponent component) {
+    if (component.def.isGround || component.def.engineType == null) {
+      return null;
+    }
+
+    final label = _labelByComponentId[component.id] ?? component.label;
+    return currentThrough(label);
+  }
+
+  /// Current through the wire's explicit 1 mΩ netlist branch.
+  ///
+  /// Wire branches are labelled `__WIRE_<wireId>` by buildNetlist. Reading
+  /// that branch directly avoids estimating wire current from a component
+  /// terminal (which can be ambiguous for multi-terminal components).
+  ///
+  /// The solver's branch-current sign follows the wire element's node order,
+  /// which is the same order used when the wire branch is built.
+  double? currentThroughWire(String wireId) {
+    return snapshot?.componentCurrents['__WIRE_$wireId'];
+  }
+
+  /// Voltage from pin 0 to pin 1 of a placed component.
+  ///
+  /// This is the conventional two-terminal voltage V(pin 0) - V(pin 1).
+  /// Components with fewer than two pins (such as ground) have no voltage
+  /// across them and return null.
+  double? voltageAcrossComponent(PlacedComponent component) {
+    if (component.def.pins.length < 2) return null;
+
+    final first = voltageAtPin(PinRef(component.id, 0));
+    final second = voltageAtPin(PinRef(component.id, 1));
+    if (first == null || second == null) return null;
+
+    return first - second;
+  }
+
+  /// Logical circuit node IDs available for monitoring.
+  ///
+  /// Node 0 is ground and is intentionally omitted from the selectable list.
+  /// The netlist already merges pins connected by wires, so this list does
+  /// not expose individual wire segments or implementation-only pin nodes.
+  List<int> get monitorNodeIds {
+    final nodes = _net?.pinNode.values.toSet();
+    if (nodes == null || nodes.isEmpty) return const <int>[];
+
+    final result = nodes.where((node) => node > 0).toList()..sort();
+    return List<int>.unmodifiable(result);
+  }
+
+  /// Voltage at a logical node ID (ground is node 0).
+  double? voltageAtNodeId(int nodeId) {
+    if (nodeId < 0) return null;
+    if (nodeId == 0) return 0.0;
+
+    final voltages = snapshot?.nodeVoltages;
+    final index = nodeId - 1;
+    if (voltages == null || index < 0 || index >= voltages.length) {
+      return null;
+    }
+
+    return voltages[index];
   }
 
   @override
