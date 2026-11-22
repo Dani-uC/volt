@@ -4,11 +4,35 @@ import 'package:flutter/foundation.dart';
 import '../circuit_model.dart';
 import 'netlist_builder.dart'; // your unified netlist file; use its real name
 import 'circuit_isolate.dart';
+import 'scope_trace.dart';
+
+/// Result of asking the scope to plot something.
+enum AddTraceResult { added, alreadyPresent, full, invalid }
+
+/// One logical electrical net for the node-voltage readout. A net is
+/// described only by the component terminals it joins; wires never appear.
+class MonitorNet {
+  const MonitorNet({
+    required this.nodeId,
+    required this.name,
+    required this.pinNames,
+  });
+
+  /// Raw solver node id (use with [SimController.voltageAtNodeId]).
+  final int nodeId;
+
+  /// Display name, "N1", "N2", ...
+  final String name;
+
+  /// Terminals on this net, e.g. ["R1.2", "Q1.1"].
+  final List<String> pinNames;
+}
 
 class SimController extends ChangeNotifier {
   final _engine = CircuitEngineHandle();
   StreamSubscription<EngineEvent>? _sub;
   Netlist? _net;
+  CircuitBoard? _board;
   final Map<String, String> _labelByComponentId = {};
   Timer? _rebuildDebounce;
   int _rebuildGeneration = 0;
@@ -20,12 +44,124 @@ class SimController extends ChangeNotifier {
   List<String> errors = const [];
   String? engineError;
   bool running = false;
-  int stepsPerFrame = 50;
-  double dt = 1e-5;
 
-  // Scope history: node index -> samples
+  // ------------------------------------------------------------------
+  // TIMING
+  //
+  // Two independent knobs:
+  //   * timeScale  - how fast simulated time runs relative to the wall
+  //                  clock (simulated seconds per real second). Changing it
+  //                  is live: the worker just re-bases its pacing.
+  //   * time step  - the integration step. Smaller = more accurate but more
+  //                  solver work per simulated second. "Auto" picks the
+  //                  smallest step on a 1-2-5 ladder that keeps the solver
+  //                  near [kAutoStepsPerSecond] steps per real second at the
+  //                  chosen speed, so raising the speed does not demand
+  //                  more steps per second than the CPU can usually supply.
+  //                  Changing the step reloads the circuit (state kept).
+  // ------------------------------------------------------------------
+  static const double minTimeScale = 0.001;
+  static const double maxTimeScale = 100.0;
+  static const double kAutoStepsPerSecond = 20000.0;
+  static const double minTimeStep = 1e-6;
+  static const double maxTimeStep = 1e-3;
+
+  /// 1-2-5 ladder of selectable integration steps (seconds).
+  static const List<double> timeStepLadder = <double>[
+    1e-6,
+    2e-6,
+    5e-6,
+    1e-5,
+    2e-5,
+    5e-5,
+    1e-4,
+    2e-4,
+    5e-4,
+    1e-3,
+  ];
+
+  double timeScale = 1.0;
+  bool autoTimeStep = true;
+  double manualTimeStep = 1e-5;
+  double _loadedDt = 0.0;
+
+  /// Integration step actually in force for the next load.
+  double get effectiveDt =>
+      autoTimeStep ? autoTimeStepFor(timeScale) : manualTimeStep;
+
+  /// Backwards-compatible alias.
+  double get dt => effectiveDt;
+
+  /// Smallest ladder step that keeps `timeScale / dt <= kAutoStepsPerSecond`.
+  static double autoTimeStepFor(double timeScale) {
+    final wanted = timeScale / kAutoStepsPerSecond;
+    for (final step in timeStepLadder) {
+      if (step >= wanted * (1 - 1e-9)) return step;
+    }
+    return timeStepLadder.last;
+  }
+
+  /// Achieved simulation speed / solver throughput reported by the worker.
+  double get achievedSpeed => snapshot?.achievedSpeed ?? 0.0;
+  double get stepsPerSecond => snapshot?.stepsPerSecond ?? 0.0;
+
+  void setTimeScale(double value) {
+    final clamped = value.isFinite
+        ? value.clamp(minTimeScale, maxTimeScale).toDouble()
+        : 1.0;
+    if (clamped == timeScale) return;
+    timeScale = clamped;
+    _applyTiming();
+  }
+
+  void setAutoTimeStep(bool value) {
+    if (autoTimeStep == value) return;
+    autoTimeStep = value;
+    _applyTiming();
+  }
+
+  void setManualTimeStep(double value) {
+    final clamped = value.isFinite
+        ? value.clamp(minTimeStep, maxTimeStep).toDouble()
+        : manualTimeStep;
+    if (clamped == manualTimeStep) return;
+    manualTimeStep = clamped;
+    _applyTiming();
+  }
+
+  void _applyTiming() {
+    final board = _board;
+    if (board != null && _loadedDt > 0 && effectiveDt != _loadedDt) {
+      rebuild(board); // keeps stored energy; resumes automatically if running
+    } else if (running) {
+      // Live re-time: the worker re-bases its wall-clock pacing.
+      _engine.startSimulation(timeScale: timeScale);
+    }
+    notifyListeners();
+  }
+
+  // ------------------------------------------------------------------
+  // SCOPE
+  // ------------------------------------------------------------------
+
+  /// Legacy per-node history (one entry per UI frame), kept for callers and
+  /// tests that read [scope]. The oscilloscope uses [traces] instead.
   final Map<int, List<double>> scope = {};
   static const _scopeLen = 600;
+
+  /// Active oscilloscope channels (at most [kMaxScopeTraces]).
+  final List<ScopeTrace> traces = [];
+  int _nextTraceId = 1;
+
+  /// The engine restarts its clock at 0 on every circuit load. The scope's
+  /// time axis must keep increasing, so loads accumulate into this offset.
+  double _timeOffset = 0.0;
+  double _lastEngineTime = 0.0;
+
+  /// Continuous simulated time shown on the scope (seconds).
+  double get scopeTime => _timeOffset + _lastEngineTime;
+
+  bool get scopeFull => traces.length >= kMaxScopeTraces;
 
   Future<void> init() async {
     await _engine.start();
@@ -39,11 +175,13 @@ class SimController extends ChangeNotifier {
       // is loading. Never let that stale frame repopulate a cleared snapshot.
       if (_loadingCircuit || !_circuitLoaded) return;
       snapshot = e;
+      _lastEngineTime = e.simTime;
       for (var i = 0; i < e.nodeVoltages.length; i++) {
         final buf = scope.putIfAbsent(i + 1, () => <double>[]);
         buf.add(e.nodeVoltages[i]);
         if (buf.length > _scopeLen) buf.removeAt(0);
       }
+      _ingestSamples(e);
     } else if (e is EngineErrorEvent) {
       engineError = e.message;
       running = false;
@@ -54,9 +192,206 @@ class SimController extends ChangeNotifier {
     notifyListeners();
   }
 
+  void _ingestSamples(SimulationSnapshot e) {
+    if (traces.isEmpty || e.samples.isEmpty) return;
+
+    final labelIndex = <String, int>{
+      for (var i = 0; i < e.sampleLabels.length; i++) e.sampleLabels[i]: i,
+    };
+
+    for (final sample in e.samples) {
+      final t = _timeOffset + sample.t;
+      for (final trace in traces) {
+        final v = _traceValue(trace, sample, labelIndex);
+        if (v != null) trace.buffer.add(t, v);
+      }
+    }
+  }
+
+  double? _traceValue(
+    ScopeTrace trace,
+    ScopeSample sample,
+    Map<String, int> labelIndex,
+  ) {
+    final net = _net;
+    if (net == null) return null;
+
+    double? nodeVoltage(int? node) {
+      if (node == null) return null;
+      if (node == 0) return 0.0;
+      final index = node - 1;
+      if (index < 0 || index >= sample.nodeVoltages.length) return null;
+      return sample.nodeVoltages[index];
+    }
+
+    switch (trace.quantity.kind) {
+      case ScopeQuantityKind.voltageAcross:
+        final a = nodeVoltage(net.pinNode[PinRef(trace.targetId, 0)]);
+        final b = nodeVoltage(net.pinNode[PinRef(trace.targetId, 1)]);
+        if (a == null || b == null) return null;
+        return a - b;
+      case ScopeQuantityKind.pinVoltage:
+        return nodeVoltage(
+          net.pinNode[PinRef(trace.targetId, trace.quantity.pin)],
+        );
+      case ScopeQuantityKind.wireVoltage:
+        final wire = _board?.wires[trace.targetId];
+        if (wire == null) return null;
+        return nodeVoltage(net.pinNode[wire.fromRef]);
+      case ScopeQuantityKind.current:
+        final label = trace.isWire
+            ? net.wireLabelById[trace.targetId]
+            : _labelByComponentId[trace.targetId];
+        if (label == null) return null;
+        final index = labelIndex[label];
+        if (index == null || index >= sample.currents.length) return null;
+        return sample.currents[index];
+    }
+  }
+
+  /// Name shown on a channel chip: the component label or the wire id.
+  String traceTargetName(ScopeTrace trace) {
+    if (trace.isWire) return trace.targetId;
+    return _board?.components[trace.targetId]?.label ??
+        _labelByComponentId[trace.targetId] ??
+        trace.targetId;
+  }
+
+  String traceName(ScopeTrace trace) =>
+      '${traceTargetName(trace)} ${trace.quantity.label}';
+
+  /// Measurements a channel can switch between.
+  List<ScopeQuantity> quantityOptionsFor(ScopeTrace trace) {
+    if (trace.isWire) {
+      return const [ScopeQuantity.wireVoltage, ScopeQuantity.current];
+    }
+    final pinCount = _board?.components[trace.targetId]?.def.pins.length ?? 2;
+    if (pinCount <= 2) {
+      return const [ScopeQuantity.across, ScopeQuantity.current];
+    }
+    return [
+      for (var p = 0; p < pinCount; p++) ScopeQuantity.pinVoltage(p),
+      ScopeQuantity.current,
+    ];
+  }
+
+  int _freeColorSlot() {
+    final used = {for (final t in traces) t.colorSlot};
+    for (var i = 0; i < kMaxScopeTraces; i++) {
+      if (!used.contains(i)) return i;
+    }
+    return 0;
+  }
+
+  /// Plots a placed component. Two-terminal parts default to the voltage
+  /// across them; parts with three or more terminals default to the voltage
+  /// at their first terminal (e.g. a transistor's collector).
+  AddTraceResult addComponentTrace(String componentId) {
+    final component = _board?.components[componentId];
+    if (component == null ||
+        component.def.isGround ||
+        component.def.pins.isEmpty) {
+      return AddTraceResult.invalid;
+    }
+    if (traces.any((t) => !t.isWire && t.targetId == componentId)) {
+      return AddTraceResult.alreadyPresent;
+    }
+    if (scopeFull) return AddTraceResult.full;
+
+    final pinCount = component.def.pins.length;
+    final quantity = pinCount >= 3
+        ? ScopeQuantity.pinVoltage(0)
+        : (pinCount == 2 ? ScopeQuantity.across : ScopeQuantity.pinVoltage(0));
+
+    traces.add(
+      ScopeTrace(
+        id: _nextTraceId++,
+        targetId: componentId,
+        isWire: false,
+        quantity: quantity,
+        colorSlot: _freeColorSlot(),
+      ),
+    );
+    notifyListeners();
+    return AddTraceResult.added;
+  }
+
+  /// Plots a wire (voltage of its net by default).
+  AddTraceResult addWireTrace(String wireId) {
+    if (_board?.wires[wireId] == null) return AddTraceResult.invalid;
+    if (traces.any((t) => t.isWire && t.targetId == wireId)) {
+      return AddTraceResult.alreadyPresent;
+    }
+    if (scopeFull) return AddTraceResult.full;
+
+    traces.add(
+      ScopeTrace(
+        id: _nextTraceId++,
+        targetId: wireId,
+        isWire: true,
+        quantity: ScopeQuantity.wireVoltage,
+        colorSlot: _freeColorSlot(),
+      ),
+    );
+    notifyListeners();
+    return AddTraceResult.added;
+  }
+
+  void removeTrace(int id) {
+    final before = traces.length;
+    traces.removeWhere((t) => t.id == id);
+    if (traces.length != before) notifyListeners();
+  }
+
+  void clearTraces() {
+    if (traces.isEmpty) return;
+    traces.clear();
+    notifyListeners();
+  }
+
+  /// Switches what a channel measures. History is cleared because the old
+  /// samples were a different quantity.
+  void setTraceQuantity(int id, ScopeQuantity quantity) {
+    for (final trace in traces) {
+      if (trace.id == id && trace.quantity != quantity) {
+        trace.quantity = quantity;
+        trace.buffer.clear();
+        notifyListeners();
+        return;
+      }
+    }
+  }
+
+  /// Wipes recorded waveform history but keeps the channels.
+  void clearScopeData() {
+    for (final trace in traces) {
+      trace.buffer.clear();
+    }
+    notifyListeners();
+  }
+
+  void _pruneTraces(CircuitBoard board) {
+    traces.removeWhere((trace) {
+      if (trace.isWire) return !board.wires.containsKey(trace.targetId);
+      final component = board.components[trace.targetId];
+      if (component == null) return true;
+      // Parts that were replaced by something with fewer pins.
+      if (trace.quantity.kind == ScopeQuantityKind.pinVoltage &&
+          trace.quantity.pin >= component.def.pins.length) {
+        return true;
+      }
+      return false;
+    });
+  }
+
+  // ------------------------------------------------------------------
+  // LOADING
+  // ------------------------------------------------------------------
+
   /// Call when connectivity or the component set changes (add/delete
   /// part or wire). NOT on drags or value edits.
   void rebuild(CircuitBoard board, {bool preserveTransientState = true}) {
+    _board = board;
     _rebuildDebounce?.cancel();
     final generation = ++_rebuildGeneration;
 
@@ -66,29 +401,6 @@ class SimController extends ChangeNotifier {
       final shouldResume = running || _resumeAfterLoad;
       _resumeAfterLoad = shouldResume;
       final net = buildNetlist(board);
-
-      debugPrint('========== NETLIST DEBUG ==========');
-      debugPrint('Node count: ${net.nodeCount}');
-      debugPrint('Pin assignments:');
-
-      net.pinNode.forEach((pin, node) {
-        debugPrint(
-          'Component: ${pin.componentId}, '
-          'Pin: ${pin.pinIndex}, '
-          'Node: $node',
-        );
-      });
-
-      for (final component in net.components) {
-        debugPrint(
-          'Element: ${component.label}, '
-          'Type: ${component.type}, '
-          'Nodes: ${component.nodes}',
-        );
-      }
-
-      debugPrint('Netlist errors: ${net.errors}');
-      debugPrint('===================================');
 
       _labelByComponentId
         ..clear()
@@ -102,6 +414,16 @@ class SimController extends ChangeNotifier {
       engineError = null;
       scope.clear();
       snapshot = null;
+      _pruneTraces(board);
+
+      if (!preserveTransientState) {
+        // Explicit reset: restart the scope's time axis and wipe history.
+        _timeOffset = 0.0;
+        _lastEngineTime = 0.0;
+        for (final trace in traces) {
+          trace.buffer.clear();
+        }
+      }
 
       if (errors.isNotEmpty) {
         _loadingCircuit = false;
@@ -113,6 +435,12 @@ class SimController extends ChangeNotifier {
         return;
       }
 
+      // The worker restarts its clock on load; carry the elapsed time into
+      // the offset so waveforms stay continuous across switch flips, edits
+      // and topology changes.
+      _timeOffset += _lastEngineTime;
+      _lastEngineTime = 0.0;
+
       // The worker stops the old simulation when it receives LoadCircuitCmd.
       // Wait for its explicit result before allowing Run or resuming playback.
       _loadingCircuit = true;
@@ -120,6 +448,7 @@ class SimController extends ChangeNotifier {
       running = false;
       notifyListeners();
 
+      final dt = effectiveDt;
       final loaded = await _engine.loadCircuit(
         net.nodeCount,
         net.components,
@@ -141,6 +470,7 @@ class SimController extends ChangeNotifier {
         return;
       }
 
+      _loadedDt = dt;
       _loadingCircuit = false;
       _circuitLoaded = true;
       final resume = _resumeAfterLoad;
@@ -159,7 +489,7 @@ class SimController extends ChangeNotifier {
     if (!_circuitLoaded || _net == null || errors.isNotEmpty) return;
     _resumeAfterLoad = false;
     running = true;
-    _engine.startSimulation(stepsPerFrame: stepsPerFrame);
+    _engine.startSimulation(timeScale: timeScale);
     notifyListeners();
   }
 
@@ -189,7 +519,6 @@ class SimController extends ChangeNotifier {
     }
   }
 
-  // --- Read helpers for painters/panels ---
   // --- Read helpers for painters/panels ---
 
   double? voltageAtPin(PinRef p) {
@@ -254,7 +583,8 @@ class SimController extends ChangeNotifier {
   /// The solver's branch-current sign follows the wire element's node order,
   /// which is the same order used when the wire branch is built.
   double? currentThroughWire(String wireId) {
-    return snapshot?.componentCurrents['__WIRE_$wireId'];
+    final label = _net?.wireLabelById[wireId] ?? '__WIRE_$wireId';
+    return snapshot?.componentCurrents[label];
   }
 
   /// Voltage from pin 0 to pin 1 of a placed component.
@@ -285,6 +615,32 @@ class SimController extends ChangeNotifier {
     return List<int>.unmodifiable(result);
   }
 
+  /// Electrical nets for the node-voltage readout, one per group of
+  /// wire-connected terminals. Wires are never listed as nodes; each net is
+  /// described by the component terminals it joins.
+  List<MonitorNet> get monitorNets {
+    final net = _net;
+    final board = _board;
+    if (net == null || board == null || net.monitorNodeIds.isEmpty) {
+      return const <MonitorNet>[];
+    }
+
+    final ids = List<int>.of(net.monitorNodeIds)..sort();
+    final result = <MonitorNet>[];
+    for (var i = 0; i < ids.length; i++) {
+      final pins = net.monitorNetPins[ids[i]] ?? const <PinRef>[];
+      final names = <String>[
+        for (final pin in pins)
+          if (board.components[pin.componentId] != null)
+            '${board.components[pin.componentId]!.label}.${pin.pinIndex + 1}',
+      ]..sort();
+      result.add(
+        MonitorNet(nodeId: ids[i], name: 'N${i + 1}', pinNames: names),
+      );
+    }
+    return result;
+  }
+
   /// Voltage at a logical node ID (ground is node 0).
   double? voltageAtNodeId(int nodeId) {
     if (nodeId < 0) return null;
@@ -297,6 +653,14 @@ class SimController extends ChangeNotifier {
     }
 
     return voltages[index];
+  }
+
+  /// Component primary currents for the readout list. Internal wire
+  /// branches are excluded.
+  Iterable<MapEntry<String, double>> get componentCurrentEntries {
+    final currents = snapshot?.componentCurrents;
+    if (currents == null) return const <MapEntry<String, double>>[];
+    return currents.entries.where((e) => !e.key.startsWith('__WIRE_'));
   }
 
   @override

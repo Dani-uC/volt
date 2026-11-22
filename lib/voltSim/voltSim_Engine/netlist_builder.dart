@@ -10,6 +10,7 @@ class Netlist {
     this.errors, {
     this.wireLabelById = const {},
     this.monitorNodeIds = const [],
+    this.monitorNetPins = const {},
   });
 
   final int nodeCount;
@@ -22,6 +23,11 @@ class Netlist {
   /// Pins joined by canvas wires are collapsed to one monitor entry even
   /// though each physical wire remains a 1 mOhm branch in the solver.
   final List<int> monitorNodeIds;
+
+  /// For each entry of [monitorNodeIds], the component pins that belong to
+  /// that electrical net (wire endpoints are NOT listed: a net is described
+  /// purely by the component terminals it joins).
+  final Map<int, List<PinRef>> monitorNetPins;
 }
 
 /// Converts the canvas graph into engine nodes and component specifications.
@@ -230,6 +236,7 @@ Netlist buildNetlist(CircuitBoard board) {
   }
 
   final monitorNodeIds = <int>[];
+  final monitorNetPins = <int, List<PinRef>>{};
   final seenMonitorNodes = <int>{};
   for (final group in displayGroups.values) {
     final containsGround = group.any(
@@ -241,15 +248,32 @@ Netlist buildNetlist(CircuitBoard board) {
     final node = pinNode[representative];
     if (node != null && node > 0 && seenMonitorNodes.add(node)) {
       monitorNodeIds.add(node);
+      monitorNetPins[node] = List<PinRef>.unmodifiable(group);
     }
   }
 
   final wiredPins = <PinRef>{
     for (final wire in validWires) ...[wire.fromRef, wire.toRef],
   };
+  // Throw terminals of SPDT / DPDT switches may legitimately be left
+  // unwired (the switch then behaves as an on/off or break-before-make
+  // contact); the engine connects every throw through a finite resistance,
+  // so a floating throw never makes the matrix singular.
+  bool isOptionalPin(PlacedComponent component, int index) {
+    switch (component.def.engineType) {
+      case 'spdtSwitch':
+        return index == 1 || index == 2;
+      case 'dpdtSwitch':
+        return index == 1 || index == 2 || index == 4 || index == 5;
+      default:
+        return false;
+    }
+  }
+
   for (final component in board.components.values) {
     if (component.def.isGround) continue;
     for (var index = 0; index < component.def.pins.length; index++) {
+      if (isOptionalPin(component, index)) continue;
       if (!wiredPins.contains(PinRef(component.id, index))) {
         errors.add('${component.label}: pin ${index + 1} is not connected.');
       }
@@ -270,5 +294,6 @@ Netlist buildNetlist(CircuitBoard board) {
     errors,
     wireLabelById: wireLabelById,
     monitorNodeIds: monitorNodeIds,
+    monitorNetPins: monitorNetPins,
   );
 }

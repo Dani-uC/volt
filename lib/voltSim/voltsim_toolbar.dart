@@ -38,11 +38,15 @@ class VoltSimToolbar extends StatelessWidget implements PreferredSizeWidget {
   @override
   Size get preferredSize => const Size.fromHeight(kToolbarHeight);
 
-  String get _simTime => '${(sim.snapshot?.simTime ?? 0).toStringAsFixed(6)}s';
+  String get _simTime => '${sim.scopeTime.toStringAsFixed(6)}s';
 
-  String get _stepInfo =>
-      'dt = ${(sim.dt * 1e6).toStringAsFixed(0)}µs · '
-      '${sim.stepsPerFrame} steps/frame';
+  String get _stepInfo {
+    final speed = sim.running && sim.achievedSpeed > 0
+        ? sim.achievedSpeed
+        : sim.timeScale;
+    return 'dt = ${(sim.effectiveDt * 1e6).toStringAsFixed(0)}µs · '
+        '${speed >= 10 ? speed.toStringAsFixed(0) : speed.toStringAsFixed(2)}× speed';
+  }
 
   void _run(BuildContext context) {
     if (sim.errors.isNotEmpty) {

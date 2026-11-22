@@ -1,118 +1,173 @@
 import 'package:material_ui/material_ui.dart';
+import '../data/volt_repository.dart';
 import '../theme/app_theme.dart';
+import '../widget/async_states.dart';
 import '../widget/volt_mascot.dart';
 
 enum NodeState { done, current, locked }
 
 class _Lesson {
+  final int id;
   final String title;
-  final IconData icon;
   final NodeState state;
   final int minutes;
-  const _Lesson(this.title, this.icon, this.state, this.minutes);
+  const _Lesson(this.id, this.title, this.state, this.minutes);
 }
 
-const _lessons = [
-  _Lesson('Voltage & Current', Icons.bolt_rounded, NodeState.done, 6),
-  _Lesson("Ohm's Law", Icons.functions_rounded, NodeState.done, 8),
-  _Lesson('Series Circuits', Icons.timeline_rounded, NodeState.done, 7),
-  _Lesson(
-    'Parallel Circuits',
-    Icons.account_tree_rounded,
-    NodeState.current,
-    8,
-  ),
-  _Lesson(
-    'Capacitors',
-    Icons.battery_charging_full_rounded,
-    NodeState.locked,
-    10,
-  ),
-  _Lesson(
-    'Diodes & Rectifiers',
-    Icons.change_history_rounded,
-    NodeState.locked,
-    9,
-  ),
-  _Lesson('Logic Gates', Icons.memory_rounded, NodeState.locked, 12),
-];
+class _PathData {
+  final List<_Lesson> lessons;
+  final int streak;
+  const _PathData(this.lessons, this.streak);
 
-class PathScreen extends StatelessWidget {
+  int get doneCount => lessons.where((l) => l.state == NodeState.done).length;
+}
+
+class PathScreen extends StatefulWidget {
   const PathScreen({super.key});
 
   @override
+  State<PathScreen> createState() => _PathScreenState();
+}
+
+class _PathScreenState extends State<PathScreen> {
+  late Future<_PathData> _future = _load();
+
+  Future<_PathData> _load() async {
+    final lessonsF = VoltRepository.fetchLessons();
+    final doneF = VoltRepository.fetchCompletedLessonIds();
+    final profileF = VoltRepository.fetchOwnProfile();
+    final rows = await lessonsF;
+    final done = await doneF;
+    final profile = await profileF;
+
+    // Lessons unlock in order: completed ones are done, the first
+    // incomplete one is current, everything after it is locked.
+    var currentAssigned = false;
+    final lessons = <_Lesson>[];
+    for (final r in rows) {
+      NodeState state;
+      if (done.contains(r.id)) {
+        state = NodeState.done;
+      } else if (!currentAssigned) {
+        state = NodeState.current;
+        currentAssigned = true;
+      } else {
+        state = NodeState.locked;
+      }
+      lessons.add(_Lesson(r.id, r.title, state, r.minutes));
+    }
+    return _PathData(lessons, profile?.streak ?? 0);
+  }
+
+  Future<void> _refresh() async {
+    final f = _load();
+    setState(() => _future = f);
+    try {
+      await f;
+    } catch (_) {
+      // FutureBuilder shows the error state.
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return CustomScrollView(
-      slivers: [
-        SliverAppBar(
-          pinned: true,
-          title: const Text('Learning path'),
-          actions: [
-            Padding(
-              padding: const EdgeInsets.only(right: 16),
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 11,
-                  vertical: 7,
-                ),
-                decoration: BoxDecoration(
-                  color: AppColors.surfaceElevated,
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(color: AppColors.border),
-                ),
-                child: const Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      Icons.local_fire_department_rounded,
-                      size: 16,
-                      color: AppColors.amber,
-                    ),
-                    SizedBox(width: 5),
-                    Text(
-                      '12 day streak',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w800,
-                        fontSize: 12,
+    return FutureBuilder<_PathData>(
+      future: _future,
+      builder: (context, snapshot) {
+        if (snapshot.hasError) return ErrorView(onRetry: _refresh);
+        if (!snapshot.hasData) return const LoadingView();
+        final data = snapshot.data!;
+
+        return RefreshIndicator(
+          onRefresh: _refresh,
+          child: CustomScrollView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            slivers: [
+              SliverAppBar(
+                pinned: true,
+                title: const Text('Learning path'),
+                actions: [
+                  Padding(
+                    padding: const EdgeInsets.only(right: 16),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 11,
+                        vertical: 7,
+                      ),
+                      decoration: BoxDecoration(
+                        color: AppColors.surfaceElevated,
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(color: AppColors.border),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            Icons.local_fire_department_rounded,
+                            size: 16,
+                            color: AppColors.amber,
+                          ),
+                          const SizedBox(width: 5),
+                          Text(
+                            '${data.streak} day streak',
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                  ],
+                  ),
+                ],
+              ),
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 6, 20, 20),
+                  child: _ProgressCard(
+                    done: data.doneCount,
+                    total: data.lessons.length,
+                  ),
                 ),
               ),
-            ),
-          ],
-        ),
-        SliverToBoxAdapter(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 6, 20, 20),
-            child: _ProgressCard(),
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
+                sliver: SliverList.separated(
+                  itemCount: data.lessons.length,
+                  separatorBuilder: (_, __) => const SizedBox(height: 14),
+                  itemBuilder: (context, i) => _LessonCard(
+                    lesson: data.lessons[i],
+                    index: i,
+                    onTap: () {
+                      // TODO: open the lesson screen once lessons exist, and call
+                      // VoltRepository.completeLesson(lesson.id) when it's finished.
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text('${data.lessons[i].title} coming soon'),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ),
+            ],
           ),
-        ),
-        SliverPadding(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
-          sliver: SliverList.separated(
-            itemCount: _lessons.length,
-            separatorBuilder: (_, __) => const SizedBox(height: 14),
-            itemBuilder: (context, i) => _LessonCard(
-              lesson: _lessons[i],
-              index: i,
-              onTap: () {
-                // TODO: navigate to the lesson screen once lessons exist
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text('${_lessons[i].title} coming soon')),
-                );
-              },
-            ),
-          ),
-        ),
-      ],
+        );
+      },
     );
   }
 }
 
 class _ProgressCard extends StatelessWidget {
+  final int done;
+  final int total;
+  const _ProgressCard({required this.done, required this.total});
+
   @override
   Widget build(BuildContext context) {
+    final fraction = total == 0 ? 0.0 : done / total;
+    final percent = (fraction * 100).round();
+
     return Container(
       padding: const EdgeInsets.all(18),
       decoration: panelDecoration(color: AppColors.surfaceElevated, radius: 22),
@@ -135,21 +190,21 @@ class _ProgressCard extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 13),
-              const Expanded(
+              Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
+                    const Text(
                       'DC Fundamentals',
                       style: TextStyle(
                         fontWeight: FontWeight.w800,
                         fontSize: 16,
                       ),
                     ),
-                    SizedBox(height: 3),
+                    const SizedBox(height: 3),
                     Text(
-                      '4 of 7 lessons complete',
-                      style: TextStyle(
+                      '$done of $total lessons complete',
+                      style: const TextStyle(
                         color: AppColors.textSecondary,
                         fontSize: 12,
                       ),
@@ -157,9 +212,9 @@ class _ProgressCard extends StatelessWidget {
                   ],
                 ),
               ),
-              const Text(
-                '57%',
-                style: TextStyle(
+              Text(
+                '$percent%',
+                style: const TextStyle(
                   color: AppColors.accent,
                   fontWeight: FontWeight.w800,
                   fontSize: 14,
@@ -170,11 +225,11 @@ class _ProgressCard extends StatelessWidget {
           const SizedBox(height: 15),
           ClipRRect(
             borderRadius: BorderRadius.circular(99),
-            child: const LinearProgressIndicator(
-              value: 4 / 7,
+            child: LinearProgressIndicator(
+              value: fraction,
               minHeight: 7,
               backgroundColor: AppColors.border,
-              valueColor: AlwaysStoppedAnimation(AppColors.accent),
+              valueColor: const AlwaysStoppedAnimation(AppColors.accent),
             ),
           ),
         ],

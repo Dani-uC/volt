@@ -1,17 +1,16 @@
-# my_app
+# VoltSim monitoring API fix — Patch 2
 
-A new Flutter project.
+Replaces only `lib/voltSim/voltSim_Engine/sim_controller.dart`.
 
-## Getting Started
+This corrects `currentThroughWire` to accept the wire ID (`String`) used by the current UI call sites and reads the solver's explicit `__WIRE_<wireId>` branch current. The other monitoring APIs and Patch 2 rebuild/reset/transient-state lifecycle logic are preserved.
 
-This project is a starting point for a Flutter application.
+Apply from the VoltSim project root:
 
-A few resources to get you started if this is your first Flutter project:
+```bash
+unzip -o ~/Downloads/VoltSim_monitoring_api_fix_2026-11-20_patch2.zip -d .
+dart format lib/voltSim/voltSim_Engine/sim_controller.dart
+flutter analyze
+flutter test
+```
 
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
-
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+This package has not been run through Flutter analysis or tests in the assistant environment. Verify with the commands above.

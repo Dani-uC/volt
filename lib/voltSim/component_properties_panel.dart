@@ -126,6 +126,33 @@ class _ComponentPropertiesPanelState extends State<ComponentPropertiesPanel> {
     widget.board.setComponentParam(component.id, key, parsed);
   }
 
+  /// Switch types whose state is flipped with the button on the canvas and
+  /// whose contact resistances are fixed inside the engine.
+  static const Set<String> _switchEngineTypes = {
+    'spstSwitch',
+    'spdtSwitch',
+    'dpdtSwitch',
+    'analogSwitch',
+    'voltageControlledSwitch',
+    'currentControlledSwitch',
+    'circuitBreaker',
+  };
+
+  /// Parameters that are never editable from this panel:
+  ///  * transistor polarity (NPN/PNP, N/P-channel is fixed by the part chosen
+  ///    from the palette);
+  ///  * switch state and contact resistances.
+  bool _isHiddenParam(PlacedComponent component, String key) {
+    if (key == 'isPnp' || key == 'isPmos' || key == 'isPchannel') return true;
+    if (_switchEngineTypes.contains(component.def.engineType)) {
+      return key == 'closed' ||
+          key == 'position' ||
+          key == 'onResistance' ||
+          key == 'offResistance';
+    }
+    return false;
+  }
+
   String _formatVoltage(double? value) =>
       value == null ? '—' : '${value.toStringAsFixed(4)} V';
 
@@ -677,7 +704,9 @@ class _ComponentPropertiesPanelState extends State<ComponentPropertiesPanel> {
                 if (component.params.isNotEmpty) ...[
                   const SizedBox(height: 14),
 
-                  for (final key in component.params.keys) ...[
+                  for (final key in component.params.keys.where(
+                    (k) => !_isHiddenParam(component, k),
+                  )) ...[
                     _FieldLabel(key),
                     const SizedBox(height: 4),
 

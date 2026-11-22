@@ -16,8 +16,13 @@
 // dt (microseconds) for numerical accuracy, but Flutter can't usefully
 // redraw faster than its frame rate (~60Hz = ~16ms). Streaming every
 // internal step would flood the port with thousands of messages/sec the
-// UI just drops. So the worker runs `stepsPerFrame` internal steps per
-// output tick and only posts the latest snapshot.
+// UI just drops. So the worker runs several internal steps per output tick
+// and posts one snapshot per tick. Two pacing modes exist:
+//   * paced (timeScale != null): steps are driven by the wall clock so the
+//     simulation advances `timeScale` simulated seconds per real second,
+//     with a compute budget per tick and ~32 waveform samples streamed per
+//     frame for a smooth scope;
+//   * legacy (timeScale == null): a fixed `stepsPerFrame` per tick.
 
 import 'dart:async';
 import 'dart:isolate';
@@ -169,11 +174,21 @@ class SetValueCmd implements EngineCommand {
 }
 
 class StartCmd implements EngineCommand {
-  /// How many internal steps to run per output tick. Raise this for
-  /// fast circuits (tight RC constants, oscillators); lower it if the
-  /// worker isolate can't keep up in real time.
+  /// Legacy fixed-work mode: how many internal steps to run per output tick.
+  /// Used only when [timeScale] is null (kept for deterministic tests).
   final int stepsPerFrame;
-  StartCmd({this.stepsPerFrame = 50});
+
+  /// Wall-clock paced mode. When non-null the worker advances simulated time
+  /// at `timeScale` simulated seconds per real second (1.0 = real time,
+  /// 0.1 = ten times slower, 10 = ten times faster). Each output tick it
+  /// runs exactly as many steps as are "due" on the wall clock, bounded by
+  /// a compute budget so the isolate degrades gracefully (the achieved speed
+  /// is reported back in every snapshot) instead of falling ever further
+  /// behind. Intermediate waveform samples are streamed with each snapshot so
+  /// the scope stays smooth at any speed.
+  final double? timeScale;
+
+  StartCmd({this.stepsPerFrame = 50, this.timeScale});
 }
 
 class StopCmd implements EngineCommand {}
@@ -192,17 +207,42 @@ class ComponentCurrent {
   });
 }
 
+/// One intermediate waveform sample captured between two UI frames.
+/// [currents] is aligned with [SimulationSnapshot.sampleLabels].
+class ScopeSample {
+  final double t;
+  final List<double> nodeVoltages;
+  final List<double> currents;
+
+  const ScopeSample(this.t, this.nodeVoltages, this.currents);
+}
+
 class SimulationSnapshot implements EngineEvent {
   final double simTime;
   final List<double> nodeVoltages;
   final Map<String, double> componentCurrents;
   final Map<String, ComponentCurrent> terminalCurrents;
 
+  /// Waveform samples recorded since the previous snapshot (paced mode only).
+  final List<ScopeSample> samples;
+
+  /// Component labels, in the order used by [ScopeSample.currents].
+  final List<String> sampleLabels;
+
+  /// Achieved simulation speed (simulated s / real s) and solver throughput,
+  /// measured over a short sliding window. Zero until the first measurement.
+  final double achievedSpeed;
+  final double stepsPerSecond;
+
   SimulationSnapshot(
     this.simTime,
     this.nodeVoltages,
     this.componentCurrents, {
     this.terminalCurrents = const {},
+    this.samples = const [],
+    this.sampleLabels = const [],
+    this.achievedSpeed = 0.0,
+    this.stepsPerSecond = 0.0,
   });
 }
 
@@ -252,7 +292,37 @@ class _EngineState {
   double simTime = 0.0;
   Timer? loopTimer;
   bool running = false;
+
+  // ---- Wall-clock pacing (paced mode) ----
+  final Stopwatch clock = Stopwatch()..start();
+  double timeScale = 1.0;
+
+  /// Wall time (us) and simulated time that the "due steps" calculation is
+  /// measured from. Re-based on start and whenever the worker falls behind.
+  int paceWallUs = 0;
+  double paceSimTime = 0.0;
+
+  /// Record one waveform sample every [sampleEvery] steps.
+  int sampleEvery = 1;
+  int stepCounter = 0;
+
+  /// Labels/elements in a stable order for sample extraction.
+  List<String> labelOrder = const [];
+  List<Element> elementOrder = const [];
+
+  // ---- Achieved-speed measurement window ----
+  int meterWallUs = 0;
+  double meterSimTime = 0.0;
+  int meterSteps = 0;
+  double achievedSpeed = 0.0;
+  double stepsPerSecond = 0.0;
 }
+
+/// Worker timing constants for paced mode.
+const int _frameIntervalUs = 16000; // ~60 Hz UI cadence
+const int _frameComputeBudgetUs = 12000; // max solver time per tick
+const int _targetSamplesPerFrame = 32; // waveform points per UI frame
+const int _meterWindowUs = 400000; // speed readout smoothing window
 
 void _validateNodeCount(ComponentSpec spec, int expected) {
   if (spec.nodes.length != expected) {
@@ -1795,6 +1865,35 @@ void _engineMain(SendPort mainSendPort) {
 
   final state = _EngineState();
 
+  SimulationSnapshot buildSnapshot(
+    Solution s, {
+    List<ScopeSample> samples = const [],
+  }) {
+    final currents = <String, double>{};
+    final terminalCurrents = <String, ComponentCurrent>{};
+
+    state.byLabel.forEach((label, element) {
+      final result = _extractCurrent(element, s);
+
+      currents[label] = result.current;
+      terminalCurrents[label] = result;
+    });
+
+    return SimulationSnapshot(
+      state.simTime,
+      List<double>.from(s.nodeVoltages),
+      currents,
+      terminalCurrents: terminalCurrents,
+      samples: samples,
+      sampleLabels: samples.isEmpty ? const [] : state.labelOrder,
+      achievedSpeed: state.achievedSpeed,
+      stepsPerSecond: state.stepsPerSecond,
+    );
+  }
+
+  // ---------------------------------------------------------------
+  // Legacy fixed-work frame (deterministic; used when no timeScale).
+  // ---------------------------------------------------------------
   void runFrame(int stepsPerFrame) {
     final circuit = state.circuit;
     if (circuit == null || !state.running) return;
@@ -1808,24 +1907,7 @@ void _engineMain(SendPort mainSendPort) {
         state.simTime += state.dt;
       }
 
-      final currents = <String, double>{};
-      final terminalCurrents = <String, ComponentCurrent>{};
-
-      state.byLabel.forEach((label, element) {
-        final result = _extractCurrent(element, s);
-
-        currents[label] = result.current;
-        terminalCurrents[label] = result;
-      });
-
-      mainSendPort.send(
-        SimulationSnapshot(
-          state.simTime,
-          List<double>.from(s.nodeVoltages),
-          currents,
-          terminalCurrents: terminalCurrents,
-        ),
-      );
+      mainSendPort.send(buildSnapshot(s));
     } catch (e) {
       mainSendPort.send(EngineErrorEvent('Simulation step failed: $e'));
 
@@ -1840,6 +1922,122 @@ void _engineMain(SendPort mainSendPort) {
       runFrame(stepsPerFrame);
       scheduleNextFrame(stepsPerFrame);
     });
+  }
+
+  // ---------------------------------------------------------------
+  // Wall-clock paced frame.
+  //
+  // Simulated time follows the wall clock multiplied by `timeScale`:
+  //   targetSim = paceSimTime + (wallNow - paceWall) * timeScale
+  // and each tick runs exactly the steps needed to catch up to it. The
+  // tick's compute time is capped; when the solver cannot keep up the
+  // backlog is dropped (the pacing baseline is re-based) so the app stays
+  // responsive and the achieved speed simply reports what the CPU can do.
+  // ---------------------------------------------------------------
+  void rebasePacing() {
+    state.paceWallUs = state.clock.elapsedMicroseconds;
+    state.paceSimTime = state.simTime;
+  }
+
+  void resetSpeedMeter() {
+    final now = state.clock.elapsedMicroseconds;
+    state.meterWallUs = now;
+    state.meterSimTime = state.simTime;
+    state.meterSteps = 0;
+    state.achievedSpeed = 0.0;
+    state.stepsPerSecond = 0.0;
+  }
+
+  void runPacedFrame() {
+    final circuit = state.circuit;
+    if (circuit == null || !state.running) return;
+
+    final frameStartUs = state.clock.elapsedMicroseconds;
+
+    try {
+      final wallElapsed = (frameStartUs - state.paceWallUs) / 1e6;
+      final targetSim = state.paceSimTime + wallElapsed * state.timeScale;
+      final due = ((targetSim - state.simTime) / state.dt).floor();
+
+      if (due > 0) {
+        final budgetEndUs = frameStartUs + _frameComputeBudgetUs;
+        final samples = <ScopeSample>[];
+        Solution? last;
+        var steps = 0;
+
+        while (steps < due) {
+          last = circuit.step(state.dt);
+          state.simTime += state.dt;
+          steps++;
+          state.stepCounter++;
+
+          if (state.stepCounter % state.sampleEvery == 0) {
+            final currents = List<double>.filled(
+              state.elementOrder.length,
+              0.0,
+            );
+            for (var i = 0; i < currents.length; i++) {
+              currents[i] = _extractCurrent(state.elementOrder[i], last).current;
+            }
+            samples.add(
+              ScopeSample(
+                state.simTime,
+                List<double>.from(last.nodeVoltages),
+                currents,
+              ),
+            );
+          }
+
+          // Check the clock every few steps; stop when the budget is spent.
+          if ((steps & 3) == 0 &&
+              state.clock.elapsedMicroseconds >= budgetEndUs) {
+            break;
+          }
+        }
+
+        // Behind schedule: drop the backlog instead of spiralling.
+        if (steps < due) rebasePacing();
+
+        // Adapt waveform density so each frame carries ~32 samples no
+        // matter how many steps it contained.
+        state.sampleEvery = math.max(
+          1,
+          (steps / _targetSamplesPerFrame).ceil(),
+        );
+
+        // Achieved speed over a sliding window.
+        state.meterSteps += steps;
+        final nowUs = state.clock.elapsedMicroseconds;
+        final meterSpan = nowUs - state.meterWallUs;
+        if (meterSpan >= _meterWindowUs) {
+          final seconds = meterSpan / 1e6;
+          state.achievedSpeed = (state.simTime - state.meterSimTime) / seconds;
+          state.stepsPerSecond = state.meterSteps / seconds;
+          state.meterWallUs = nowUs;
+          state.meterSimTime = state.simTime;
+          state.meterSteps = 0;
+        }
+
+        if (last != null) {
+          mainSendPort.send(buildSnapshot(last, samples: samples));
+        }
+      }
+    } catch (e) {
+      mainSendPort.send(EngineErrorEvent('Simulation step failed: $e'));
+
+      state.running = false;
+      state.loopTimer?.cancel();
+    }
+  }
+
+  void pacedLoop() {
+    if (!state.running) return;
+    final tickStart = state.clock.elapsedMicroseconds;
+    runPacedFrame();
+    if (!state.running) return;
+    final spent = state.clock.elapsedMicroseconds - tickStart;
+    final delayUs = math.max(1000, _frameIntervalUs - spent);
+    state.loopTimer = Timer(Duration(microseconds: delayUs), pacedLoop);
   }
 
   engineReceive.listen((message) {
@@ -1972,6 +2170,15 @@ void _engineMain(SendPort mainSendPort) {
         // A newly loaded circuit starts a fresh simulation clock.
         // Capacitor voltage and inductor current are restored separately.
         state.simTime = 0.0;
+        // Stable ordering for waveform-sample extraction.
+        state.labelOrder = List<String>.unmodifiable(state.byLabel.keys);
+        state.elementOrder = List<Element>.unmodifiable(
+          state.byLabel.values,
+        );
+        state.stepCounter = 0;
+        state.sampleEvery = 1;
+        state.achievedSpeed = 0.0;
+        state.stepsPerSecond = 0.0;
         mainSendPort.send(CircuitLoadResultEvent(message.requestId, true));
       } catch (e) {
         final error = 'Failed to load circuit: $e';
@@ -2008,9 +2215,32 @@ void _engineMain(SendPort mainSendPort) {
         return;
       }
 
+      final timeScale = message.timeScale;
+      if (timeScale != null && (!timeScale.isFinite || timeScale <= 0)) {
+        mainSendPort.send(
+          EngineErrorEvent('timeScale must be finite and positive.'),
+        );
+        return;
+      }
+
       state.loopTimer?.cancel();
       state.running = true;
-      scheduleNextFrame(message.stepsPerFrame);
+      if (timeScale == null) {
+        scheduleNextFrame(message.stepsPerFrame);
+      } else {
+        state.timeScale = timeScale;
+        state.stepCounter = 0;
+        state.sampleEvery = math.max(
+          1,
+          ((timeScale / state.dt) *
+                  (_frameIntervalUs / 1e6) /
+                  _targetSamplesPerFrame)
+              .ceil(),
+        );
+        rebasePacing();
+        resetSpeedMeter();
+        pacedLoop();
+      }
     } else if (message is StopCmd) {
       state.running = false;
       state.loopTimer?.cancel();
@@ -2099,8 +2329,13 @@ class CircuitEngineHandle {
 
   void setValue(String label, double value) =>
       _commandPort?.send(SetValueCmd(label, value));
-  void startSimulation({int stepsPerFrame = 50}) =>
-      _commandPort?.send(StartCmd(stepsPerFrame: stepsPerFrame));
+  /// Starts (or re-times) the simulation. Pass [timeScale] for wall-clock
+  /// paced playback (simulated seconds per real second); omit it for the
+  /// legacy fixed `stepsPerFrame` behaviour.
+  void startSimulation({int stepsPerFrame = 50, double? timeScale}) =>
+      _commandPort?.send(
+        StartCmd(stepsPerFrame: stepsPerFrame, timeScale: timeScale),
+      );
   void stopSimulation() => _commandPort?.send(StopCmd());
 
   void dispose() {

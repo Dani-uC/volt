@@ -26,18 +26,35 @@ import 'dart:math' as math;
 //     currents into b -- structurally identical to how Capacitor/Inductor
 //     stamp around their "previous timestep" state, just re-linearized
 //     every iteration instead of every timestep.
-//   - Circuit.solveDC() drives the iteration: solve, compare to the guess
-//     that produced it, damp any node's swing to at most `maxVoltageStep`
-//     volts, repeat until the swing is below `tolerance`. This "simple
-//     damping" is less precise than SPICE's per-junction log-limiting but
-//     verified to converge to the same answer on a representative diode
-//     circuit, and it generalizes uniformly across every device type
-//     without device-specific limiter code.
+//   - Circuit.solveDC() drives the iteration the way SPICE does:
+//       1. Newton-Raphson with per-junction voltage limiting (pnjlim for
+//          diode/BJT junctions, fetlim for MOSFET gates) and a small
+//          shunt conductance (gmin) across every junction. Each device
+//          linearizes at its own limited junction voltage, so a single
+//          step can never fling an exponential far past its trust region.
+//          Convergence also requires that no device had to limit.
+//       2. If that fails: gmin stepping (heavy shunts to ground on every
+//          node, relaxed decade by decade, each solution seeding the next).
+//       3. If that fails: source stepping (independent sources ramped from
+//          0 to 100%, each solution seeding the next).
+//       4. Last resort: the original per-node damped Newton
+//          (`maxVoltageStep`), so nothing that converged before regresses.
+//   - Circuit.step() uses the same limited Newton at every timepoint and,
+//     like SPICE, cuts the timestep in half (recursively) when a step
+//     cannot converge, instead of aborting the whole simulation.
 //   - Every internal exp() clamps its argument defensively (independent
-//     of damping) so a stray large guess can't produce Infinity/NaN and
+//     of limiting) so a stray large guess can't produce Infinity/NaN and
 //     poison the whole matrix solve.
 
 import 'component.dart';
+
+/// Thrown when Newton-Raphson cannot converge (including when it runs into
+/// a singular or non-finite matrix part-way through the iteration).
+/// Extends [StateError] so existing `on StateError` / `throwsStateError`
+/// handling keeps working.
+class ConvergenceError extends StateError {
+  ConvergenceError(super.message);
+}
 
 class Solution {
   final List<double> nodeVoltages;
@@ -104,6 +121,19 @@ class Circuit {
   double _simulationTime = 0.0;
   double get simulationTime => _simulationTime;
   Solution? _lastSolution;
+
+  /// Extra conductance from every node to ground. Non-zero only while gmin
+  /// stepping is running (see [_gminStepping]).
+  double _gshunt = 0.0;
+
+  /// Relative tolerance on node voltages for limited-Newton convergence,
+  /// added to the absolute `tolerance`. Newton converges quadratically, so
+  /// a relative step this small means the true error is far below it.
+  static const double _relTol = 1e-6;
+
+  /// Maximum number of times a transient step may be halved before the
+  /// simulation gives up (dt / 2^N).
+  static const int _maxStepCuts = 10;
 
   Circuit(this.nodeCount) {
     if (nodeCount < 0) {
@@ -1609,6 +1639,13 @@ class Circuit {
       e.stamp(A, b, dt, guess);
     }
 
+    // Temporary node-to-ground conductance used only by gmin stepping.
+    if (_gshunt > 0.0) {
+      for (var i = 0; i < nodeCount; i++) {
+        A[i][i] += _gshunt;
+      }
+    }
+
     final x = _gaussianSolve(A, b);
     final nodeVoltages = x.sublist(0, nodeCount);
 
@@ -1666,12 +1703,10 @@ class Circuit {
   /// nonlinear devices present -- it will just converge on the first
   /// iteration, same as solve(dt: 0).
   ///
-  /// `maxVoltageStep` caps how far any single node's voltage is allowed
-  /// to move between iterations (simple damping) -- this is what keeps
-  /// the exponential devices from overshooting into overflow territory
-  /// on the first few iterations, verified against precise per-junction
-  /// limiting on a representative diode circuit (same convergence,
-  /// same answer, much simpler to implement generically).
+  /// Uses SPICE's convergence strategy: junction-limited Newton first, then
+  /// gmin stepping, then source stepping, then (last resort) the original
+  /// per-node damped Newton. `maxVoltageStep` is the damping cap used by
+  /// that last-resort stage. `maxIterations` applies to every stage.
 
   Solution solveDC({
     int maxIterations = 200,
@@ -1702,91 +1737,22 @@ class Circuit {
       );
     }
 
-    final initialBranchCurrents = <Element, double>{};
-    final initialAllBranchCurrents = <Element, List<double>>{};
-
-    for (final e in elements) {
-      if (e.extraUnknowns > 0) {
-        initialBranchCurrents[e] = 0.0;
-        initialAllBranchCurrents[e] = List.filled(e.extraUnknowns, 0.0);
-      }
-    }
-
-    Solution guess = Solution(
-      List<double>.filled(nodeCount, 0.0),
-      initialBranchCurrents,
-      allBranchCurrents: initialAllBranchCurrents,
-    );
+    Solution guess = _zeroSolution();
 
     try {
       for (final gainScale in _opAmpGainContinuationScales()) {
         _setOpAmpGainScale(gainScale);
-        var converged = false;
-
-        for (int iter = 0; iter < maxIterations; iter++) {
-          final proposed = solve(dt: 0.0, guess: guess);
-          var maxDelta = 0.0;
-
-          final damped = List<double>.generate(nodeCount, (i) {
-            final delta = proposed.nodeVoltages[i] - guess.nodeVoltages[i];
-            final clamped = delta.abs() > maxVoltageStep
-                ? maxVoltageStep * (delta.isNegative ? -1.0 : 1.0)
-                : delta;
-            if (clamped.abs() > maxDelta) maxDelta = clamped.abs();
-            return guess.nodeVoltages[i] + clamped;
-          });
-
-          bool currentsConverged = true;
-          for (final e in elements) {
-            if (e.extraUnknowns <= 0) continue;
-            final proposedCurrents = proposed.branchCurrentsFor(e);
-            final previousCurrents = guess.branchCurrentsFor(e);
-            if (proposedCurrents.length != previousCurrents.length) {
-              currentsConverged = false;
-              break;
-            }
-            for (var i = 0; i < proposedCurrents.length; i++) {
-              final current = proposedCurrents[i];
-              final previousCurrent = previousCurrents[i];
-              final currentDelta = (current - previousCurrent).abs();
-              final currentScale = current.abs() > previousCurrent.abs()
-                  ? current.abs()
-                  : previousCurrent.abs();
-              final currentTolerance = 1e-9 + 1e-6 * currentScale;
-              if (!currentDelta.isFinite || currentDelta > currentTolerance) {
-                currentsConverged = false;
-                break;
-              }
-            }
-            if (!currentsConverged) break;
-          }
-
-          guess = Solution(
-            damped,
-            proposed.branchCurrents,
-            allBranchCurrents: {
-              for (final e in elements)
-                if (e.extraUnknowns > 0) e: proposed.branchCurrentsFor(e),
-            },
-          );
-
-          if (maxDelta < tolerance && currentsConverged) {
-            converged = true;
-            break;
-          }
-        }
-
-        if (!converged) {
-          throw StateError(
-            'DC Newton-Raphson solver failed to converge '
-            'within $maxIterations iterations. '
-            'Check circuit connectivity and nonlinear device models, '
-            'or try a smaller maxVoltageStep.',
-          );
-        }
+        guess = _solveDcWithFallbacks(
+          guess,
+          maxIterations: maxIterations,
+          tolerance: tolerance,
+          maxVoltageStep: maxVoltageStep,
+        );
       }
     } finally {
       _setOpAmpGainScale(1.0);
+      _gshunt = 0.0;
+      _setSourceScale(1.0);
     }
 
     for (final opAmp in elements.whereType<OperationalAmplifier>()) {
@@ -1796,9 +1762,360 @@ class Circuit {
     return guess;
   }
 
+  Solution _zeroSolution() {
+    final currents = <Element, double>{};
+    final all = <Element, List<double>>{};
+    for (final e in elements) {
+      if (e.extraUnknowns > 0) {
+        currents[e] = 0.0;
+        all[e] = List.filled(e.extraUnknowns, 0.0);
+      }
+    }
+    return Solution(
+      List<double>.filled(nodeCount, 0.0),
+      currents,
+      allBranchCurrents: all,
+    );
+  }
+
+  void _setSourceScale(double scale) {
+    for (final source in elements.whereType<ScalableSource>()) {
+      source.sourceScale = scale;
+    }
+  }
+
+  /// The SPICE DC convergence ladder. Returns the first stage's answer that
+  /// converges; throws [ConvergenceError] listing every stage that failed.
+  Solution _solveDcWithFallbacks(
+    Solution start, {
+    required int maxIterations,
+    required double tolerance,
+    required double maxVoltageStep,
+  }) {
+    final failures = <String>[];
+
+    // Stage 1: junction-limited Newton with gmin.
+    try {
+      return _newton(
+        dt: 0.0,
+        start: start,
+        maxIterations: maxIterations,
+        tolerance: tolerance,
+        gmin: kDefaultGmin,
+      );
+    } on StateError catch (e) {
+      failures.add('direct Newton: ${e.message}');
+    }
+
+    // Stages 2 and 3 only help when something is nonlinear.
+    if (hasNonlinearElements) {
+      try {
+        return _gminStepping(
+          maxIterations: maxIterations,
+          tolerance: tolerance,
+        );
+      } on StateError catch (e) {
+        failures.add('gmin stepping: ${e.message}');
+      } finally {
+        _gshunt = 0.0;
+      }
+
+      try {
+        return _sourceStepping(
+          maxIterations: maxIterations,
+          tolerance: tolerance,
+        );
+      } on StateError catch (e) {
+        failures.add('source stepping: ${e.message}');
+      } finally {
+        _setSourceScale(1.0);
+      }
+    }
+
+    // Stage 4: the original per-node damped Newton.
+    try {
+      return _newton(
+        dt: 0.0,
+        start: _zeroSolution(),
+        maxIterations: maxIterations,
+        tolerance: tolerance,
+        gmin: kDefaultGmin,
+        legacyMaxStep: maxVoltageStep,
+      );
+    } on StateError catch (e) {
+      failures.add('damped Newton: ${e.message}');
+    }
+
+    throw ConvergenceError(
+      'DC Newton-Raphson solver failed to converge within '
+      '$maxIterations iterations per stage. '
+      'Check circuit connectivity and nonlinear device models. '
+      'Tried: ${failures.join('; ')}',
+    );
+  }
+
+  /// gmin stepping: start with a heavy shunt from every node to ground
+  /// (which makes the circuit nearly linear and trivially solvable), then
+  /// relax it by decades, each converged solution seeding the next.
+  Solution _gminStepping({
+    required int maxIterations,
+    required double tolerance,
+    double dt = 0.0,
+    Solution? start,
+  }) {
+    var guess = start ?? _zeroSolution();
+    var g = 1e-2;
+    _gshunt = g;
+    guess = _newton(
+      dt: dt,
+      start: guess,
+      maxIterations: maxIterations,
+      tolerance: tolerance,
+      gmin: math.max(g, kDefaultGmin),
+    );
+
+    var factor = 10.0;
+    while (g > kDefaultGmin) {
+      final next = math.max(g / factor, kDefaultGmin);
+      _gshunt = next;
+      try {
+        guess = _newton(
+          dt: dt,
+          start: guess,
+          maxIterations: maxIterations,
+          tolerance: tolerance,
+          gmin: math.max(next, kDefaultGmin),
+        );
+        g = next;
+        factor = 10.0;
+      } on StateError {
+        // Back off to a gentler reduction, as SPICE does.
+        if (factor <= 1.5) rethrow;
+        factor = math.sqrt(factor);
+      }
+    }
+
+    _gshunt = 0.0;
+    return _newton(
+      dt: dt,
+      start: guess,
+      maxIterations: maxIterations,
+      tolerance: tolerance,
+      gmin: kDefaultGmin,
+    );
+  }
+
+  /// Source stepping: ramp every independent source from 0 to 100%,
+  /// each converged solution seeding the next. The step size adapts.
+  Solution _sourceStepping({
+    required int maxIterations,
+    required double tolerance,
+  }) {
+    var scale = 0.0;
+    _setSourceScale(scale);
+    var guess = _newton(
+      dt: 0.0,
+      start: _zeroSolution(),
+      maxIterations: maxIterations,
+      tolerance: tolerance,
+      gmin: kDefaultGmin,
+    );
+
+    var increment = 0.1;
+    while (scale < 1.0) {
+      final next = math.min(1.0, scale + increment);
+      _setSourceScale(next);
+      try {
+        guess = _newton(
+          dt: 0.0,
+          start: guess,
+          maxIterations: maxIterations,
+          tolerance: tolerance,
+          gmin: kDefaultGmin,
+        );
+        scale = next;
+        increment = math.min(0.25, increment * 1.5);
+      } on StateError {
+        increment /= 2.0;
+        if (increment < 1e-4) rethrow;
+      }
+    }
+
+    _setSourceScale(1.0);
+    return guess;
+  }
+
+  /// One complete Newton-Raphson run (the inner loop of every stage).
+  ///
+  /// Limited mode (default): devices limit their own junction voltages and
+  /// the raw solution is fed back as the next guess. Converged when node
+  /// voltages and branch currents stop moving AND no device had to limit.
+  ///
+  /// Legacy mode ([legacyMaxStep] != null): the original behaviour, with
+  /// every node's per-iteration swing clamped to that many volts.
+  ///
+  /// Throws [ConvergenceError] on failure, including singular or
+  /// non-finite matrices hit mid-iteration (a later stage can often cure
+  /// those, e.g. gmin stepping).
+  Solution _newton({
+    required double dt,
+    required Solution start,
+    required int maxIterations,
+    required double tolerance,
+    required double gmin,
+    double? legacyMaxStep,
+  }) {
+    final devices = elements.whereType<NewtonLimiting>().toList();
+    final limitedMode = legacyMaxStep == null;
+    for (final d in devices) {
+      d.beginNewton(limiting: limitedMode, gminValue: gmin);
+    }
+
+    try {
+      var guess = start;
+      var worstNode = -1;
+      var worstDelta = 0.0;
+
+      for (int iter = 0; iter < maxIterations; iter++) {
+        for (final d in devices) {
+          d.clearLimitFlag();
+        }
+
+        final Solution proposed;
+        try {
+          proposed = solve(dt: dt, guess: guess);
+        } on StateError catch (e) {
+          throw ConvergenceError(
+            'matrix failure at iteration ${iter + 1}: ${e.message}',
+          );
+        }
+
+        var maxDelta = 0.0;
+        var nodesConverged = true;
+        worstNode = -1;
+        worstDelta = 0.0;
+        final nextVoltages = List<double>.filled(nodeCount, 0.0);
+
+        // Roundoff floor: nearly-floating nodes jitter by ~1e-9 of the
+        // largest voltage in the circuit, so never ask for less than that.
+        var vScale = 0.0;
+        for (final v in proposed.nodeVoltages) {
+          if (v.isFinite && v.abs() > vScale) vScale = v.abs();
+        }
+        final noiseFloor = 1e-8 * vScale;
+
+        for (var i = 0; i < nodeCount; i++) {
+          final p = proposed.nodeVoltages[i];
+          final g = guess.nodeVoltages[i];
+          final delta = p - g;
+
+          if (limitedMode) {
+            nextVoltages[i] = p;
+            final tol =
+                tolerance + noiseFloor + _relTol * math.max(p.abs(), g.abs());
+            if (!delta.isFinite || delta.abs() > tol) nodesConverged = false;
+            if (!delta.isFinite || delta.abs() > worstDelta) {
+              worstDelta = delta.isFinite ? delta.abs() : double.infinity;
+              worstNode = i + 1;
+            }
+          } else {
+            final clamped = delta.abs() > legacyMaxStep
+                ? legacyMaxStep * (delta.isNegative ? -1.0 : 1.0)
+                : delta;
+            nextVoltages[i] = g + clamped;
+            if (clamped.abs() > maxDelta) maxDelta = clamped.abs();
+            if (clamped.abs() > worstDelta) {
+              worstDelta = clamped.abs();
+              worstNode = i + 1;
+            }
+          }
+        }
+
+        bool currentsConverged = true;
+        for (final e in elements) {
+          if (e.extraUnknowns <= 0) continue;
+          final proposedCurrents = proposed.branchCurrentsFor(e);
+          final previousCurrents = guess.branchCurrentsFor(e);
+          if (proposedCurrents.length != previousCurrents.length) {
+            currentsConverged = false;
+            break;
+          }
+          for (var i = 0; i < proposedCurrents.length; i++) {
+            final current = proposedCurrents[i];
+            final previousCurrent = previousCurrents[i];
+            final currentDelta = (current - previousCurrent).abs();
+            final currentScale = current.abs() > previousCurrent.abs()
+                ? current.abs()
+                : previousCurrent.abs();
+            final currentTolerance = 1e-9 + 1e-6 * currentScale;
+            if (!currentDelta.isFinite || currentDelta > currentTolerance) {
+              currentsConverged = false;
+              break;
+            }
+          }
+          if (!currentsConverged) break;
+        }
+
+        if (limitedMode) {
+          final anyLimited = devices.any((d) => d.limitedThisIteration);
+          if (nodesConverged && currentsConverged && !anyLimited) {
+            return proposed;
+          }
+          // Iterations that haven't settled by now are usually bouncing
+          // between two points (typical of regenerative feedback pairs).
+          // Under-relax the voltage update to break the cycle. Healthy
+          // circuits converge long before this kicks in.
+          final relax = iter < 25 ? 1.0 : (iter < 80 ? 0.5 : 0.2);
+          if (relax < 1.0) {
+            for (var i = 0; i < nodeCount; i++) {
+              final g = guess.nodeVoltages[i];
+              nextVoltages[i] = g + relax * (proposed.nodeVoltages[i] - g);
+            }
+            guess = Solution(
+              nextVoltages,
+              proposed.branchCurrents,
+              allBranchCurrents: {
+                for (final e in elements)
+                  if (e.extraUnknowns > 0) e: proposed.branchCurrentsFor(e),
+              },
+            );
+          } else {
+            guess = proposed;
+          }
+        } else {
+          final damped = Solution(
+            nextVoltages,
+            proposed.branchCurrents,
+            allBranchCurrents: {
+              for (final e in elements)
+                if (e.extraUnknowns > 0) e: proposed.branchCurrentsFor(e),
+            },
+          );
+          guess = damped;
+          if (maxDelta < tolerance && currentsConverged) return damped;
+        }
+      }
+
+      throw ConvergenceError(
+        'no convergence in $maxIterations iterations'
+        '${worstNode > 0 ? ' (node $worstNode still moving by '
+                  '${worstDelta.toStringAsExponential(2)} V)' : ''}',
+      );
+    } finally {
+      for (final d in devices) {
+        d.endNewton();
+      }
+    }
+  }
+
   /// Solve one transient step of size `dt`, committing new state into
-  /// every Capacitor/Inductor. Uses solveDC() internally so nonlinear
-  /// devices are handled correctly at each timestep too.
+  /// every Capacitor/Inductor. Uses Newton-Raphson at the new timepoint so
+  /// nonlinear devices are handled correctly at each timestep too.
+  ///
+  /// Like SPICE, if the step cannot converge the timestep is cut in half
+  /// (recursively, up to dt / 2^10) and the interval is covered with two
+  /// shorter steps, rather than aborting the whole simulation. The
+  /// returned solution is the state at the end of the full `dt`.
 
   Solution step(double dt) {
     if (dt <= 0 || !dt.isFinite) {
@@ -1809,6 +2126,28 @@ class Circuit {
       );
     }
 
+    return _advance(dt, 0);
+  }
+
+  Solution _advance(double dt, int depth) {
+    try {
+      return _stepOnce(dt);
+    } on ConvergenceError catch (e) {
+      if (depth >= _maxStepCuts) {
+        throw ConvergenceError(
+          'Transient Newton-Raphson solver failed to converge at '
+          't=${_simulationTime.toStringAsExponential(4)} s even after '
+          'cutting the timestep $depth times '
+          '(dt=${dt.toStringAsExponential(2)} s): ${e.message}',
+        );
+      }
+      final half = dt / 2.0;
+      _advance(half, depth + 1);
+      return _advance(half, depth + 1);
+    }
+  }
+
+  Solution _stepOnce(double dt) {
     final nextTime = _simulationTime + dt;
     for (final element in elements) {
       if (element is TimeDependentElement) {
@@ -1817,87 +2156,59 @@ class Circuit {
     }
 
     Solution? guess = _lastSolution;
+    Solution? nonlinearResult;
 
     if (hasNonlinearElements) {
-      final gainScales = guess == null ? _opAmpGainContinuationScales() : [1.0];
+      final freshStart = guess == null;
+      final gainScales = freshStart ? _opAmpGainContinuationScales() : [1.0];
+      var current = guess ?? _zeroSolution();
 
       try {
         for (final gainScale in gainScales) {
           _setOpAmpGainScale(gainScale);
-          bool converged = false;
-
-          for (int iter = 0; iter < 200; iter++) {
-            final proposed = solve(dt: dt, guess: guess);
-            final previous = guess;
-
-            if (previous == null) {
-              guess = proposed;
-              continue;
-            }
-
-            var maxDelta = 0.0;
-            final damped = List<double>.generate(nodeCount, (i) {
-              final delta = proposed.nodeVoltages[i] - previous.nodeVoltages[i];
-              final clamped = delta.abs() > 0.3
-                  ? 0.3 * (delta.isNegative ? -1.0 : 1.0)
-                  : delta;
-              if (clamped.abs() > maxDelta) maxDelta = clamped.abs();
-              return previous.nodeVoltages[i] + clamped;
-            });
-
-            bool currentsConverged = true;
-            for (final e in elements) {
-              if (e.extraUnknowns <= 0) continue;
-              final proposedCurrents = proposed.branchCurrentsFor(e);
-              final previousCurrents = previous.branchCurrentsFor(e);
-              if (proposedCurrents.length != previousCurrents.length) {
-                currentsConverged = false;
-                break;
-              }
-              for (var i = 0; i < proposedCurrents.length; i++) {
-                final current = proposedCurrents[i];
-                final previousCurrent = previousCurrents[i];
-                final currentDelta = (current - previousCurrent).abs();
-                final currentScale = current.abs() > previousCurrent.abs()
-                    ? current.abs()
-                    : previousCurrent.abs();
-                final currentTolerance = 1e-9 + 1e-6 * currentScale;
-                if (!currentDelta.isFinite || currentDelta > currentTolerance) {
-                  currentsConverged = false;
-                  break;
-                }
-              }
-              if (!currentsConverged) break;
-            }
-
-            guess = Solution(
-              damped,
-              proposed.branchCurrents,
-              allBranchCurrents: {
-                for (final e in elements)
-                  if (e.extraUnknowns > 0) e: proposed.branchCurrentsFor(e),
-              },
+          try {
+            current = _newton(
+              dt: dt,
+              start: current,
+              maxIterations: 200,
+              tolerance: 1e-9,
+              gmin: kDefaultGmin,
             );
-
-            if (maxDelta < 1e-9 && currentsConverged) {
-              converged = true;
-              break;
+          } on ConvergenceError {
+            // Fall back to the original damped Newton, then to gmin
+            // stepping at this timepoint (which can reach a distant stable
+            // state when a regenerative circuit flips), before giving up
+            // on this timestep (the caller will then try a shorter one).
+            try {
+              current = _newton(
+                dt: dt,
+                start: current,
+                maxIterations: 200,
+                tolerance: 1e-9,
+                gmin: kDefaultGmin,
+                legacyMaxStep: 0.3,
+              );
+            } on ConvergenceError {
+              try {
+                current = _gminStepping(
+                  maxIterations: 200,
+                  tolerance: 1e-9,
+                  dt: dt,
+                  start: current,
+                );
+              } finally {
+                _gshunt = 0.0;
+              }
             }
-          }
-
-          if (!converged) {
-            throw StateError(
-              'Transient Newton-Raphson solver failed to converge '
-              'within 200 iterations.',
-            );
           }
         }
       } finally {
         _setOpAmpGainScale(1.0);
       }
+      nonlinearResult = current;
     }
 
-    final s = hasNonlinearElements ? guess! : solve(dt: dt);
+    final s = nonlinearResult ?? solve(dt: dt);
 
     for (final element in elements) {
       if (element is TransientElement) {

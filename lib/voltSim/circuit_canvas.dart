@@ -30,6 +30,10 @@ class CircuitCanvas extends StatefulWidget {
   final VoidCallback? onTopologyChanged;
   final ValueChanged<String?>? onSelectionChanged;
 
+  /// Fired when a component or wire is double-tapped. The screen plots it on
+  /// the oscilloscope.
+  final void Function({String? componentId, String? wireId})? onInspect;
+
   const CircuitCanvas({
     super.key,
     this.gridType = true,
@@ -39,6 +43,7 @@ class CircuitCanvas extends StatefulWidget {
     this.onBackgroundTap,
     this.onTopologyChanged, // SIM:
     this.onSelectionChanged,
+    this.onInspect,
   });
 
   @override
@@ -291,7 +296,63 @@ class CircuitCanvasState extends State<CircuitCanvas> {
   // COMPONENT SELECTION
   // ============================================================
 
+  // Double-tap detection is done by hand (two taps on the same target within
+  // 350 ms) so a single tap still selects instantly instead of waiting for a
+  // double-tap timeout.
+  String? _lastTapKey;
+  DateTime? _lastTapAt;
+
+  bool _isDoubleTap(String key) {
+    final now = DateTime.now();
+    final last = _lastTapAt;
+    final isDouble =
+        _lastTapKey == key &&
+        last != null &&
+        now.difference(last) < const Duration(milliseconds: 350);
+    if (isDouble) {
+      _lastTapKey = null;
+      _lastTapAt = null;
+    } else {
+      _lastTapKey = key;
+      _lastTapAt = now;
+    }
+    return isDouble;
+  }
+
+  // Switch types that get an on-canvas flip button next to the symbol.
+  static const Set<String> _flippableSwitchTypes = {
+    'spstSwitch',
+    'spdtSwitch',
+    'dpdtSwitch',
+    'analogSwitch',
+    'voltageControlledSwitch',
+    'currentControlledSwitch',
+    'circuitBreaker',
+  };
+
+  void _flipSwitch(String id) {
+    final component = widget.board.components[id];
+    if (component == null) return;
+    final type = component.def.engineType;
+    if (type == 'spdtSwitch' || type == 'dpdtSwitch') {
+      final current =
+          ((component.params['position'] as num?)?.toDouble() ?? 0.0) >= 0.5
+          ? 1
+          : 0;
+      widget.board.setComponentParamValue(id, 'position', 1 - current);
+    } else {
+      widget.board.setComponentParamValue(
+        id,
+        'closed',
+        !(component.params['closed'] == true),
+      );
+    }
+  }
+
   void _selectComponent(String id) {
+    if (_isDoubleTap('c:$id')) {
+      widget.onInspect?.call(componentId: id);
+    }
     setState(() {
       _selectedComponentId = id;
       _selectedWireId = null;
@@ -467,6 +528,9 @@ class CircuitCanvasState extends State<CircuitCanvas> {
                       );
 
                       if (wireId != null) {
+                        if (_isDoubleTap('w:$wireId')) {
+                          widget.onInspect?.call(wireId: wireId);
+                        }
                         _selectWire(wireId);
                       } else {
                         _handleBackgroundTap();
@@ -502,6 +566,12 @@ class CircuitCanvasState extends State<CircuitCanvas> {
                       onTap: () {
                         _selectComponent(component.id);
                       },
+                      onFlip:
+                          _flippableSwitchTypes.contains(
+                            component.def.engineType,
+                          )
+                          ? () => _flipSwitch(component.id)
+                          : null,
                       onPinTap: (pinIndex) {
                         _onPinTap(PinRef(component.id, pinIndex));
                       },
@@ -724,6 +794,12 @@ class _AnimatedComponentSymbolState extends State<_AnimatedComponentSymbol>
         ledColor: ledColor,
         ledIntensity: ledIntensity,
         rotorPhase: _rotor?.value ?? 0.0,
+        switchClosed: widget.component.params['closed'] == true,
+        switchPosition:
+            ((widget.component.params['position'] as num?)?.toDouble() ?? 0.0) >=
+                0.5
+            ? 1
+            : 0,
       ),
     );
     final rotor = _rotor;
@@ -750,7 +826,11 @@ class _PlacedComponentWidget extends StatelessWidget {
     required this.onMoveStart,
     required this.onMoveUpdate,
     required this.onMoveEnd,
+    this.onFlip,
   });
+
+  /// Non-null for switches: draws a flip button beside the symbol.
+  final VoidCallback? onFlip;
 
   final PlacedComponent component;
   final SimController sim;
@@ -783,11 +863,16 @@ class _PlacedComponentWidget extends StatelessWidget {
     final baseWidth = max(width, height);
     final baseHeight = max(width, height);
 
-    final hitWidth = baseWidth + pinHitRadius * 2;
-    final hitHeight = baseHeight + pinHitRadius * 2;
+    // Switches reserve extra transparent margin so the flip button sits
+    // inside this widget's bounds (and therefore receives taps) while still
+    // moving with the component.
+    final pad = pinHitRadius + (onFlip != null ? 44.0 : 0.0);
 
-    final symbolLeft = pinHitRadius + (baseWidth - width) / 2;
-    final symbolTop = pinHitRadius + (baseHeight - height) / 2;
+    final hitWidth = baseWidth + pad * 2;
+    final hitHeight = baseHeight + pad * 2;
+
+    final symbolLeft = pad + (baseWidth - width) / 2;
+    final symbolTop = pad + (baseHeight - height) / 2;
 
     // Calculate pin positions after rotation.
     Offset rotatedPinPosition(Offset pin) {
@@ -810,8 +895,8 @@ class _PlacedComponentWidget extends StatelessWidget {
     }
 
     return Positioned(
-      left: left - (baseWidth - width) / 2 - pinHitRadius,
-      top: top - (baseHeight - height) / 2 - pinHitRadius,
+      left: left - (baseWidth - width) / 2 - pad,
+      top: top - (baseHeight - height) / 2 - pad,
       width: hitWidth,
       height: hitHeight,
       child: Stack(
@@ -822,8 +907,8 @@ class _PlacedComponentWidget extends StatelessWidget {
           // GestureDetector is deliberately OUTSIDE Transform.rotate.
           // This preserves the original drag coordinate behaviour.
           Positioned(
-            left: pinHitRadius,
-            top: pinHitRadius,
+            left: pad,
+            top: pad,
             width: baseWidth,
             height: baseHeight,
             child: GestureDetector(
@@ -928,6 +1013,92 @@ class _PlacedComponentWidget extends StatelessWidget {
                   ),
                 ),
               ),
+            ),
+
+          // FLIP BUTTON (switches only). Placed on whichever side of the
+          // part is farthest from every pin so it never covers a terminal.
+          if (onFlip != null)
+            Builder(
+              builder: (context) {
+                const buttonRadius = 14.0;
+                final center = Offset(pad + baseWidth / 2, pad + baseHeight / 2);
+                final oddTurns = turns.isOdd;
+                final ex = oddTurns ? height : width;
+                final ey = oddTurns ? width : height;
+
+                final candidates = <Offset>[
+                  Offset(0, -(ey / 2 + 24)), // above
+                  Offset(ex / 2 + 18, -(ey / 2 + 18)), // above-right
+                  Offset(-(ex / 2 + 18), -(ey / 2 + 18)), // above-left
+                  Offset(ex / 2 + 26, 0), // right
+                  Offset(-(ex / 2 + 26), 0), // left
+                  Offset(0, ey / 2 + 26), // below
+                ];
+
+                final pinCenters = <Offset>[
+                  for (final pin in def.pins)
+                    Offset(
+                      symbolLeft + rotatedPinPosition(pin).dx,
+                      symbolTop + rotatedPinPosition(pin).dy,
+                    ),
+                ];
+
+                var chosen = candidates.first;
+                var bestClearance = -1.0;
+                for (final candidate in candidates) {
+                  final spot = center + candidate;
+                  var clearance = double.infinity;
+                  for (final pinCenter in pinCenters) {
+                    clearance = min(clearance, (spot - pinCenter).distance);
+                  }
+                  if (clearance >= pinHitRadius + buttonRadius + 4) {
+                    chosen = candidate;
+                    bestClearance = clearance;
+                    break;
+                  }
+                  if (clearance > bestClearance) {
+                    bestClearance = clearance;
+                    chosen = candidate;
+                  }
+                }
+
+                final spot = center + chosen;
+                final type = component.def.engineType;
+                final isThrow = type == 'spdtSwitch' || type == 'dpdtSwitch';
+                final closed = component.params['closed'] == true;
+
+                return Positioned(
+                  left: spot.dx - buttonRadius,
+                  top: spot.dy - buttonRadius,
+                  width: buttonRadius * 2,
+                  height: buttonRadius * 2,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: onFlip,
+                    child: Container(
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: const Color(0xFF26313D),
+                        border: Border.all(
+                          color: (isThrow || closed)
+                              ? const Color(0xFF46F0A0)
+                              : const Color(0xFF7C8798),
+                          width: 1.5,
+                        ),
+                      ),
+                      child: Icon(
+                        isThrow
+                            ? Icons.swap_vert
+                            : (closed ? Icons.toggle_on : Icons.toggle_off),
+                        size: 18,
+                        color: (isThrow || closed)
+                            ? const Color(0xFF46F0A0)
+                            : const Color(0xFFB8C4D0),
+                      ),
+                    ),
+                  ),
+                );
+              },
             ),
         ],
       ),

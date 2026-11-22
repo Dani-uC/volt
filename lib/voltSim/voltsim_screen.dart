@@ -23,6 +23,8 @@ class _VoltSimScreenState extends State<VoltSimScreen> {
 
   final GlobalKey<CircuitCanvasState> _canvasKey =
       GlobalKey<CircuitCanvasState>();
+  final GlobalKey<SimOutputPanelState> _outputKey =
+      GlobalKey<SimOutputPanelState>();
 
   String? _selectedComponentId;
 
@@ -114,6 +116,34 @@ class _VoltSimScreenState extends State<VoltSimScreen> {
     if (board.redo()) sim.rebuild(board);
   }
 
+  /// Double-tap on a component or wire: plot it on the (enlarged) scope.
+  void _inspectOnScope({String? componentId, String? wireId}) {
+    final AddTraceResult result;
+    if (componentId != null) {
+      result = sim.addComponentTrace(componentId);
+    } else if (wireId != null) {
+      result = sim.addWireTrace(wireId);
+    } else {
+      return;
+    }
+
+    if (result == AddTraceResult.full) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text(
+              'The scope is full (5 channels). Remove one to add another.',
+            ),
+            duration: Duration(seconds: 2),
+          ),
+        );
+    }
+    if (result != AddTraceResult.invalid) {
+      _outputKey.currentState?.revealScope();
+    }
+  }
+
   void _duplicateSelectedComponent() {
     final id = _selectedComponentId;
     if (id == null) return;
@@ -196,13 +226,13 @@ class _VoltSimScreenState extends State<VoltSimScreen> {
                       }
                     },
                     onTopologyChanged: () => sim.rebuild(board),
+                    onInspect: _inspectOnScope,
                   ),
                 ),
-                Positioned(
-                  left: 8,
-                  top: 8,
-                  width: 220,
-                  child: SimOutputPanel(sim: sim),
+                // Floating monitor. It positions itself (draggable) inside
+                // the full-size area; empty space stays click-through.
+                Positioned.fill(
+                  child: SimOutputPanel(key: _outputKey, sim: sim),
                 ),
 
                 // ----------------------------------------------
@@ -261,12 +291,7 @@ class _VoltSimScreenState extends State<VoltSimScreen> {
                       onSnapToGridChanged: (value) {
                         setState(() => _snapToGrid = value);
                       },
-                      stepsPerFrame: sim.stepsPerFrame,
-                      onStepsPerFrameChanged: (value) {
-                        setState(() => sim.stepsPerFrame = value.round());
-                        // Re-send Start so a running sim picks up the new rate
-                        if (sim.running) sim.start();
-                      },
+                      sim: sim,
                     ),
                   ),
                 ),

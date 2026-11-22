@@ -1,69 +1,89 @@
 import 'package:material_ui/material_ui.dart';
+import '../data/volt_repository.dart';
 import '../theme/app_theme.dart';
+import '../widget/async_states.dart';
 
-class _Ranker {
-  final String name;
-  final int xp;
-  const _Ranker(this.name, this.xp);
-}
-
-const _rankers = [
-  _Ranker('kelechi_dev', 4820),
-  _Ranker('mariana.rf', 4510),
-  _Ranker('you', 4290),
-  _Ranker('bit_flipper', 3990),
-  _Ranker('sam_wires', 3760),
-  _Ranker('nk_embedded', 3400),
-  _Ranker('leo.circuits', 3110),
-];
-
-class LeaderboardScreen extends StatelessWidget {
+class LeaderboardScreen extends StatefulWidget {
   const LeaderboardScreen({super.key});
 
   @override
-  Widget build(BuildContext context) {
-    final top3 = _rankers.take(3).toList();
-    final rest = _rankers.skip(3).toList();
+  State<LeaderboardScreen> createState() => _LeaderboardScreenState();
+}
 
-    return CustomScrollView(
-      slivers: [
-        const SliverAppBar(
-          pinned: true,
-          title: Text('Leaderboard'),
-        ),
-        SliverToBoxAdapter(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 6, 20, 24),
-            child: _Podium(top3: top3),
-          ),
-        ),
-        SliverPadding(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 32),
-          sliver: SliverList(
-            delegate: SliverChildBuilderDelegate(
-              (context, i) {
-                final ranker = rest[i];
-                final rank = i + 4;
-                return Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: _RankTile(
-                    rank: rank,
-                    ranker: ranker,
-                    highlighted: ranker.name == 'you',
+class _LeaderboardScreenState extends State<LeaderboardScreen> {
+  late Future<List<Ranker>> _future = VoltRepository.fetchLeaderboard();
+
+  Future<void> _refresh() async {
+    final f = VoltRepository.fetchLeaderboard();
+    setState(() => _future = f);
+    try {
+      await f;
+    } catch (_) {
+      // FutureBuilder shows the error state.
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<List<Ranker>>(
+      future: _future,
+      builder: (context, snapshot) {
+        if (snapshot.hasError) return ErrorView(onRetry: _refresh);
+        if (!snapshot.hasData) return const LoadingView();
+
+        final rankers = snapshot.data!;
+        final myId = VoltRepository.currentUserId;
+        // The podium needs three people; with fewer, just show the list.
+        final showPodium = rankers.length >= 3;
+        final top3 = showPodium ? rankers.take(3).toList() : <Ranker>[];
+        final rest = showPodium ? rankers.skip(3).toList() : rankers;
+        final firstRank = showPodium ? 4 : 1;
+
+        return RefreshIndicator(
+          onRefresh: _refresh,
+          child: CustomScrollView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            slivers: [
+              const SliverAppBar(
+                pinned: true,
+                title: Text('Leaderboard'),
+              ),
+              if (showPodium)
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 6, 20, 24),
+                    child: _Podium(top3: top3),
                   ),
-                );
-              },
-              childCount: rest.length,
-            ),
+                ),
+              SliverPadding(
+                padding: EdgeInsets.fromLTRB(20, showPodium ? 0 : 6, 20, 32),
+                sliver: SliverList(
+                  delegate: SliverChildBuilderDelegate(
+                    (context, i) {
+                      final ranker = rest[i];
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 10),
+                        child: _RankTile(
+                          rank: i + firstRank,
+                          ranker: ranker,
+                          highlighted: ranker.id == myId,
+                        ),
+                      );
+                    },
+                    childCount: rest.length,
+                  ),
+                ),
+              ),
+            ],
           ),
-        ),
-      ],
+        );
+      },
     );
   }
 }
 
 class _Podium extends StatelessWidget {
-  final List<_Ranker> top3;
+  final List<Ranker> top3;
   const _Podium({required this.top3});
 
   @override
@@ -93,7 +113,7 @@ class _Podium extends StatelessWidget {
 }
 
 class _PodiumSpot extends StatelessWidget {
-  final _Ranker ranker;
+  final Ranker ranker;
   final int place;
   final double height;
 
@@ -168,7 +188,7 @@ class _PodiumSpot extends StatelessWidget {
 
 class _RankTile extends StatelessWidget {
   final int rank;
-  final _Ranker ranker;
+  final Ranker ranker;
   final bool highlighted;
 
   const _RankTile({

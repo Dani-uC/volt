@@ -16,6 +16,8 @@ class CircuitSymbolPainter extends CustomPainter {
     this.ledColor = const Color(0xFFFF4545),
     this.ledIntensity = 0.0,
     this.rotorPhase = 0.0,
+    this.switchClosed = false,
+    this.switchPosition = 0,
   });
 
   /// Component definition to draw. This makes the painter usable both
@@ -27,6 +29,12 @@ class CircuitSymbolPainter extends CustomPainter {
   final Color ledColor;
   final double ledIntensity;
   final double rotorPhase;
+
+  /// Contact state for SPST / breaker / analog-type switches.
+  final bool switchClosed;
+
+  /// Throw selected on SPDT / DPDT switches (0 or 1).
+  final int switchPosition;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -155,6 +163,44 @@ class CircuitSymbolPainter extends CustomPainter {
         _drawMosfet(canvas, line, p, paint);
         break;
 
+      case 'SPST switch':
+      case 'Circuit breaker':
+        _drawSpst(canvas, line, p, fillPaint);
+        break;
+
+      case 'Analog switch':
+      case 'Voltage-controlled switch':
+      case 'Current-controlled switch':
+        _drawControlledSwitch(canvas, line, p, fillPaint);
+        break;
+
+      case 'SPDT switch':
+        _drawThrow(canvas, line, p, fillPaint, poleY: 2, throwTopY: 0, throwBottomY: 4, x0: 1, x1: 3, width: 4);
+        break;
+
+      case 'DPDT switch':
+        {
+        _drawThrow(canvas, line, p, fillPaint, poleY: 1, throwTopY: 0, throwBottomY: 2, x0: 2, x1: 6, width: 8);
+        _drawThrow(canvas, line, p, fillPaint, poleY: 5, throwTopY: 4, throwBottomY: 6, x0: 2, x1: 6, width: 8);
+        // Dashed mechanical link between the two blades.
+        final linkX = 4.0;
+        final bladeTopY = switchPosition == 0 ? 0.5 : 1.5;
+        final bladeBottomY = switchPosition == 0 ? 4.5 : 5.5;
+        final linkPaint = Paint()
+          ..color = strokeColor.withAlpha(150)
+          ..strokeWidth = 1.0;
+        var y = bladeTopY;
+        while (y < bladeBottomY) {
+          canvas.drawLine(
+            p(linkX, y),
+            p(linkX, math.min(y + 0.18, bladeBottomY)),
+            linkPaint,
+          );
+          y += 0.36;
+        }
+        }
+        break;
+
       case 'Ideal op-amp':
       case 'Non-ideal op-amp':
       case 'LM741':
@@ -214,6 +260,75 @@ class CircuitSymbolPainter extends CustomPainter {
         );
         break;
     }
+  }
+
+  void _contactDot(Canvas canvas, Offset center, Paint fill) {
+    canvas.drawCircle(center, 2.6, fill);
+  }
+
+  /// Two-terminal switch on a 6 x 2 footprint: blade lies flat when closed
+  /// and lifts away when open.
+  void _drawSpst(
+    Canvas canvas,
+    void Function(double, double, double, double) line,
+    Offset Function(double, double) p,
+    Paint fill,
+  ) {
+    line(0, 1, 1.6, 1);
+    line(4.4, 1, 6, 1);
+    _contactDot(canvas, p(1.6, 1), fill);
+    _contactDot(canvas, p(4.4, 1), fill);
+    if (switchClosed) {
+      line(1.6, 1, 4.4, 1);
+    } else {
+      line(1.6, 1, 4.0, 0.15);
+    }
+  }
+
+  /// Analog / controlled switch on a 6 x 4 footprint: the switched path runs
+  /// across the top, the control terminal hangs below.
+  void _drawControlledSwitch(
+    Canvas canvas,
+    void Function(double, double, double, double) line,
+    Offset Function(double, double) p,
+    Paint fill,
+  ) {
+    _drawSpst(canvas, line, p, fill);
+    line(3, 4, 3, 2.6);
+    final arrow = Path()
+      ..moveTo(p(2.7, 3.0).dx, p(2.7, 3.0).dy)
+      ..lineTo(p(3.0, 2.5).dx, p(3.0, 2.5).dy)
+      ..lineTo(p(3.3, 3.0).dx, p(3.3, 3.0).dy);
+    canvas.drawPath(arrow, Paint()
+      ..color = strokeColor
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeWidth
+      ..strokeCap = StrokeCap.round);
+  }
+
+  /// One pole with two throws: lead in from the left at [poleY], leads out
+  /// to the right at [throwTopY] / [throwBottomY]; the blade rests on the
+  /// throw selected by [switchPosition] (0 = top, 1 = bottom).
+  void _drawThrow(
+    Canvas canvas,
+    void Function(double, double, double, double) line,
+    Offset Function(double, double) p,
+    Paint fill, {
+    required double poleY,
+    required double throwTopY,
+    required double throwBottomY,
+    required double x0,
+    required double x1,
+    required double width,
+  }) {
+    line(0, poleY, x0, poleY);
+    line(x1, throwTopY, width, throwTopY);
+    line(x1, throwBottomY, width, throwBottomY);
+    _contactDot(canvas, p(x0, poleY), fill);
+    _contactDot(canvas, p(x1, throwTopY), fill);
+    _contactDot(canvas, p(x1, throwBottomY), fill);
+    final targetY = switchPosition == 0 ? throwTopY : throwBottomY;
+    line(x0, poleY, x1, targetY);
   }
 
   void _drawResistor(
@@ -554,6 +669,8 @@ class CircuitSymbolPainter extends CustomPainter {
         oldDelegate.strokeWidth != strokeWidth ||
         oldDelegate.ledColor != ledColor ||
         oldDelegate.ledIntensity != ledIntensity ||
-        oldDelegate.rotorPhase != rotorPhase;
+        oldDelegate.rotorPhase != rotorPhase ||
+        oldDelegate.switchClosed != switchClosed ||
+        oldDelegate.switchPosition != switchPosition;
   }
 }

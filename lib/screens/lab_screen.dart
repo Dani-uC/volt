@@ -1,54 +1,115 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:volt/voltSim/voltsim_screen.dart';
+import '../data/volt_repository.dart';
 import '../theme/app_theme.dart';
 import '../widget/volt_mascot.dart';
 
-class LabScreen extends StatelessWidget {
+class LabScreen extends StatefulWidget {
   const LabScreen({super.key});
 
   @override
+  State<LabScreen> createState() => _LabScreenState();
+}
+
+class _LabScreenState extends State<LabScreen> {
+  late Future<List<SavedCircuit>> _future = VoltRepository.fetchCircuits();
+
+  void _reload() {
+    if (!mounted) return;
+    setState(() => _future = VoltRepository.fetchCircuits());
+  }
+
+  Future<void> _refresh() async {
+    final f = VoltRepository.fetchCircuits();
+    setState(() => _future = f);
+    try {
+      await f;
+    } catch (_) {
+      // The saved-circuits section shows the error state.
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return CustomScrollView(
-      slivers: [
-        const SliverAppBar(pinned: true, title: Text('Circuit lab')),
-        SliverPadding(
-          padding: const EdgeInsets.fromLTRB(20, 6, 20, 32),
-          sliver: SliverList(
-            delegate: SliverChildListDelegate([
-              const _SimulatorCard(),
-              const SizedBox(height: 28),
-              Text(
-                'SAVED CIRCUITS',
-                style: Theme.of(context).textTheme.labelSmall,
-              ),
-              const SizedBox(height: 12),
-              const _CircuitTile(
-                name: 'Voltage Divider',
-                subtitle: '4 nodes · 3 components',
-                icon: Icons.call_split_rounded,
-              ),
-              const SizedBox(height: 10),
-              const _CircuitTile(
-                name: 'RC Low-Pass Filter',
-                subtitle: '3 nodes · 2 components',
-                icon: Icons.graphic_eq_rounded,
-              ),
-              const SizedBox(height: 10),
-              const _CircuitTile(
-                name: 'AND Gate Test Bench',
-                subtitle: '6 nodes · 5 components',
-                icon: Icons.memory_rounded,
-              ),
-            ]),
+    return RefreshIndicator(
+      onRefresh: _refresh,
+      child: CustomScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        slivers: [
+          const SliverAppBar(pinned: true, title: Text('Circuit lab')),
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(20, 6, 20, 32),
+            sliver: SliverList(
+              delegate: SliverChildListDelegate([
+                // Reload the list when the user comes back from the simulator,
+                // in case they saved a circuit there.
+                _SimulatorCard(onReturn: _reload),
+                const SizedBox(height: 28),
+                Text(
+                  'SAVED CIRCUITS',
+                  style: Theme.of(context).textTheme.labelSmall,
+                ),
+                const SizedBox(height: 12),
+                FutureBuilder<List<SavedCircuit>>(
+                  future: _future,
+                  builder: (context, snapshot) {
+                    if (snapshot.hasError) {
+                      return Row(
+                        children: [
+                          const Expanded(
+                            child: Text("Couldn't load your circuits."),
+                          ),
+                          TextButton(
+                            onPressed: _reload,
+                            child: const Text('Retry'),
+                          ),
+                        ],
+                      );
+                    }
+                    if (!snapshot.hasData) {
+                      return const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 24),
+                        child: Center(child: CircularProgressIndicator()),
+                      );
+                    }
+                    final circuits = snapshot.data!;
+                    if (circuits.isEmpty) {
+                      return const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 8),
+                        child: Text(
+                          'No saved circuits yet. Build one in the simulator '
+                          'and it will show up here.',
+                          style: TextStyle(color: AppColors.textSecondary),
+                        ),
+                      );
+                    }
+                    return Column(
+                      children: [
+                        for (final c in circuits) ...[
+                          _CircuitTile(
+                            name: c.name,
+                            subtitle:
+                                '${c.nodeCount} nodes · ${c.componentCount} components',
+                            icon: Icons.electrical_services_rounded,
+                          ),
+                          const SizedBox(height: 10),
+                        ],
+                      ],
+                    );
+                  },
+                ),
+              ]),
+            ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }
 
 class _SimulatorCard extends StatelessWidget {
-  const _SimulatorCard();
+  final VoidCallback onReturn;
+  const _SimulatorCard({required this.onReturn});
 
   @override
   Widget build(BuildContext context) {
@@ -91,13 +152,14 @@ class _SimulatorCard extends StatelessWidget {
                 child: VoltButton(
                   label: 'New circuit',
                   icon: Icons.add_rounded,
-                  onPressed: () {
-                    Navigator.push(
+                  onPressed: () async {
+                    await Navigator.push(
                       context,
                       MaterialPageRoute(
                         builder: (context) => const VoltSimScreen(),
                       ),
                     );
+                    onReturn();
                   },
                 ),
               ),

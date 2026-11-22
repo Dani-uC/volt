@@ -1,247 +1,1185 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
+import 'voltSim_Engine/scope_trace.dart';
 import 'voltSim_Engine/sim_controller.dart';
 
+/// Colours for the (up to five) scope channels, indexed by
+/// [ScopeTrace.colorSlot].
+const List<Color> kScopeTraceColors = <Color>[
+  Color(0xFF46F0A0), // phosphor green
+  Color(0xFFFFD84D), // yellow
+  Color(0xFF4DD0FF), // cyan
+  Color(0xFFFF6BD6), // magenta
+  Color(0xFFFF9A4D), // orange
+];
+
+Color _traceColor(ScopeTrace trace) =>
+    kScopeTraceColors[trace.colorSlot % kScopeTraceColors.length];
+
+/// Floating monitor: node voltages, component currents and an oscilloscope.
+///
+/// Folding:
+///   * header chevron  - collapse everything except the title bar;
+///   * header scope button - hide the node-voltage / current readouts and
+///     enlarge the oscilloscope across the screen (and back again).
+///
+/// The panel floats: drag it by its title bar. Double-tapping a component or
+/// wire on the canvas adds it to the scope (see [SimOutputPanelState.revealScope]).
 class SimOutputPanel extends StatefulWidget {
   const SimOutputPanel({super.key, required this.sim});
   final SimController sim;
 
   @override
-  State<SimOutputPanel> createState() => _SimOutputPanelState();
+  State<SimOutputPanel> createState() => SimOutputPanelState();
 }
 
-class _SimOutputPanelState extends State<SimOutputPanel> {
-  static const _panel = Color(0xE61A1F29);
+class SimOutputPanelState extends State<SimOutputPanel> {
+  static const _panel = Color(0xF21A1F29);
   static const _text = Color(0xFFE7ECF2);
   static const _dim = Color(0xFF7C8798);
+  static const _line = Color(0xFF2E3744);
   static const _phosphor = Color(0xFF46F0A0);
 
-  bool _expanded = true;
-  int _scopeNode =
-      1; // raw solver node ID for the selected logical monitor node
+  /// Wall-clock seconds of history shown when the time base is on Auto.
+  static const double _autoWallSeconds = 4.0;
 
-  String _fmt(double v, String unit) {
-    final a = v.abs();
-    if (a == 0) return '0 $unit';
-    if (a >= 1) return '${v.toStringAsFixed(3)} $unit';
-    if (a >= 1e-3) return '${(v * 1e3).toStringAsFixed(3)} m$unit';
-    if (a >= 1e-6) return '${(v * 1e6).toStringAsFixed(3)} µ$unit';
-    return '${(v * 1e9).toStringAsFixed(3)} n$unit';
+  static const double _compactWidth = 220;
+  static const double _margin = 8;
+
+  bool _collapsed = false;
+  bool _showReadouts = true;
+  Offset _offset = const Offset(_margin, _margin);
+
+  int? _selectedTraceId;
+  double? _timePerDiv; // null = Auto
+  bool _hold = false;
+  double _holdEnd = 0.0;
+  double? _cursorX;
+
+  /// Called by the screen when something is double-tapped on the canvas:
+  /// unfold the monitor and show the enlarged oscilloscope.
+  void revealScope() {
+    setState(() {
+      _collapsed = false;
+      _showReadouts = false;
+    });
   }
+
+  // ------------------------------------------------------------------
+  // helpers
+  // ------------------------------------------------------------------
+
+  double _effectiveTimePerDiv(SimController sim) =>
+      _timePerDiv ??
+      niceCeil125(
+        math.max(1e-6, _autoWallSeconds * sim.timeScale / 10.0),
+      ).clamp(kTimePerDivSteps.first, kTimePerDivSteps.last).toDouble();
+
+  void _stepTimeBase(SimController sim, int direction) {
+    final current = _effectiveTimePerDiv(sim);
+    var index = 0;
+    var best = double.infinity;
+    for (var i = 0; i < kTimePerDivSteps.length; i++) {
+      final d = (math.log(kTimePerDivSteps[i]) - math.log(current)).abs();
+      if (d < best) {
+        best = d;
+        index = i;
+      }
+    }
+    final next = (index + direction).clamp(0, kTimePerDivSteps.length - 1);
+    setState(() => _timePerDiv = kTimePerDivSteps[next.toInt()]);
+  }
+
+  ScopeTrace? _selectedTrace(SimController sim) {
+    if (sim.traces.isEmpty) return null;
+    for (final t in sim.traces) {
+      if (t.id == _selectedTraceId) return t;
+    }
+    return sim.traces.first;
+  }
+
+  // ------------------------------------------------------------------
+  // build
+  // ------------------------------------------------------------------
 
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
       listenable: widget.sim,
       builder: (context, _) {
-        final sim = widget.sim;
-        final snap = sim.snapshot;
-        final monitorNodeIds = sim.monitorNodeIds;
-        final selectedScopeNode = monitorNodeIds.contains(_scopeNode)
-            ? _scopeNode
-            : (monitorNodeIds.isNotEmpty ? monitorNodeIds.first : 0);
+        return LayoutBuilder(
+          builder: (context, constraints) {
+            final enlarged = !_collapsed && !_showReadouts;
+            final maxW = constraints.maxWidth.isFinite
+                ? constraints.maxWidth
+                : 800.0;
+            final maxH = constraints.maxHeight.isFinite
+                ? constraints.maxHeight
+                : 600.0;
 
-        return Container(
-          decoration: BoxDecoration(
-            color: _panel,
-            borderRadius: BorderRadius.circular(10),
-          ),
-          padding: const EdgeInsets.all(10),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // Header
-              GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () => setState(() => _expanded = !_expanded),
-                child: Row(
-                  children: [
-                    const Text(
-                      'Output',
-                      style: TextStyle(
-                        color: _text,
-                        fontWeight: FontWeight.w700,
-                        fontSize: 13,
-                      ),
-                    ),
-                    const Spacer(),
-                    Icon(
-                      _expanded ? Icons.expand_less : Icons.expand_more,
-                      color: _dim,
-                      size: 20,
-                    ),
-                  ],
+            final width = enlarged
+                ? math.max(240.0, maxW - _margin * 2)
+                : math.min(_compactWidth, math.max(120.0, maxW - _margin * 2));
+            final double? height = enlarged
+                ? (maxH * 0.5)
+                      .clamp(260.0, 460.0)
+                      .clamp(0.0, math.max(0.0, maxH - _margin * 2))
+                      .toDouble()
+                : null;
+
+            final left = enlarged
+                ? _margin
+                : _offset.dx.clamp(0.0, math.max(0.0, maxW - width)).toDouble();
+            final topLimit = math.max(0.0, maxH - (height ?? 48.0));
+            final top = _offset.dy.clamp(0.0, topLimit).toDouble();
+
+            return Stack(
+              children: [
+                Positioned(
+                  left: left,
+                  top: top,
+                  width: width,
+                  height: height,
+                  child: _buildPanel(enlarged),
                 ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Widget _buildPanel(bool enlarged) {
+    final sim = widget.sim;
+
+    return Material(
+      color: _panel,
+      elevation: 8,
+      borderRadius: BorderRadius.circular(10),
+      clipBehavior: Clip.antiAlias,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(10, 6, 10, 10),
+        child: Column(
+          mainAxisSize: enlarged ? MainAxisSize.max : MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _buildHeader(sim),
+            if (!_collapsed) ...[
+              const SizedBox(height: 4),
+              ..._buildProblems(sim),
+              if (enlarged)
+                Expanded(child: _buildEnlargedScope(sim))
+              else
+                _buildCompactBody(sim),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ------------------------------------------------------------------
+  // header (drag handle + the two folds)
+  // ------------------------------------------------------------------
+
+  Widget _buildHeader(SimController sim) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onPanUpdate: (details) => setState(() => _offset += details.delta),
+      onDoubleTap: () => setState(() => _collapsed = !_collapsed),
+      child: Row(
+        children: [
+          const Icon(Icons.drag_indicator, size: 16, color: _dim),
+          const SizedBox(width: 2),
+          const Expanded(
+            child: Text(
+              'Monitor',
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: _text,
+                fontWeight: FontWeight.w700,
+                fontSize: 13,
               ),
+            ),
+          ),
+          if (!_collapsed)
+            _TinyIconButton(
+              icon: _showReadouts ? Icons.show_chart : Icons.list_alt,
+              tooltip: _showReadouts
+                  ? 'Enlarge oscilloscope (hide readouts)'
+                  : 'Show node voltages & currents',
+              active: !_showReadouts,
+              onPressed: () => setState(() => _showReadouts = !_showReadouts),
+            ),
+          _TinyIconButton(
+            icon: _collapsed ? Icons.expand_more : Icons.expand_less,
+            tooltip: _collapsed ? 'Unfold monitor' : 'Fold monitor',
+            onPressed: () => setState(() => _collapsed = !_collapsed),
+          ),
+        ],
+      ),
+    );
+  }
 
-              if (_expanded) ...[
-                const SizedBox(height: 8),
+  List<Widget> _buildProblems(SimController sim) {
+    return [
+      for (final e in sim.errors)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 2),
+          child: Text(
+            e,
+            style: const TextStyle(color: Color(0xFFFFB454), fontSize: 12),
+          ),
+        ),
+      if (sim.engineError != null)
+        Text(
+          sim.engineError!,
+          style: const TextStyle(color: Color(0xFFFF6B6B), fontSize: 12),
+        ),
+    ];
+  }
 
-                // Problems first
-                if (sim.errors.isNotEmpty)
-                  for (final e in sim.errors)
-                    Text(
-                      e,
-                      style: const TextStyle(
-                        color: Color(0xFFFFB454),
-                        fontSize: 12,
+  // ------------------------------------------------------------------
+  // compact body: mini scope + node voltages + currents
+  // ------------------------------------------------------------------
+
+  Widget _buildCompactBody(SimController sim) {
+    final snap = sim.snapshot;
+    final nets = sim.monitorNets;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (sim.errors.isEmpty && snap == null)
+          const Text(
+            'Press Run to start the simulation.',
+            style: TextStyle(color: _dim, fontSize: 12),
+          ),
+
+        // Mini scope.
+        SizedBox(
+          height: 90,
+          width: double.infinity,
+          child: sim.traces.isEmpty
+              ? DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF0B0E13),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: const Center(
+                    child: Padding(
+                      padding: EdgeInsets.all(8),
+                      child: Text(
+                        'Double-tap a part or wire to plot it',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: _dim, fontSize: 11),
                       ),
                     ),
-                if (sim.engineError != null)
+                  ),
+                )
+              : GestureDetector(
+                  onTap: revealScope,
+                  child: CustomPaint(
+                    painter: _ScopePainter(
+                      traces: List<ScopeTrace>.of(sim.traces),
+                      names: {for (final t in sim.traces) t.id: sim.traceName(t)},
+                      selectedId: _selectedTrace(sim)?.id,
+                      tEnd: _hold ? _holdEnd : sim.scopeTime,
+                      window: _effectiveTimePerDiv(sim) * 10.0,
+                      compact: true,
+                    ),
+                  ),
+                ),
+        ),
+
+        if (snap != null) ...[
+          const SizedBox(height: 8),
+          const Text(
+            'Node voltages',
+            style: TextStyle(color: _dim, fontSize: 11),
+          ),
+          if (nets.isEmpty)
+            const Text(
+              'No measurable nodes.',
+              style: TextStyle(color: _dim, fontSize: 12),
+            ),
+          for (final net in nets)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 1),
+              child: Row(
+                children: [
                   Text(
-                    sim.engineError!,
+                    net.name,
                     style: const TextStyle(
-                      color: Color(0xFFFF6B6B),
+                      color: _text,
                       fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      fontFamily: 'monospace',
                     ),
                   ),
-
-                if (sim.errors.isEmpty && snap == null)
-                  const Text(
-                    'Press Run to start the simulation.',
-                    style: TextStyle(color: _dim, fontSize: 12),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      net.pinNames.join(' '),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(color: _dim, fontSize: 10),
+                    ),
                   ),
-
-                if (snap != null) ...[
-                  // Scope
-                  if (monitorNodeIds.isNotEmpty) ...[
-                    Row(
-                      children: [
-                        const Text(
-                          'Scope  ',
-                          style: TextStyle(color: _dim, fontSize: 12),
-                        ),
-                        DropdownButton<int>(
-                          value: selectedScopeNode,
-                          dropdownColor: const Color(0xFF1A1F29),
-                          isDense: true,
-                          underline: const SizedBox.shrink(),
-                          style: const TextStyle(
-                            color: _phosphor,
-                            fontSize: 12,
-                          ),
-                          items: [
-                            for (var i = 0; i < monitorNodeIds.length; i++)
-                              DropdownMenuItem(
-                                value: monitorNodeIds[i],
-                                child: Text('N${i + 1}'),
-                              ),
-                          ],
-                          onChanged: (node) {
-                            if (node != null) setState(() => _scopeNode = node);
-                          },
-                        ),
-                      ],
+                  Text(
+                    formatEngineering(
+                      sim.voltageAtNodeId(net.nodeId) ?? 0.0,
+                      'V',
                     ),
-                    const SizedBox(height: 4),
-                    SizedBox(
-                      height: 90,
-                      width: double.infinity,
-                      child: CustomPaint(
-                        painter: _ScopePainter(
-                          sim.scope[selectedScopeNode] ?? const [],
-                        ),
-                      ),
+                    style: const TextStyle(
+                      color: _text,
+                      fontSize: 12,
+                      fontFamily: 'monospace',
                     ),
-                    const SizedBox(height: 8),
-                  ],
-
-                  // Logical node voltages: wire endpoints are grouped so the
-                  // monitor does not expose the solver's internal wire nodes.
-                  const Text(
-                    'Node voltages',
-                    style: TextStyle(color: _dim, fontSize: 11),
                   ),
-                  if (monitorNodeIds.isEmpty)
-                    const Text(
-                      'No measurable nodes.',
-                      style: TextStyle(color: _dim, fontSize: 12),
-                    ),
-                  for (var i = 0; i < monitorNodeIds.length; i++)
-                    Text(
-                      'N${i + 1}  ${_fmt(sim.voltageAtNodeId(monitorNodeIds[i]) ?? 0.0, 'V')}',
+                ],
+              ),
+            ),
+          const SizedBox(height: 6),
+          const Text('Currents', style: TextStyle(color: _dim, fontSize: 11)),
+          for (final e in sim.componentCurrentEntries)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 1),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      e.key,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
                         color: _text,
                         fontSize: 12,
                         fontFamily: 'monospace',
                       ),
                     ),
-                  const SizedBox(height: 6),
+                  ),
+                  Text(
+                    formatEngineering(e.value, 'A'),
+                    style: const TextStyle(
+                      color: _text,
+                      fontSize: 12,
+                      fontFamily: 'monospace',
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ],
+    );
+  }
 
-                  // Internal wire branches stay available to the canvas and
-                  // selected-wire panel, but are hidden from this component list.
-                  const Text(
-                    'Currents',
+  // ------------------------------------------------------------------
+  // enlarged oscilloscope
+  // ------------------------------------------------------------------
+
+  Widget _buildEnlargedScope(SimController sim) {
+    final selected = _selectedTrace(sim);
+    final timePerDiv = _effectiveTimePerDiv(sim);
+    final window = timePerDiv * 10.0;
+    final tEnd = _hold ? _holdEnd : sim.scopeTime;
+    final names = {for (final t in sim.traces) t.id: sim.traceName(t)};
+
+    final stats = selected == null
+        ? null
+        : computeTraceStats(selected.buffer, tEnd - window, tEnd);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // Channel chips.
+        SizedBox(
+          height: 32,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            children: [
+              for (final t in sim.traces) _buildTraceChip(sim, t, selected),
+              if (sim.traces.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.only(top: 8),
+                  child: Text(
+                    'Double-tap a component or wire on the canvas to plot it '
+                    '(up to $kMaxScopeTraces channels).',
                     style: TextStyle(color: _dim, fontSize: 11),
                   ),
-                  for (final e in snap.componentCurrents.entries)
-                    if (!e.key.startsWith('__WIRE_'))
-                      Text(
-                        '${e.key}  ${_fmt(e.value, 'A')}',
-                        style: const TextStyle(
-                          color: _text,
-                          fontSize: 12,
-                          fontFamily: 'monospace',
-                        ),
-                      ),
-                ],
-              ],
+                ),
             ],
           ),
-        );
-      },
+        ),
+        const SizedBox(height: 4),
+
+        // Time base / hold / clear / status.
+        _buildControlsRow(sim, timePerDiv),
+        const SizedBox(height: 4),
+
+        // The screen.
+        Expanded(
+          child: LayoutBuilder(
+            builder: (context, box) {
+              return GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTapDown: (d) => setState(() => _cursorX = d.localPosition.dx),
+                onPanStart: (d) => setState(() => _cursorX = d.localPosition.dx),
+                onPanUpdate: (d) =>
+                    setState(() => _cursorX = d.localPosition.dx),
+                onDoubleTap: () => setState(() => _cursorX = null),
+                child: SizedBox(
+                  width: box.maxWidth,
+                  height: box.maxHeight,
+                  child: CustomPaint(
+                    painter: _ScopePainter(
+                      traces: List<ScopeTrace>.of(sim.traces),
+                      names: names,
+                      selectedId: selected?.id,
+                      tEnd: tEnd,
+                      window: window,
+                      compact: false,
+                      cursorX: _cursorX,
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+        const SizedBox(height: 6),
+        _buildStatsRow(selected, stats),
+      ],
+    );
+  }
+
+  Widget _buildTraceChip(
+    SimController sim,
+    ScopeTrace trace,
+    ScopeTrace? selected,
+  ) {
+    final color = _traceColor(trace);
+    final isSelected = selected?.id == trace.id;
+    final options = sim.quantityOptionsFor(trace);
+
+    return Padding(
+      padding: const EdgeInsets.only(right: 6),
+      child: Material(
+        color: isSelected ? color.withAlpha(40) : const Color(0xFF232A35),
+        shape: StadiumBorder(
+          side: BorderSide(color: isSelected ? color : _line),
+        ),
+        child: InkWell(
+          customBorder: const StadiumBorder(),
+          onTap: () => setState(() => _selectedTraceId = trace.id),
+          child: Padding(
+            padding: const EdgeInsets.only(left: 10, right: 4),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 9,
+                  height: 9,
+                  decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  sim.traceName(trace),
+                  style: const TextStyle(
+                    color: _text,
+                    fontSize: 12,
+                    fontFamily: 'monospace',
+                  ),
+                ),
+                PopupMenuButton<ScopeQuantity>(
+                  tooltip: 'Change measurement',
+                  padding: EdgeInsets.zero,
+                  color: const Color(0xFF1A1F29),
+                  onSelected: (q) => sim.setTraceQuantity(trace.id, q),
+                  itemBuilder: (context) => [
+                    for (final q in options)
+                      PopupMenuItem<ScopeQuantity>(
+                        value: q,
+                        child: Text(
+                          q.description,
+                          style: TextStyle(
+                            color: q == trace.quantity ? color : _text,
+                            fontSize: 13,
+                          ),
+                        ),
+                      ),
+                  ],
+                  child: const Icon(
+                    Icons.arrow_drop_down,
+                    size: 20,
+                    color: _dim,
+                  ),
+                ),
+                _TinyIconButton(
+                  icon: Icons.close,
+                  tooltip: 'Remove channel',
+                  onPressed: () => sim.removeTrace(trace.id),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildControlsRow(SimController sim, double timePerDiv) {
+    final status = sim.running ? 'RUN' : 'STOP';
+    final speed = sim.achievedSpeed;
+    final speedText = speed > 0
+        ? '${_formatSpeed(speed)} (set ${_formatSpeed(sim.timeScale)})'
+        : 'set ${_formatSpeed(sim.timeScale)}';
+
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: [
+          _TinyIconButton(
+            icon: Icons.zoom_in,
+            tooltip: 'Faster time base (zoom in)',
+            onPressed: () => _stepTimeBase(sim, -1),
+          ),
+          InkWell(
+            onTap: () => setState(() => _timePerDiv = null),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+              child: Text(
+                '${_timePerDiv == null ? 'Auto ' : ''}'
+                '${formatSeconds(timePerDiv, digits: 2)}/div',
+                style: TextStyle(
+                  color: _timePerDiv == null ? _phosphor : _text,
+                  fontSize: 12,
+                  fontFamily: 'monospace',
+                ),
+              ),
+            ),
+          ),
+          _TinyIconButton(
+            icon: Icons.zoom_out,
+            tooltip: 'Slower time base (zoom out)',
+            onPressed: () => _stepTimeBase(sim, 1),
+          ),
+          const SizedBox(width: 6),
+          _TinyIconButton(
+            icon: _hold ? Icons.play_arrow : Icons.pause_circle_outline,
+            tooltip: _hold ? 'Resume display' : 'Hold display',
+            active: _hold,
+            onPressed: () => setState(() {
+              _hold = !_hold;
+              _holdEnd = sim.scopeTime;
+            }),
+          ),
+          _TinyIconButton(
+            icon: Icons.delete_sweep_outlined,
+            tooltip: 'Clear recorded waveforms',
+            onPressed: sim.clearScopeData,
+          ),
+          if (_cursorX != null)
+            _TinyIconButton(
+              icon: Icons.highlight_off,
+              tooltip: 'Hide cursor',
+              onPressed: () => setState(() => _cursorX = null),
+            ),
+          const SizedBox(width: 8),
+          Text(
+            '${_hold ? 'HOLD' : status}  ${speedText}',
+            style: TextStyle(
+              color: _hold
+                  ? const Color(0xFFFFB454)
+                  : (sim.running ? _phosphor : _dim),
+              fontSize: 11,
+              fontFamily: 'monospace',
+            ),
+          ),
+          if (sim.running && sim.stepsPerSecond > 0) ...[
+            const SizedBox(width: 8),
+            Text(
+              'dt ${formatSeconds(sim.effectiveDt, digits: 2)} · '
+              '${_formatCount(sim.stepsPerSecond)} steps/s',
+              style: const TextStyle(
+                color: _dim,
+                fontSize: 11,
+                fontFamily: 'monospace',
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildStatsRow(ScopeTrace? trace, TraceStats? stats) {
+    if (trace == null) return const SizedBox(height: 0);
+    final unit = trace.unit;
+    final color = _traceColor(trace);
+
+    Widget item(String label, String value) => Padding(
+      padding: const EdgeInsets.only(right: 14),
+      child: RichText(
+        text: TextSpan(
+          style: const TextStyle(fontSize: 11, fontFamily: 'monospace'),
+          children: [
+            TextSpan(
+              text: '$label ',
+              style: const TextStyle(color: _dim),
+            ),
+            TextSpan(text: value, style: TextStyle(color: color)),
+          ],
+        ),
+      ),
+    );
+
+    if (stats == null) {
+      return const Text(
+        'Waiting for data…',
+        style: TextStyle(color: _dim, fontSize: 11),
+      );
+    }
+
+    return SizedBox(
+      height: 18,
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        children: [
+          item('Now', formatEngineering(stats.last, unit)),
+          item('Max', formatEngineering(stats.max, unit)),
+          item('Min', formatEngineering(stats.min, unit)),
+          item('Pk-Pk', formatEngineering(stats.peakToPeak, unit)),
+          item('Avg', formatEngineering(stats.mean, unit)),
+          item('RMS', formatEngineering(stats.rms, unit)),
+          if (stats.frequency != null) item('f', formatHertz(stats.frequency!)),
+          if (stats.period != null)
+            item('T', formatSeconds(stats.period!)),
+          if (stats.duty != null)
+            item('Duty', '${(stats.duty! * 100).toStringAsFixed(1)} %'),
+        ],
+      ),
+    );
+  }
+
+  static String _formatSpeed(double s) {
+    if (s >= 100) return '${s.toStringAsFixed(0)}×';
+    if (s >= 10) return '${s.toStringAsFixed(1)}×';
+    if (s >= 0.1) return '${s.toStringAsFixed(2)}×';
+    return '${s.toStringAsFixed(3)}×';
+  }
+
+  static String _formatCount(double n) {
+    if (n >= 1e6) return '${(n / 1e6).toStringAsFixed(1)}M';
+    if (n >= 1e3) return '${(n / 1e3).toStringAsFixed(1)}k';
+    return n.toStringAsFixed(0);
+  }
+}
+
+// ======================================================================
+// Small widgets
+// ======================================================================
+
+class _TinyIconButton extends StatelessWidget {
+  const _TinyIconButton({
+    required this.icon,
+    required this.tooltip,
+    required this.onPressed,
+    this.active = false,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onPressed;
+  final bool active;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: tooltip,
+      child: InkResponse(
+        onTap: onPressed,
+        radius: 16,
+        child: Padding(
+          padding: const EdgeInsets.all(5),
+          child: Icon(
+            icon,
+            size: 18,
+            color: active
+                ? SimOutputPanelState._phosphor
+                : SimOutputPanelState._dim,
+          ),
+        ),
+      ),
     );
   }
 }
 
+// ======================================================================
+// Oscilloscope painter
+// ======================================================================
+
+class _AxisView {
+  const _AxisView(this.vdiv, this.center);
+
+  /// Units per vertical division.
+  final double vdiv;
+
+  /// Value at the screen's vertical centre.
+  final double center;
+}
+
 class _ScopePainter extends CustomPainter {
-  _ScopePainter(this.samples);
-  final List<double> samples;
+  _ScopePainter({
+    required this.traces,
+    required this.names,
+    required this.selectedId,
+    required this.tEnd,
+    required this.window,
+    required this.compact,
+    this.cursorX,
+  });
+
+  final List<ScopeTrace> traces;
+  final Map<int, String> names;
+  final int? selectedId;
+
+  /// Time at the right edge of the screen, and the visible span (seconds).
+  final double tEnd;
+  final double window;
+  final bool compact;
+  final double? cursorX;
+
+  static const _bg = Color(0xFF0B0E13);
+  static const _gridMinor = Color(0xFF18202B);
+  static const _gridMajor = Color(0xFF263241);
+  static const _axisText = Color(0xFF7C8798);
+
+  static const double _leftMargin = 58;
+  static const double _rightMargin = 8;
+  static const double _topMargin = 6;
+  static const double _bottomMargin = 18;
+  static const int _hDiv = 10;
+  static const int _vDiv = 8;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final bg = Paint()..color = const Color(0xFF0B0E13);
     canvas.drawRRect(
       RRect.fromRectAndRadius(Offset.zero & size, const Radius.circular(6)),
-      bg,
+      Paint()..color = _bg,
     );
-    if (samples.length < 2) return;
 
-    var lo = samples.reduce((a, b) => a < b ? a : b);
-    var hi = samples.reduce((a, b) => a > b ? a : b);
-    if ((hi - lo).abs() < 1e-9) {
-      lo -= 0.5;
-      hi += 0.5; // flat line: give it some headroom
-    }
-    final pad = (hi - lo) * 0.1;
-    lo -= pad;
-    hi += pad;
+    final plot = compact
+        ? Rect.fromLTWH(0, 0, size.width, size.height)
+        : Rect.fromLTRB(
+            _leftMargin,
+            _topMargin,
+            size.width - _rightMargin,
+            size.height - _bottomMargin,
+          );
+    if (plot.width < 20 || plot.height < 20 || window <= 0) return;
 
-    double y(double v) => size.height - (v - lo) / (hi - lo) * size.height;
+    _drawGrid(canvas, plot);
 
-    // zero line
-    if (lo < 0 && hi > 0) {
-      canvas.drawLine(
-        Offset(0, y(0)),
-        Offset(size.width, y(0)),
+    final t1 = tEnd;
+    final t0 = tEnd - window;
+
+    // Per-channel vertical views.
+    final views = <int, _AxisView>{
+      for (final t in traces) t.id: _viewFor(t, t0, t1),
+    };
+
+    canvas.save();
+    canvas.clipRect(plot);
+    for (final trace in traces) {
+      final view = views[trace.id]!;
+      final path = _buildPath(trace.buffer, t0, t1, plot, view);
+      if (path == null) continue;
+      final isSelected = trace.id == selectedId;
+      canvas.drawPath(
+        path,
         Paint()
-          ..color = const Color(0xFF3A4658)
-          ..strokeWidth = 1,
+          ..color = _traceColorOf(trace)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = compact ? 1.4 : (isSelected ? 2.0 : 1.5)
+          ..strokeJoin = StrokeJoin.round,
+      );
+    }
+    canvas.restore();
+
+    if (compact) return;
+
+    _drawAxes(canvas, plot, t0, t1, views);
+    _drawLegend(canvas, plot, views);
+    _drawCursor(canvas, plot, t0, t1);
+  }
+
+  Color _traceColorOf(ScopeTrace trace) =>
+      kScopeTraceColors[trace.colorSlot % kScopeTraceColors.length];
+
+  // ---- layout helpers -------------------------------------------------
+
+  double _yOf(double v, _AxisView view, Rect plot) {
+    final y = plot.center.dy - (v - view.center) / view.vdiv * (plot.height / _vDiv);
+    return y.clamp(plot.top - 2000, plot.bottom + 2000).toDouble();
+  }
+
+  _AxisView _viewFor(ScopeTrace trace, double t0, double t1) {
+    final stats = computeTraceStats(trace.buffer, t0, t1);
+    if (stats == null) return const _AxisView(1.0, 0.0);
+
+    final range = stats.max - stats.min;
+    final mid = (stats.max + stats.min) / 2.0;
+    final magnitude = math.max(stats.max.abs(), stats.min.abs());
+
+    double vdiv;
+    if (range < 1e-12 || range < magnitude * 0.02) {
+      // Essentially DC: scale from the signal's magnitude so it stays on
+      // screen with a sensible reference.
+      vdiv = niceCeil125(math.max(magnitude, 1e-9) / 3.0);
+    } else {
+      // Fit the waveform inside ~6.4 of the 8 vertical divisions.
+      vdiv = niceCeil125(range / 6.4);
+    }
+    final center = (mid / vdiv).round() * vdiv;
+    return _AxisView(vdiv, center);
+  }
+
+  Path? _buildPath(
+    TraceBuffer b,
+    double t0,
+    double t1,
+    Rect plot,
+    _AxisView view,
+  ) {
+    if (b.length < 2) return null;
+    var start = b.lowerBound(t0);
+    if (start > 0) start--; // keep one sample before for edge continuity
+    var end = b.lowerBound(t1);
+    if (end < b.length) end++;
+    if (end - start < 2) return null;
+
+    final scaleX = plot.width / (t1 - t0);
+    double xOf(double t) => plot.left + (t - t0) * scaleX;
+
+    final path = Path();
+    final count = end - start;
+
+    if (count <= (plot.width * 2).ceil()) {
+      for (var i = start; i < end; i++) {
+        final x = xOf(b.timeAt(i));
+        final y = _yOf(b.valueAt(i), view, plot);
+        if (i == start) {
+          path.moveTo(x, y);
+        } else {
+          path.lineTo(x, y);
+        }
+      }
+      return path;
+    }
+
+    // More samples than pixels: draw a min/max envelope per pixel column so
+    // narrow pulses are never lost to decimation.
+    var any = false;
+    var col = -1000000;
+    var cFirst = 0.0, cLast = 0.0, cMin = 0.0, cMax = 0.0;
+    var cMinIdx = 0, cMaxIdx = 0;
+
+    void emit() {
+      final x = plot.left + col.toDouble();
+      final ys = <double>[_yOf(cFirst, view, plot)];
+      final yLo = _yOf(cMin, view, plot);
+      final yHi = _yOf(cMax, view, plot);
+      if (cMinIdx <= cMaxIdx) {
+        ys
+          ..add(yLo)
+          ..add(yHi);
+      } else {
+        ys
+          ..add(yHi)
+          ..add(yLo);
+      }
+      ys.add(_yOf(cLast, view, plot));
+      for (final y in ys) {
+        if (!any) {
+          path.moveTo(x, y);
+          any = true;
+        } else {
+          path.lineTo(x, y);
+        }
+      }
+    }
+
+    var started = false;
+    for (var i = start; i < end; i++) {
+      final c = (xOf(b.timeAt(i)) - plot.left).floor();
+      final v = b.valueAt(i);
+      if (!started || c != col) {
+        if (started) emit();
+        started = true;
+        col = c;
+        cFirst = v;
+        cLast = v;
+        cMin = v;
+        cMax = v;
+        cMinIdx = i;
+        cMaxIdx = i;
+      } else {
+        cLast = v;
+        if (v < cMin) {
+          cMin = v;
+          cMinIdx = i;
+        }
+        if (v > cMax) {
+          cMax = v;
+          cMaxIdx = i;
+        }
+      }
+    }
+    if (started) emit();
+    return any ? path : null;
+  }
+
+  // ---- decorations ----------------------------------------------------
+
+  void _drawGrid(Canvas canvas, Rect plot) {
+    final minor = Paint()
+      ..color = _gridMinor
+      ..strokeWidth = 1;
+    final major = Paint()
+      ..color = _gridMajor
+      ..strokeWidth = 1;
+
+    final hDiv = compact ? 5 : _hDiv;
+    final vDiv = compact ? 4 : _vDiv;
+
+    for (var i = 0; i <= hDiv; i++) {
+      final x = plot.left + plot.width * i / hDiv;
+      canvas.drawLine(
+        Offset(x, plot.top),
+        Offset(x, plot.bottom),
+        (i == hDiv ~/ 2 && !compact) ? major : minor,
+      );
+    }
+    for (var j = 0; j <= vDiv; j++) {
+      final y = plot.top + plot.height * j / vDiv;
+      canvas.drawLine(
+        Offset(plot.left, y),
+        Offset(plot.right, y),
+        (j == vDiv ~/ 2 && !compact) ? major : minor,
       );
     }
 
-    final path = Path();
-    for (var i = 0; i < samples.length; i++) {
-      final x = i / (samples.length - 1) * size.width;
-      i == 0 ? path.moveTo(x, y(samples[i])) : path.lineTo(x, y(samples[i]));
+    if (compact) return;
+
+    // Fine tick marks along the centre axes (5 per division).
+    final tick = Paint()
+      ..color = _gridMajor
+      ..strokeWidth = 1;
+    final cy = plot.center.dy;
+    final cx = plot.center.dx;
+    for (var i = 0; i < _hDiv * 5; i++) {
+      final x = plot.left + plot.width * i / (_hDiv * 5);
+      canvas.drawLine(Offset(x, cy - 2.5), Offset(x, cy + 2.5), tick);
     }
-    canvas.drawPath(
-      path,
+    for (var j = 0; j < _vDiv * 5; j++) {
+      final y = plot.top + plot.height * j / (_vDiv * 5);
+      canvas.drawLine(Offset(cx - 2.5, y), Offset(cx + 2.5, y), tick);
+    }
+
+    // Border.
+    canvas.drawRect(
+      plot,
       Paint()
-        ..color = const Color(0xFF46F0A0)
+        ..color = _gridMajor
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.5,
+        ..strokeWidth = 1,
     );
+  }
+
+  void _drawAxes(
+    Canvas canvas,
+    Rect plot,
+    double t0,
+    double t1,
+    Map<int, _AxisView> views,
+  ) {
+    // Voltage / current axis for the selected channel (left).
+    ScopeTrace? selected;
+    for (final t in traces) {
+      if (t.id == selectedId) selected = t;
+    }
+    selected ??= traces.isEmpty ? null : traces.first;
+
+    if (selected != null) {
+      final view = views[selected.id]!;
+      final color = _traceColorOf(selected);
+      for (var k = -_vDiv ~/ 2; k <= _vDiv ~/ 2; k++) {
+        final value = view.center + k * view.vdiv;
+        final y = plot.center.dy - k * (plot.height / _vDiv);
+        _drawText(
+          canvas,
+          formatEngineering(value, selected.unit, digits: 3),
+          Offset(plot.left - 10, y - 5),
+          color: color.withAlpha(220),
+          align: TextAlign.right,
+        );
+      }
+    }
+
+    // Ground (zero) markers for every channel.
+    for (final trace in traces) {
+      final view = views[trace.id]!;
+      final y0 = plot.center.dy -
+          (0 - view.center) / view.vdiv * (plot.height / _vDiv);
+      if (y0 < plot.top || y0 > plot.bottom) continue;
+      final color = _traceColorOf(trace);
+      final marker = Path()
+        ..moveTo(plot.left - 1, y0)
+        ..lineTo(plot.left - 8, y0 - 4)
+        ..lineTo(plot.left - 8, y0 + 4)
+        ..close();
+      canvas.drawPath(marker, Paint()..color = color);
+      if (trace.id == selectedId) {
+        // Faint dashed zero line for the selected channel.
+        final dash = Paint()
+          ..color = color.withAlpha(70)
+          ..strokeWidth = 1;
+        for (var x = plot.left; x < plot.right; x += 8) {
+          canvas.drawLine(
+            Offset(x, y0),
+            Offset(math.min(x + 4, plot.right), y0),
+            dash,
+          );
+        }
+      }
+    }
+
+    // Time axis, relative to "now" at the right edge.
+    for (var k = 0; k <= _hDiv; k += 2) {
+      final x = plot.left + plot.width * k / _hDiv;
+      final rel = -window * (_hDiv - k) / _hDiv;
+      _drawText(
+        canvas,
+        k == _hDiv ? '0' : formatSeconds(rel, digits: 2),
+        Offset(x, plot.bottom + 4),
+        color: _axisText,
+        align: TextAlign.center,
+      );
+    }
+
+    // Absolute time of the right edge.
+    _drawText(
+      canvas,
+      't=${formatSeconds(tEnd, digits: 4)}',
+      Offset(plot.right - 4, plot.top + 3),
+      color: _axisText,
+      align: TextAlign.right,
+    );
+  }
+
+  void _drawLegend(Canvas canvas, Rect plot, Map<int, _AxisView> views) {
+    var y = plot.top + 3;
+    for (final trace in traces) {
+      final view = views[trace.id]!;
+      _drawText(
+        canvas,
+        '${names[trace.id] ?? ''}  '
+        '${formatEngineering(view.vdiv, trace.unit, digits: 2)}/div',
+        Offset(plot.left + 6, y),
+        color: _traceColorOf(trace),
+        bold: trace.id == selectedId,
+      );
+      y += 12;
+    }
+  }
+
+  void _drawCursor(Canvas canvas, Rect plot, double t0, double t1) {
+    final cx = cursorX;
+    if (cx == null) return;
+    final x = cx.clamp(plot.left, plot.right).toDouble();
+    canvas.drawLine(
+      Offset(x, plot.top),
+      Offset(x, plot.bottom),
+      Paint()
+        ..color = const Color(0xCCFFFFFF)
+        ..strokeWidth = 1,
+    );
+
+    final t = t0 + (x - plot.left) / plot.width * window;
+    final lines = <MapEntry<String, Color>>[
+      MapEntry('t ${formatSeconds(t - t1, digits: 3)}', const Color(0xFFE7ECF2)),
+    ];
+    for (final trace in traces) {
+      final v = trace.buffer.valueAtTime(t);
+      lines.add(
+        MapEntry(
+          '${names[trace.id] ?? ''} ${v == null ? '--' : formatEngineering(v, trace.unit)}',
+          _traceColorOf(trace),
+        ),
+      );
+    }
+
+    const lineHeight = 12.0;
+    final boxHeight = lines.length * lineHeight + 6;
+    var maxTextWidth = 60.0;
+    for (final l in lines) {
+      maxTextWidth = math.max(maxTextWidth, l.key.length * 5.6);
+    }
+    final boxWidth = maxTextWidth + 10;
+    var boxLeft = x + 8;
+    if (boxLeft + boxWidth > plot.right) boxLeft = x - 8 - boxWidth;
+    final boxTop = plot.bottom - boxHeight - 4;
+
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(boxLeft, boxTop, boxWidth, boxHeight),
+        const Radius.circular(4),
+      ),
+      Paint()..color = const Color(0xE6151A22),
+    );
+    for (var i = 0; i < lines.length; i++) {
+      _drawText(
+        canvas,
+        lines[i].key,
+        Offset(boxLeft + 5, boxTop + 3 + i * lineHeight),
+        color: lines[i].value,
+      );
+    }
+  }
+
+  void _drawText(
+    Canvas canvas,
+    String text,
+    Offset offset, {
+    Color color = _axisText,
+    double size = 9.5,
+    TextAlign align = TextAlign.left,
+    bool bold = false,
+  }) {
+    final painter = TextPainter(
+      text: TextSpan(
+        text: text,
+        style: TextStyle(
+          color: color,
+          fontSize: size,
+          fontFamily: 'monospace',
+          fontWeight: bold ? FontWeight.w700 : FontWeight.w400,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+    )..layout();
+    final dx = align == TextAlign.right
+        ? offset.dx - painter.width
+        : align == TextAlign.center
+        ? offset.dx - painter.width / 2
+        : offset.dx;
+    painter.paint(canvas, Offset(dx, offset.dy));
   }
 
   @override

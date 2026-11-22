@@ -1,6 +1,36 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import '../data/volt_repository.dart';
 import '../theme/app_theme.dart';
-import 'home_shell.dart';
+
+/// Deep link used to return to the app after Google sign-in on mobile.
+/// Must match the scheme in AndroidManifest.xml / Info.plist and be listed
+/// under Supabase -> Authentication -> URL Configuration -> Redirect URLs.
+const _oauthRedirect = 'io.supabase.volt://login-callback/';
+
+void _snack(BuildContext context, String message) {
+  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+}
+
+Future<void> _signInWithGoogle(BuildContext context) async {
+  try {
+    await supabase.auth.signInWithOAuth(
+      OAuthProvider.google,
+      redirectTo: kIsWeb ? null : _oauthRedirect,
+    );
+  } on AuthException catch (e) {
+    if (context.mounted) _snack(context, e.message);
+  } catch (_) {
+    if (context.mounted) _snack(context, 'Google sign-in failed. Please try again.');
+  }
+}
+
+const _buttonSpinner = SizedBox(
+  width: 22,
+  height: 22,
+  child: CircularProgressIndicator(strokeWidth: 2.5),
+);
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -13,13 +43,32 @@ class _LoginScreenState extends State<LoginScreen> {
   final email = TextEditingController();
   final password = TextEditingController();
   bool obscure = true;
+  bool loading = false;
 
   @override
   void dispose() { email.dispose(); password.dispose(); super.dispose(); }
 
-  void login() {
+  Future<void> login() async {
     if (!formKey.currentState!.validate()) return;
-    Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => const HomeShell()));
+    // Offline dev login: skips Supabase entirely (see DevSession).
+    if (kEnableDevLogin && DevSession.matches(email.text.trim(), password.text)) {
+      DevSession.active.value = true;
+      return;
+    }
+    setState(() => loading = true);
+    try {
+      // On success AuthGate sees the new session and swaps in HomeShell.
+      await supabase.auth.signInWithPassword(
+        email: email.text.trim(),
+        password: password.text,
+      );
+    } on AuthException catch (e) {
+      if (mounted) _snack(context, e.message);
+    } catch (_) {
+      if (mounted) _snack(context, 'Something went wrong. Check your connection and try again.');
+    } finally {
+      if (mounted) setState(() => loading = false);
+    }
   }
 
   @override
@@ -44,11 +93,11 @@ class _LoginScreenState extends State<LoginScreen> {
           validator: (v) => v == null || v.isEmpty ? 'Enter your password' : null),
         Align(alignment: Alignment.centerRight, child: TextButton(onPressed: () {}, child: const Text('Forgot password?'))),
         const SizedBox(height: 8),
-        SizedBox(height: 54, child: FilledButton(onPressed: login, child: const Text('Log in'))),
+        SizedBox(height: 54, child: FilledButton(onPressed: loading ? null : login, child: loading ? _buttonSpinner : const Text('Log in'))),
         const SizedBox(height: 22),
         const _OrDivider(),
         const SizedBox(height: 18),
-        OutlinedButton.icon(onPressed: () {}, icon: const Icon(Icons.g_mobiledata_rounded, size: 28),
+        OutlinedButton.icon(onPressed: () => _signInWithGoogle(context), icon: const Icon(Icons.g_mobiledata_rounded, size: 28),
           label: const Text('Continue with Google'), style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(52))),
         const SizedBox(height: 24),
         Row(mainAxisAlignment: MainAxisAlignment.center, children: [
@@ -69,18 +118,41 @@ class SignUpScreen extends StatefulWidget {
 class _SignUpScreenState extends State<SignUpScreen> {
   final formKey = GlobalKey<FormState>();
   final name = TextEditingController(), email = TextEditingController(), password = TextEditingController(), confirm = TextEditingController();
-  bool obscure = true, obscureConfirm = true, terms = false;
+  bool obscure = true, obscureConfirm = true, terms = false, loading = false;
 
   @override
   void dispose() { name.dispose(); email.dispose(); password.dispose(); confirm.dispose(); super.dispose(); }
 
-  void signUp() {
+  Future<void> signUp() async {
     if (!formKey.currentState!.validate()) return;
     if (!terms) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Please accept the Terms of Service and Privacy Policy.')));
+      _snack(context, 'Please accept the Terms of Service and Privacy Policy.');
       return;
     }
-    Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => const HomeShell()));
+    setState(() => loading = true);
+    try {
+      final res = await supabase.auth.signUp(
+        email: email.text.trim(),
+        password: password.text,
+        // Read by the handle_new_user() trigger to fill profiles.display_name.
+        data: {'full_name': name.text.trim()},
+      );
+      if (!mounted) return;
+      if (res.session != null) {
+        // Signed in straight away: drop this screen so AuthGate's HomeShell shows.
+        Navigator.of(context).popUntil((r) => r.isFirst);
+      } else {
+        // Email confirmation is enabled in Supabase: no session until they confirm.
+        _snack(context, 'Check your email to confirm your account, then log in.');
+        Navigator.pop(context);
+      }
+    } on AuthException catch (e) {
+      if (mounted) _snack(context, e.message);
+    } catch (_) {
+      if (mounted) _snack(context, 'Something went wrong. Check your connection and try again.');
+    } finally {
+      if (mounted) setState(() => loading = false);
+    }
   }
 
   @override
@@ -115,11 +187,11 @@ class _SignUpScreenState extends State<SignUpScreen> {
             contentPadding: EdgeInsets.zero, controlAffinity: ListTileControlAffinity.leading,
             title: const Text('I agree to the Terms of Service and Privacy Policy.')),
           const SizedBox(height: 8),
-          SizedBox(height: 54, child: FilledButton(onPressed: signUp, child: const Text('Create account'))),
+          SizedBox(height: 54, child: FilledButton(onPressed: loading ? null : signUp, child: loading ? _buttonSpinner : const Text('Create account'))),
           const SizedBox(height: 20),
           const _OrDivider(),
           const SizedBox(height: 16),
-          OutlinedButton.icon(onPressed: () {}, icon: const Icon(Icons.g_mobiledata_rounded, size: 28),
+          OutlinedButton.icon(onPressed: () => _signInWithGoogle(context), icon: const Icon(Icons.g_mobiledata_rounded, size: 28),
             label: const Text('Sign up with Google'), style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(52))),
           const SizedBox(height: 20),
           Row(mainAxisAlignment: MainAxisAlignment.center, children: [

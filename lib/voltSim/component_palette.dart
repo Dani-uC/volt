@@ -22,6 +22,31 @@ ComponentDef _part(
   }.contains(engineType)) {
     size = const Size(6, 4);
     pins = const [Offset(6, 0), Offset(0, 2), Offset(6, 4)];
+  } else if (engineType == 'spdtSwitch') {
+    // Common (pole) on the left, the two throws on the right. Pin order
+    // matches the engine: 0 = common, 1 = throw A, 2 = throw B.
+    size = const Size(4, 4);
+    pins = const [Offset(0, 2), Offset(4, 0), Offset(4, 4)];
+  } else if (engineType == 'dpdtSwitch') {
+    // Two poles on the left (0 and 3), their throws on the right
+    // (1/2 for pole A, 4/5 for pole B).
+    size = const Size(8, 6);
+    pins = const [
+      Offset(0, 1),
+      Offset(8, 0),
+      Offset(8, 2),
+      Offset(0, 5),
+      Offset(8, 4),
+      Offset(8, 6),
+    ];
+  } else if (const {
+    'analogSwitch',
+    'voltageControlledSwitch',
+    'currentControlledSwitch',
+  }.contains(engineType)) {
+    // Switched path left-to-right (pins 0,1) with the control pin below.
+    size = const Size(6, 4);
+    pins = const [Offset(0, 1), Offset(6, 1), Offset(3, 4)];
   } else if (const {
     'idealOpAmp',
     'nonIdealOpAmp',
@@ -290,34 +315,16 @@ final List<ComponentDef> kComponentCatalogue = [
   }),
 
   // 8. Specialized analog and protection (11)
-  _part('SPST switch', 'spstSwitch', 2, {
-    'onResistance': 1e-3,
-    'offResistance': 1e9,
-    'closed': true,
-  }),
-  _part('SPDT switch', 'spdtSwitch', 3, {
-    'onResistance': 1e-3,
-    'offResistance': 1e9,
-    'position': 0,
-  }),
-  _part('DPDT switch', 'dpdtSwitch', 6, {
-    'onResistance': 1e-3,
-    'offResistance': 1e9,
-    'position': 0,
-  }),
-  _part('Analog switch', 'analogSwitch', 3, {
-    'onResistance': 10.0,
-    'offResistance': 1e9,
-    'closed': false,
-  }),
+  // Switch contact resistances are fixed inside the engine (on = 1 mΩ,
+  // off = 1 GΩ; analog-type switches use 10 Ω on) and are not editable.
+  _part('SPST switch', 'spstSwitch', 2, {'closed': true}),
+  _part('SPDT switch', 'spdtSwitch', 3, {'position': 0}),
+  _part('DPDT switch', 'dpdtSwitch', 6, {'position': 0}),
+  _part('Analog switch', 'analogSwitch', 3, {'closed': false}),
   _part('Voltage-controlled switch', 'voltageControlledSwitch', 3, {
-    'onResistance': 10.0,
-    'offResistance': 1e9,
     'closed': false,
   }),
   _part('Current-controlled switch', 'currentControlledSwitch', 3, {
-    'onResistance': 10.0,
-    'offResistance': 1e9,
     'closed': false,
   }),
   _part('Fuse', 'fuse', 2, {
@@ -325,11 +332,7 @@ final List<ComponentDef> kComponentCatalogue = [
     'offResistance': 1e9,
     'closed': true,
   }),
-  _part('Circuit breaker', 'circuitBreaker', 2, {
-    'onResistance': 1e-3,
-    'offResistance': 1e9,
-    'closed': true,
-  }),
+  _part('Circuit breaker', 'circuitBreaker', 2, {'closed': true}),
   _part('Battery model', 'battery', 2, {
     'voltage': 9.0,
     'internalResistance': 0.5,

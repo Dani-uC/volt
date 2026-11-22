@@ -1,16 +1,29 @@
 import 'package:material_ui/material_ui.dart';
-import 'screens/auth_screen.dart';
+import 'screens/auth_gate.dart';
+import 'screens/onboarding_screen.dart';
 import 'l10n/app_localizations.dart';
 import 'localization/locale_controller.dart';
 import 'theme/app_theme.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
-void main() {
+// Paste your values from Supabase (Connect button or Project Settings -> API).
+// The anon/publishable key is designed to be public in client apps.
+// Never put the service_role / secret key here.
+const _supabaseUrl = 'https://pubcsgtmyaechclyybxw.supabase.co';
+const _supabaseAnonKey = 'sb_publishable_wjuZBiHtjNl57wstC6yzNA_jYE3vToA';
+
+void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(const VoltApp());
+
+  await Supabase.initialize(url: _supabaseUrl, anonKey: _supabaseAnonKey);
+  final onboardingSeen = await hasSeenOnboarding();
+
+  runApp(VoltApp(onboardingSeen: onboardingSeen));
 }
 
 class VoltApp extends StatefulWidget {
-  const VoltApp({super.key});
+  final bool onboardingSeen;
+  const VoltApp({super.key, required this.onboardingSeen});
 
   @override
   State<VoltApp> createState() => _VoltAppState();
@@ -44,7 +57,7 @@ class _VoltAppState extends State<VoltApp> {
         AppLocalizations.delegate,
       ],
       supportedLocales: AppLocalizations.supportedLocales,
-      home: const LoginScreen(),
+      home: AuthGate(onboardingSeen: widget.onboardingSeen),
     );
   }
 }

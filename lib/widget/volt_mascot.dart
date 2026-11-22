@@ -1,5 +1,5 @@
 import 'dart:math' as math;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Expressions the mascot can show. Changing [VoltMascot.emotion] morphs
 /// smoothly from the current face to the new one.

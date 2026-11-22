@@ -1,4 +1,5 @@
 import 'mna_solver.dart';
+
 import 'dart:math' as math;
 
 double _sinh(double x) => (math.exp(x) - math.exp(-x)) / 2.0;
@@ -17,6 +18,149 @@ double _safeExp(double x, {double maxArg = 80.0}) {
 double _safeExpDerivative(double x, {double maxArg = 80.0}) {
   if (x <= -maxArg || x >= maxArg) return 0.0;
   return math.exp(x);
+}
+
+// ---------------------------------------------------------------------
+// SPICE-STYLE NEWTON AIDS
+// ---------------------------------------------------------------------
+//
+// Ports of the classic SPICE3 junction-limiting routines (DEVpnjlim,
+// DEVfetlim). Each device linearizes at a *limited* junction voltage so
+// one Newton step can never throw an exponential junction far past where
+// the linear model is still trustworthy. This is what lets SPICE converge
+// on stiff diode / transistor circuits where plain Newton oscillates or
+// overflows.
+
+/// Default shunt conductance placed across every junction while the
+/// Newton loop runs (SPICE `GMIN`). Keeps reverse-biased or cut-off
+/// devices from leaving a node with no DC path to anything.
+const double kDefaultGmin = 1e-12;
+
+/// Critical junction voltage: where the diode curve's radius of curvature
+/// is smallest. Above this, Newton steps must be limited.
+double junctionVcrit(double vt, double saturationCurrent) {
+  final is_ = saturationCurrent <= 0.0 ? 1e-30 : saturationCurrent;
+  return vt * math.log(vt / (math.sqrt2 * is_));
+}
+
+/// SPICE3 DEVpnjlim. [vt] is the *effective* thermal voltage (n*Vt).
+/// Returns the limited junction voltage; sets [didLimit] when it clipped.
+double pnjlim(
+  double vnew,
+  double vold,
+  double vt,
+  double vcrit,
+  void Function() didLimit,
+) {
+  if (vnew > vcrit && (vnew - vold).abs() > (vt + vt)) {
+    if (vold > 0.0) {
+      final arg = (vnew - vold) / vt;
+      if (arg > 0.0) {
+        vnew = vold + vt * (2.0 + math.log(arg - 2.0));
+      } else {
+        vnew = vold - vt * (2.0 + math.log(2.0 - arg));
+      }
+    } else {
+      vnew = vt * math.log(vnew / vt);
+    }
+    didLimit();
+  } else if (vnew < 0.0) {
+    final arg = vold > 0.0 ? -vold - 1.0 : 2.0 * vold - 1.0;
+    if (vnew < arg) {
+      vnew = arg;
+      didLimit();
+    }
+  }
+  return vnew;
+}
+
+/// SPICE3 DEVfetlim: limits the gate-source swing of a MOSFET per
+/// iteration so it cannot jump straight across the threshold.
+double fetlim(double vnew, double vold, double vto, void Function() didLimit) {
+  final vtsthi = (2.0 * (vold - vto)).abs() + 2.0;
+  final vtstlo = vtsthi / 2.0 + 2.0;
+  final vtox = vto + 3.5;
+  final delv = vnew - vold;
+  final original = vnew;
+
+  if (vold >= vto) {
+    if (vold >= vtox) {
+      if (delv <= 0.0) {
+        if (vnew >= vtox) {
+          if (-delv > vtstlo) vnew = vold - vtstlo;
+        } else {
+          vnew = math.max(vnew, vto + 2.0);
+        }
+      } else if (delv >= vtsthi) {
+        vnew = vold + vtsthi;
+      }
+    } else {
+      if (delv <= 0.0) {
+        vnew = math.max(vnew, vto - 0.5);
+      } else {
+        vnew = math.min(vnew, vto + 4.0);
+      }
+    }
+  } else {
+    if (delv <= 0.0) {
+      if (-delv > vtsthi) vnew = vold - vtsthi;
+    } else {
+      final vtemp = vto + 0.5;
+      if (vnew <= vtemp) {
+        if (delv > vtstlo) vnew = vold + vtstlo;
+      } else {
+        vnew = vtemp;
+      }
+    }
+  }
+
+  if (vnew != original) didLimit();
+  return vnew;
+}
+
+/// Newton-iteration services for devices that apply junction limiting.
+///
+/// The Circuit switches these on only while its own Newton loop runs.
+/// Outside that loop (a direct `solve(guess: ...)` call, unit tests that
+/// stamp a device by hand) every device behaves exactly as an un-limited
+/// tangent-line model with no gmin, so existing behaviour is unchanged.
+mixin NewtonLimiting {
+  bool _limitingActive = false;
+  bool _limitedThisIteration = false;
+
+  /// Shunt conductance stamped across this device's junction(s).
+  double gmin = 0.0;
+
+  /// True if the device clipped a junction voltage while stamping since
+  /// the last [clearLimitFlag]. SPICE refuses to declare convergence in
+  /// an iteration where any device was limited.
+  bool get limitedThisIteration => _limitedThisIteration;
+  void clearLimitFlag() => _limitedThisIteration = false;
+  void _flagLimited() => _limitedThisIteration = true;
+  bool get limitingActive => _limitingActive;
+
+  /// Forget previous-iteration junction voltages (start of a Newton run).
+  void resetLimitState();
+
+  void beginNewton({required bool limiting, required double gminValue}) {
+    _limitingActive = limiting;
+    _limitedThisIteration = false;
+    gmin = gminValue;
+    resetLimitState();
+  }
+
+  void endNewton() {
+    _limitingActive = false;
+    _limitedThisIteration = false;
+    gmin = 0.0;
+    resetLimitState();
+  }
+}
+
+/// Implemented by independent sources so the DC solver can ramp them from
+/// zero (source stepping) when a plain Newton solve fails.
+mixin ScalableSource {
+  double sourceScale = 1.0;
 }
 
 abstract class Element {
@@ -123,7 +267,7 @@ void _stampPotSection(
   }
 }
 
-class CurrentSource implements Element {
+class CurrentSource with ScalableSource implements Element {
   final int nodeFrom, nodeTo;
   double current; // amps
   CurrentSource(this.nodeFrom, this.nodeTo, this.current);
@@ -135,12 +279,13 @@ class CurrentSource implements Element {
 
   @override
   void stamp(List<List<double>> A, List<double> b, double dt, Solution? guess) {
-    if (nodeFrom != 0) b[nodeFrom - 1] -= current;
-    if (nodeTo != 0) b[nodeTo - 1] += current;
+    final i = current * sourceScale;
+    if (nodeFrom != 0) b[nodeFrom - 1] -= i;
+    if (nodeTo != 0) b[nodeTo - 1] += i;
   }
 }
 
-class VoltageSource implements Element {
+class VoltageSource with ScalableSource implements Element {
   final int nodePlus, nodeMinus;
   double voltage;
   VoltageSource(this.nodePlus, this.nodeMinus, this.voltage);
@@ -155,7 +300,7 @@ class VoltageSource implements Element {
     final k = branchIndex!;
     if (nodePlus != 0) A[k][nodePlus - 1] += 1;
     if (nodeMinus != 0) A[k][nodeMinus - 1] -= 1;
-    b[k] = voltage;
+    b[k] = voltage * sourceScale;
     if (nodePlus != 0) A[nodePlus - 1][k] += 1;
     if (nodeMinus != 0) A[nodeMinus - 1][k] -= 1;
   }
@@ -170,7 +315,9 @@ abstract class TimeDependentElement {
 
 /// Evaluates a voltage waveform. Amplitude is peak amplitude except for AC
 /// factory methods, which convert RMS amplitude to peak amplitude.
-class WaveformVoltageSource implements Element, TimeDependentElement {
+class WaveformVoltageSource
+    with ScalableSource
+    implements Element, TimeDependentElement {
   final int nodePlus, nodeMinus;
   final SourceWaveform waveform;
   final double amplitude, frequency, offset, phaseRadians, dutyCycle;
@@ -251,14 +398,16 @@ class WaveformVoltageSource implements Element, TimeDependentElement {
     final k = branchIndex!;
     if (nodePlus != 0) A[k][nodePlus - 1] += 1.0;
     if (nodeMinus != 0) A[k][nodeMinus - 1] -= 1.0;
-    b[k] = value;
+    b[k] = value * sourceScale;
     if (nodePlus != 0) A[nodePlus - 1][k] += 1.0;
     if (nodeMinus != 0) A[nodeMinus - 1][k] -= 1.0;
   }
 }
 
 /// Evaluates a current waveform. Positive current flows from nodeFrom to nodeTo.
-class WaveformCurrentSource implements Element, TimeDependentElement {
+class WaveformCurrentSource
+    with ScalableSource
+    implements Element, TimeDependentElement {
   final int nodeFrom, nodeTo;
   final SourceWaveform waveform;
   final double amplitude, frequency, offset, phaseRadians, dutyCycle;
@@ -330,8 +479,9 @@ class WaveformCurrentSource implements Element, TimeDependentElement {
 
   @override
   void stamp(List<List<double>> A, List<double> b, double dt, Solution? guess) {
-    if (nodeFrom != 0) b[nodeFrom - 1] -= value;
-    if (nodeTo != 0) b[nodeTo - 1] += value;
+    final i = value * sourceScale;
+    if (nodeFrom != 0) b[nodeFrom - 1] -= i;
+    if (nodeTo != 0) b[nodeTo - 1] += i;
   }
 }
 
@@ -933,7 +1083,7 @@ void _stampNonlinearTwoTerminal(
 /// Stamped as a Norton equivalent: conductance gd = dId/dVd in parallel
 /// with a current source Ieq = Id0 - gd*Vd0, linearized around the
 /// current Newton guess Vd0 = V(anode)-V(cathode).
-class Diode implements Element, NonlinearElement {
+class Diode with NewtonLimiting implements Element, NonlinearElement {
   final int anode, cathode;
   final double Is; // saturation current, amps
   final double n; // ideality factor
@@ -958,14 +1108,29 @@ class Diode implements Element, NonlinearElement {
   @override
   int? branchIndex;
 
+  double? _vdOld;
+
+  @override
+  void resetLimitState() => _vdOld = null;
+
   @override
   void stamp(List<List<double>> A, List<double> b, double dt, Solution? guess) {
-    final vd0 = guess == null
+    var vd0 = guess == null
         ? 0.0
         : (guess.voltage(anode) - guess.voltage(cathode));
+
+    // SPICE-style junction limiting (only while Circuit's Newton loop runs).
+    if (limitingActive) {
+      final old = _vdOld;
+      if (old != null) {
+        vd0 = pnjlim(vd0, old, n * Vt, junctionVcrit(n * Vt, Is), _flagLimited);
+      }
+      _vdOld = vd0;
+    }
+
     final expTerm = _safeExp(vd0 / (n * Vt));
-    final id0 = Is * (expTerm - 1);
-    final gd = Is / (n * Vt) * _safeExpDerivative(vd0 / (n * Vt));
+    final id0 = Is * (expTerm - 1) + gmin * vd0;
+    final gd = Is / (n * Vt) * _safeExpDerivative(vd0 / (n * Vt)) + gmin;
     final ieq = id0 - gd * vd0;
 
     if (anode != 0) A[anode - 1][anode - 1] += gd;
@@ -1012,7 +1177,7 @@ class SchottkyDiode extends Diode {
 }
 
 /// Photodiode with a reverse photocurrent. Positive current is anode to cathode.
-class Photodiode implements Element, NonlinearElement {
+class Photodiode with NewtonLimiting implements Element, NonlinearElement {
   final int anode, cathode;
   final double Is, n, Vt, photocurrent;
   Photodiode(
@@ -1032,11 +1197,21 @@ class Photodiode implements Element, NonlinearElement {
   int get extraUnknowns => 0;
   @override
   int? branchIndex;
+  double? _vOld;
+
+  @override
+  void resetLimitState() => _vOld = null;
+
   @override
   void stamp(List<List<double>> A, List<double> b, double dt, Solution? guess) {
-    final v = guess == null
-        ? 0.0
-        : guess.voltage(anode) - guess.voltage(cathode);
+    var v = guess == null ? 0.0 : guess.voltage(anode) - guess.voltage(cathode);
+    if (limitingActive) {
+      final old = _vOld;
+      if (old != null) {
+        v = pnjlim(v, old, n * Vt, junctionVcrit(n * Vt, Is), _flagLimited);
+      }
+      _vOld = v;
+    }
     final ex = _safeExp(v / (n * Vt));
     _stampTwoTerminalLaw(
       A,
@@ -1044,8 +1219,8 @@ class Photodiode implements Element, NonlinearElement {
       anode,
       cathode,
       v,
-      Is * (ex - 1.0) - photocurrent,
-      Is * _safeExpDerivative(v / (n * Vt)) / (n * Vt),
+      Is * (ex - 1.0) - photocurrent + gmin * v,
+      Is * _safeExpDerivative(v / (n * Vt)) / (n * Vt) + gmin,
     );
   }
 }
@@ -1316,7 +1491,7 @@ class LED extends Diode {
 /// breakdown branch once V drops below -breakdownVoltage. Modeled as the
 /// sum of two diode-like exponentials (forward + breakdown), linearized
 /// together each iteration.
-class ZenerDiode implements Element, NonlinearElement {
+class ZenerDiode with NewtonLimiting implements Element, NonlinearElement {
   final int anode, cathode;
   final double Is, n, Vt;
   final double breakdownVoltage; // positive number, e.g. 5.1 for a 5.1V zener
@@ -1357,11 +1532,40 @@ class ZenerDiode implements Element, NonlinearElement {
     return forwardCurrent + breakdownCurrent;
   }
 
+  double? _vdOld;
+
+  @override
+  void resetLimitState() => _vdOld = null;
+
   @override
   void stamp(List<List<double>> A, List<double> b, double dt, Solution? guess) {
-    final vd0 = guess == null
+    var vd0 = guess == null
         ? 0.0
         : (guess.voltage(anode) - guess.voltage(cathode));
+
+    // SPICE-style limiting. Deep in reverse breakdown the steep junction is
+    // the mirrored one (centered at -breakdownVoltage), so limit that one.
+    if (limitingActive) {
+      final old = _vdOld;
+      if (old != null) {
+        final vtF = n * Vt;
+        final vtB = breakdownN * Vt;
+        if (vd0 < math.min(0.0, -breakdownVoltage + 10.0 * vtB)) {
+          var vdt = -(vd0 + breakdownVoltage);
+          vdt = pnjlim(
+            vdt,
+            -(old + breakdownVoltage),
+            vtB,
+            junctionVcrit(vtB, breakdownIs),
+            _flagLimited,
+          );
+          vd0 = -(vdt + breakdownVoltage);
+        } else {
+          vd0 = pnjlim(vd0, old, vtF, junctionVcrit(vtF, Is), _flagLimited);
+        }
+      }
+      _vdOld = vd0;
+    }
 
     // Forward branch (ordinary diode law).
     final expF = _safeExp(vd0 / (n * Vt));
@@ -1382,8 +1586,8 @@ class ZenerDiode implements Element, NonlinearElement {
         ? breakdownIs / (breakdownN * Vt) * _safeExpDerivative(breakdownArg)
         : 0.0;
 
-    final id0 = idF + idB;
-    final gd = gF + gB;
+    final id0 = idF + idB + gmin * vd0;
+    final gd = gF + gB + gmin;
     final ieq = id0 - gd * vd0;
 
     if (anode != 0) A[anode - 1][anode - 1] += gd;
@@ -1406,7 +1610,7 @@ class ZenerDiode implements Element, NonlinearElement {
 ///   IE = -(IC + IB)
 /// For PNP, Vbe/Vbc are replaced by Veb/Vcb (sign-flipped) and the
 /// resulting currents flip sign to match -- same pattern as MOSFET below.
-class BJT implements Element, NonlinearElement {
+class BJT with NewtonLimiting implements Element, NonlinearElement {
   final int nodeC, nodeB, nodeE;
   final double Is, BF, BR, Vt;
   final bool isPnp;
@@ -1426,28 +1630,57 @@ class BJT implements Element, NonlinearElement {
   @override
   int? branchIndex;
 
+  double? _vbeOld;
+  double? _vbcOld;
+
+  @override
+  void resetLimitState() {
+    _vbeOld = null;
+    _vbcOld = null;
+  }
+
   @override
   void stamp(List<List<double>> A, List<double> b, double dt, Solution? guess) {
-    final vb0 = guess == null ? 0.0 : guess.voltage(nodeB);
-    final vc0 = guess == null ? 0.0 : guess.voltage(nodeC);
+    var vb0 = guess == null ? 0.0 : guess.voltage(nodeB);
+    var vc0 = guess == null ? 0.0 : guess.voltage(nodeC);
     final ve0 = guess == null ? 0.0 : guess.voltage(nodeE);
 
     final s = isPnp ? -1.0 : 1.0;
-    final vbe = s * (vb0 - ve0);
-    final vbc = s * (vb0 - vc0);
+    var vbe = s * (vb0 - ve0);
+    var vbc = s * (vb0 - vc0);
+
+    // SPICE-style limiting of each junction independently. The device is
+    // then linearized at the limited (vbe, vbc); because the model only
+    // depends on those two differences, we rebuild a consistent set of
+    // node voltages from them for the equivalent-current terms below.
+    if (limitingActive) {
+      final oldBe = _vbeOld;
+      final oldBc = _vbcOld;
+      if (oldBe != null && oldBc != null) {
+        final vcrit = junctionVcrit(Vt, Is);
+        vbe = pnjlim(vbe, oldBe, Vt, vcrit, _flagLimited);
+        vbc = pnjlim(vbc, oldBc, Vt, vcrit, _flagLimited);
+        vb0 = ve0 + s * vbe;
+        vc0 = vb0 - s * vbc;
+      }
+      _vbeOld = vbe;
+      _vbcOld = vbc;
+    }
 
     final ebe = _safeExp(vbe / Vt);
     final ebc = _safeExp(vbc / Vt);
     final gee = Is / Vt * _safeExpDerivative(vbe / Vt);
     final gec = Is / Vt * _safeExpDerivative(vbc / Vt);
 
-    final icMag = Is * (ebe - ebc) - Is / BR * (ebc - 1);
-    final ibMag = Is / BF * (ebe - 1) + Is / BR * (ebc - 1);
+    // gmin across the base-emitter and base-collector junctions.
+    final icMag = Is * (ebe - ebc) - Is / BR * (ebc - 1) - gmin * vbc;
+    final ibMag =
+        Is / BF * (ebe - 1) + Is / BR * (ebc - 1) + gmin * (vbe + vbc);
 
     final dICmagDvbe = gee;
-    final dICmagDvbc = -gec * (1 + 1 / BR);
-    final dIBmagDvbe = gee / BF;
-    final dIBmagDvbc = gec / BR;
+    final dICmagDvbc = -gec * (1 + 1 / BR) - gmin;
+    final dIBmagDvbe = gee / BF + gmin;
+    final dIBmagDvbc = gec / BR + gmin;
 
     // Chain rule back to actual node voltages (see derivation notes):
     // for both NPN (s=1) and PNP (s=-1) these come out identical because
@@ -1524,7 +1757,7 @@ class BJT implements Element, NonlinearElement {
 /// optional channel-length modulation via lambda). No gate current in
 /// this ideal model, so only drain and source carry the nonlinear
 /// current -- stamped as mirror images of each other, gate untouched.
-class MOSFET implements Element, NonlinearElement {
+class MOSFET with NewtonLimiting implements Element, NonlinearElement {
   final int nodeD, nodeG, nodeS;
   final double k; // process transconductance, A/V^2 (k = kp * W/L)
   final double vth; // threshold voltage magnitude
@@ -1545,15 +1778,32 @@ class MOSFET implements Element, NonlinearElement {
   @override
   int? branchIndex;
 
+  double? _vgsOld;
+
+  @override
+  void resetLimitState() => _vgsOld = null;
+
   @override
   void stamp(List<List<double>> A, List<double> b, double dt, Solution? guess) {
-    final vg0 = guess == null ? 0.0 : guess.voltage(nodeG);
+    var vg0 = guess == null ? 0.0 : guess.voltage(nodeG);
     final vd0 = guess == null ? 0.0 : guess.voltage(nodeD);
     final vs0 = guess == null ? 0.0 : guess.voltage(nodeS);
 
     final s = isPmos ? -1.0 : 1.0;
-    final vgs = s * (vg0 - vs0);
+    var vgs = s * (vg0 - vs0);
     final vds = s * (vd0 - vs0);
+
+    // SPICE-style gate-source limiting (fetlim). The channel current only
+    // depends on vgs/vds, so rebuild a consistent gate voltage from the
+    // limited vgs for the equivalent-current term.
+    if (limitingActive) {
+      final old = _vgsOld;
+      if (old != null) {
+        vgs = fetlim(vgs, old, vth, _flagLimited);
+        vg0 = vs0 + s * vgs;
+      }
+      _vgsOld = vgs;
+    }
     final vov = vgs - vth;
 
     double idMag, dMagDvgs, dMagDvds;
@@ -1572,6 +1822,11 @@ class MOSFET implements Element, NonlinearElement {
       dMagDvgs = k * vov * (1 + lambda * vds);
       dMagDvds = 0.5 * k * vov * vov * lambda;
     }
+
+    // gmin across drain-source keeps a cut-off channel from isolating its
+    // drain node (SPICE does the same).
+    idMag += gmin * vds;
+    dMagDvds += gmin;
 
     final id0 = s * idMag;
     // dId/dVg and dId/dVd are sign-independent (the s's cancel); dId/dVs
