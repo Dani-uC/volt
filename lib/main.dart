@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'data/volt_repository.dart';
 import 'screens/auth_gate.dart';
 import 'screens/onboarding_screen.dart';
 import 'l10n/app_localizations.dart';
@@ -15,7 +16,11 @@ const _supabaseAnonKey = 'sb_publishable_wjuZBiHtjNl57wstC6yzNA_jYE3vToA';
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
+  // The Supabase session is persisted on the device and restored here, so a
+  // user stays logged in across launches until they log out themselves.
   await Supabase.initialize(url: _supabaseUrl, anonKey: _supabaseAnonKey);
+  // Same for the offline dev session.
+  await DevSession.restore();
   final onboardingSeen = await hasSeenOnboarding();
 
   runApp(VoltApp(onboardingSeen: onboardingSeen));

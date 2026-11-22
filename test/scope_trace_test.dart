@@ -1,0 +1,119 @@
+import 'package:flutter_test/flutter_test.dart';
+
+import '../lib/voltSim/voltSim_Engine/scope_trace.dart';
+import '../lib/voltSim/voltSim_Engine/sim_controller.dart';
+
+TraceBuffer _squareWave({
+  double toggleEvery = 0.01, // seconds per half period
+  double dt = 1e-4,
+  int count = 1000,
+  double high = 5.0,
+}) {
+  final buffer = TraceBuffer(capacity: count + 10);
+  for (var i = 0; i < count; i++) {
+    final t = i * dt;
+    final isHigh = (t / toggleEvery).floor() % 2 == 0;
+    buffer.add(t, isHigh ? high : 0.0);
+  }
+  return buffer;
+}
+
+void main() {
+  group('TraceBuffer', () {
+    test('drops the oldest samples beyond capacity', () {
+      final buffer = TraceBuffer(capacity: 100);
+      for (var i = 0; i < 1000; i++) {
+        buffer.add(i.toDouble(), i.toDouble());
+      }
+      expect(buffer.length, lessThanOrEqualTo(125));
+      expect(buffer.length, greaterThanOrEqualTo(100));
+      expect(buffer.lastTime, 999.0);
+      // Newest data is always retained.
+      expect(buffer.valueAt(buffer.length - 1), 999.0);
+    });
+
+    test('ignores non-finite and out-of-order samples', () {
+      final buffer = TraceBuffer();
+      buffer.add(1.0, 1.0);
+      buffer.add(double.nan, 2.0);
+      buffer.add(2.0, double.infinity);
+      buffer.add(0.5, 3.0);
+      expect(buffer.length, 1);
+    });
+
+    test('lowerBound and valueAtTime interpolate correctly', () {
+      final buffer = TraceBuffer();
+      buffer.add(0.0, 0.0);
+      buffer.add(1.0, 10.0);
+      buffer.add(2.0, 0.0);
+      expect(buffer.lowerBound(-1), 0);
+      expect(buffer.lowerBound(1.0), 1);
+      expect(buffer.lowerBound(1.5), 2);
+      expect(buffer.lowerBound(3.0), 3);
+      expect(buffer.valueAtTime(0.5), closeTo(5.0, 1e-12));
+      expect(buffer.valueAtTime(1.5), closeTo(5.0, 1e-12));
+      expect(buffer.valueAtTime(-0.1), isNull);
+      expect(buffer.valueAtTime(2.1), isNull);
+    });
+  });
+
+  group('computeTraceStats', () {
+    test('measures a 50 Hz square wave', () {
+      final buffer = _squareWave();
+      final stats = computeTraceStats(buffer, 0.0, 0.1)!;
+      expect(stats.max, 5.0);
+      expect(stats.min, 0.0);
+      expect(stats.peakToPeak, 5.0);
+      expect(stats.mean, closeTo(2.5, 0.1));
+      expect(stats.frequency, closeTo(50.0, 1.0));
+      expect(stats.period, closeTo(0.02, 5e-4));
+      expect(stats.duty, closeTo(0.5, 0.03));
+    });
+
+    test('a flat DC trace has no frequency', () {
+      final buffer = TraceBuffer();
+      for (var i = 0; i < 100; i++) {
+        buffer.add(i * 1e-3, 3.3);
+      }
+      final stats = computeTraceStats(buffer, 0.0, 0.1)!;
+      expect(stats.min, 3.3);
+      expect(stats.max, 3.3);
+      expect(stats.mean, closeTo(3.3, 1e-9));
+      expect(stats.rms, closeTo(3.3, 1e-9));
+      expect(stats.frequency, isNull);
+    });
+
+    test('needs at least two samples inside the window', () {
+      final buffer = TraceBuffer();
+      buffer.add(0.0, 1.0);
+      expect(computeTraceStats(buffer, 0.0, 1.0), isNull);
+    });
+  });
+
+  group('number helpers', () {
+    test('niceCeil125 rounds up on the 1-2-5 ladder', () {
+      expect(niceCeil125(0.9), closeTo(1.0, 1e-12));
+      expect(niceCeil125(1.1), closeTo(2.0, 1e-12));
+      expect(niceCeil125(2.1), closeTo(5.0, 1e-12));
+      expect(niceCeil125(5.1), closeTo(10.0, 1e-12));
+      expect(niceCeil125(0.0032), closeTo(0.005, 1e-15));
+      expect(niceCeil125(-1), 1.0);
+    });
+
+    test('formatEngineering uses SI prefixes', () {
+      expect(formatEngineering(0.0032, 'V'), '3.20 mV');
+      expect(formatEngineering(4.7e-6, 'A'), '4.70 µA');
+      expect(formatEngineering(1500, 'Hz'), '1.50 kHz');
+      expect(formatEngineering(0, 'V'), '0 V');
+    });
+  });
+
+  group('SimController timing', () {
+    test('auto time step grows with speed on the 1-2-5 ladder', () {
+      expect(SimController.autoTimeStepFor(0.001), 1e-6);
+      expect(SimController.autoTimeStepFor(1.0), 5e-5);
+      expect(SimController.autoTimeStepFor(10.0), 5e-4);
+      expect(SimController.autoTimeStepFor(100.0), 1e-3);
+    });
+  });
+}

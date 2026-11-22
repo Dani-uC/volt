@@ -99,28 +99,40 @@ class CircuitSymbolPainter extends CustomPainter {
 
       case 'Voltage Source':
       case 'DC voltage source':
-        _drawVoltageSource(canvas, line, p, paint);
+        _drawVoltageSource(canvas, line, p, paint, wave: _Wave.none);
         break;
 
       case 'Current Source':
       case 'DC current source':
-        _drawCurrentSource(canvas, line, p, paint);
+        _drawCurrentSource(canvas, line, p, paint, wave: _Wave.none);
         break;
 
       case 'AC voltage source':
-      case 'Pulse voltage source':
-      case 'Square-wave voltage source':
-      case 'Triangle-wave source':
-      case 'Sawtooth-wave source':
       case 'Sinusoidal voltage source':
-        _drawVoltageSource(canvas, line, p, paint);
+        _drawVoltageSource(canvas, line, p, paint, wave: _Wave.sine);
+        break;
+      case 'Pulse voltage source':
+        _drawVoltageSource(canvas, line, p, paint, wave: _Wave.pulse);
+        break;
+      case 'Square-wave voltage source':
+        _drawVoltageSource(canvas, line, p, paint, wave: _Wave.square);
+        break;
+      case 'Triangle-wave source':
+        _drawVoltageSource(canvas, line, p, paint, wave: _Wave.triangle);
+        break;
+      case 'Sawtooth-wave source':
+        _drawVoltageSource(canvas, line, p, paint, wave: _Wave.sawtooth);
         break;
 
       case 'AC current source':
-      case 'Pulse current source':
-      case 'Square-wave current source':
       case 'Sinusoidal current source':
-        _drawCurrentSource(canvas, line, p, paint);
+        _drawCurrentSource(canvas, line, p, paint, wave: _Wave.sine);
+        break;
+      case 'Pulse current source':
+        _drawCurrentSource(canvas, line, p, paint, wave: _Wave.pulse);
+        break;
+      case 'Square-wave current source':
+        _drawCurrentSource(canvas, line, p, paint, wave: _Wave.square);
         break;
 
       case 'Ground':
@@ -137,16 +149,31 @@ class CircuitSymbolPainter extends CustomPainter {
         break;
 
       case 'PN junction diode':
-      case 'Schottky diode':
-      case 'Photodiode':
-      case 'Tunnel diode':
-      case 'DIAC':
         _drawBasicDiode(canvas, line, p, paint);
+        break;
+      case 'Schottky diode':
+        _drawBasicDiode(canvas, line, p, paint, bar: _DiodeBar.schottky);
+        break;
+      case 'Tunnel diode':
+        _drawBasicDiode(canvas, line, p, paint, bar: _DiodeBar.tunnel);
+        break;
+      case 'Photodiode':
+        _drawBasicDiode(canvas, line, p, paint);
+        _drawLightArrows(canvas, p, paint, incoming: true);
+        break;
+      case 'DIAC':
+        _drawDiac(canvas, line, p, paint);
+        break;
+      case 'TRIAC':
+        _drawTriac(canvas, line, p, paint);
         break;
 
       case 'NPN BJT':
+        _drawBjt(canvas, line, p, paint, fillPaint, pnp: false);
+        break;
       case 'Phototransistor':
         _drawBjt(canvas, line, p, paint, fillPaint, pnp: false);
+        _drawLightArrows(canvas, p, paint, incoming: true, at: const Offset(1.6, 0.2));
         break;
 
       case 'PNP BJT':
@@ -201,6 +228,65 @@ class CircuitSymbolPainter extends CustomPainter {
         }
         break;
 
+      case 'Transformer':
+        _drawTransformer(canvas, line, p, paint, core: true);
+        break;
+      case 'Coupled inductors':
+        _drawTransformer(canvas, line, p, paint, core: false);
+        break;
+      case 'VCVS':
+      case 'CCVS':
+        _drawControlledSource(canvas, line, p, paint, voltage: true,
+            fourTerminal: def.pins.length == 4);
+        break;
+      case 'VCCS':
+      case 'CCCS':
+        _drawControlledSource(canvas, line, p, paint, voltage: false,
+            fourTerminal: def.pins.length == 4);
+        break;
+      case 'Relay':
+        _drawRelay(canvas, line, p, paint);
+        break;
+      case 'Electromagnetic coil':
+        _drawInductor(canvas, line, p, paint);
+        break;
+      case 'Solenoid':
+      case 'Electromagnetic actuator':
+        _drawInductor(canvas, line, p, paint);
+        // Plunger / armature bar under the winding.
+        line(1.2, 1.75, 4.8, 1.75);
+        line(1.2, 1.75, 1.2, 1.55);
+        line(4.8, 1.75, 4.8, 1.55);
+        break;
+      case 'Magnetic core with saturation':
+      case 'Saturable reactor':
+        _drawInductor(canvas, line, p, paint);
+        line(1.0, 1.62, 5.0, 1.62);
+        line(1.0, 1.78, 5.0, 1.78);
+        if (def.type == 'Saturable reactor') {
+          line(1.2, 1.95, 4.8, 0.2);
+        }
+        break;
+      case 'Generator equivalent model':
+        _drawCircleWithLabel(canvas, line, p, paint, 'G');
+        break;
+      case 'Fuse':
+        line(0, 1, 1.6, 1);
+        line(4.4, 1, 6, 1);
+        canvas.drawRect(Rect.fromPoints(p(1.6, .55), p(4.4, 1.45)), paint);
+        line(1.6, 1, 4.4, 1);
+        break;
+      case 'Battery model':
+        _drawCell(canvas, line, p, paint, cells: 2);
+        break;
+      case 'Electrochemical cell model':
+        _drawCell(canvas, line, p, paint, cells: 1);
+        break;
+      case 'Photovoltaic model':
+        _drawCell(canvas, line, p, paint, cells: 1);
+        _drawLightArrows(canvas, p, paint, incoming: true);
+        break;
+
       case 'Ideal op-amp':
       case 'Non-ideal op-amp':
       case 'LM741':
@@ -227,11 +313,13 @@ class CircuitSymbolPainter extends CustomPainter {
           ),
           paint,
         );
-        final words = def.type
+        final words = (_blockLabels[def.type] ?? def.type)
             .replaceAll(RegExp(r'[^A-Za-z0-9]+'), ' ')
             .trim()
             .split(RegExp(r'\s+'));
-        final abbreviation = words.length == 1
+        final abbreviation = _blockLabels.containsKey(def.type)
+            ? _blockLabels[def.type]!
+            : words.length == 1
             ? words.first
                   .substring(0, math.min(3, words.first.length))
                   .toUpperCase()
@@ -462,12 +550,16 @@ class CircuitSymbolPainter extends CustomPainter {
     canvas.drawCircle(center, radius * .16, Paint()..color = strokeColor);
   }
 
+  /// Voltage source: circle, lead on the left is the positive terminal
+  /// (pin 0). DC shows +/- inside; waveform sources show the waveform inside
+  /// and a "+" beside the positive lead.
   void _drawVoltageSource(
     Canvas canvas,
     void Function(double, double, double, double) line,
     Offset Function(double, double) p,
-    Paint paint,
-  ) {
+    Paint paint, {
+    required _Wave wave,
+  }) {
     line(0, 1, 2.15, 1);
     line(3.85, 1, 6, 1);
 
@@ -479,16 +571,141 @@ class CircuitSymbolPainter extends CustomPainter {
     );
     canvas.drawCircle(p(3, 1), radius, paint);
 
-    line(3, .48, 3, .82);
-    line(2.83, .65, 3.17, .65);
-    line(3, 1.18, 3, 1.52);
+    if (wave == _Wave.none) {
+      _plus(line, 2.6, 1, .13);
+      line(3.27, 1, 3.53, 1); // minus
+    } else {
+      _drawWave(canvas, p, paint, wave, centerY: 1.0, halfHeight: .3);
+      _plus(line, 1.75, .6, .12);
+    }
   }
 
+  /// Current source: circle with an arrow pointing from pin 0 towards pin 1
+  /// (the direction the source drives current into the circuit).
   void _drawCurrentSource(
     Canvas canvas,
     void Function(double, double, double, double) line,
     Offset Function(double, double) p,
+    Paint paint, {
+    required _Wave wave,
+  }) {
+    line(0, 1, 2.15, 1);
+    line(3.85, 1, 6, 1);
+    final radius = math.min(
+      0.72 * (p(1, 0).dx - p(0, 0).dx),
+      0.72 * (p(0, 1).dy - p(0, 0).dy),
+    );
+    canvas.drawCircle(p(3, 1), radius, paint);
+    final y = wave == _Wave.none ? 1.0 : 1.32;
+    final x0 = wave == _Wave.none ? 2.55 : 2.62;
+    final x1 = wave == _Wave.none ? 3.5 : 3.38;
+    line(x0, y, x1, y);
+    line(x1, y, x1 - .2, y - .17);
+    line(x1, y, x1 - .2, y + .17);
+    if (wave != _Wave.none) {
+      _drawWave(canvas, p, paint, wave, centerY: .78, halfHeight: .17, halfWidth: .4);
+    }
+  }
+
+  void _plus(
+    void Function(double, double, double, double) line,
+    double cx,
+    double cy,
+    double r,
+  ) {
+    line(cx - r, cy, cx + r, cy);
+    line(cx, cy - r, cx, cy + r);
+  }
+
+  void _drawWave(
+    Canvas canvas,
+    Offset Function(double, double) p,
     Paint paint,
+    _Wave wave, {
+    required double centerY,
+    required double halfHeight,
+    double halfWidth = .5,
+  }) {
+    final x0 = 3 - halfWidth;
+    final x1 = 3 + halfWidth;
+    final h = halfHeight;
+    final path = Path();
+    void moveTo(double x, double y) => path.moveTo(p(x, y).dx, p(x, y).dy);
+    void lineTo(double x, double y) => path.lineTo(p(x, y).dx, p(x, y).dy);
+    switch (wave) {
+      case _Wave.sine:
+        const n = 24;
+        for (var i = 0; i <= n; i++) {
+          final t = i / n;
+          final x = x0 + (x1 - x0) * t;
+          final y = centerY - h * math.sin(t * 2 * math.pi);
+          if (i == 0) {
+            moveTo(x, y);
+          } else {
+            lineTo(x, y);
+          }
+        }
+        break;
+      case _Wave.square:
+        final mid = (x0 + x1) / 2;
+        moveTo(x0, centerY + h);
+        lineTo(x0, centerY - h);
+        lineTo(mid, centerY - h);
+        lineTo(mid, centerY + h);
+        lineTo(x1, centerY + h);
+        lineTo(x1, centerY - h);
+        break;
+      case _Wave.pulse:
+        final w = (x1 - x0) / 4;
+        moveTo(x0, centerY + h);
+        lineTo(x0 + w, centerY + h);
+        lineTo(x0 + w, centerY - h);
+        lineTo(x0 + 2 * w, centerY - h);
+        lineTo(x0 + 2 * w, centerY + h);
+        lineTo(x1, centerY + h);
+        break;
+      case _Wave.triangle:
+        final w = (x1 - x0) / 4;
+        moveTo(x0, centerY);
+        lineTo(x0 + w, centerY - h);
+        lineTo(x0 + 3 * w, centerY + h);
+        lineTo(x1, centerY);
+        break;
+      case _Wave.sawtooth:
+        final w = (x1 - x0) / 2;
+        moveTo(x0, centerY + h);
+        lineTo(x0 + w, centerY - h);
+        lineTo(x0 + w, centerY + h);
+        lineTo(x1, centerY - h);
+        lineTo(x1, centerY + h);
+        break;
+      case _Wave.none:
+        return;
+    }
+    canvas.drawPath(path, paint);
+  }
+
+  void _drawText(Canvas canvas, String text, Offset center, double fontSize) {
+    final tp = TextPainter(
+      text: TextSpan(
+        text: text,
+        style: TextStyle(
+          color: strokeColor,
+          fontSize: fontSize,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    tp.paint(canvas, center - Offset(tp.width / 2, tp.height / 2));
+  }
+
+  void _drawCircleWithLabel(
+    Canvas canvas,
+    void Function(double, double, double, double) line,
+    Offset Function(double, double) p,
+    Paint paint,
+    String label,
   ) {
     line(0, 1, 2.15, 1);
     line(3.85, 1, 6, 1);
@@ -497,9 +714,264 @@ class CircuitSymbolPainter extends CustomPainter {
       0.72 * (p(0, 1).dy - p(0, 0).dy),
     );
     canvas.drawCircle(p(3, 1), radius, paint);
-    line(3, 1.48, 3, .52);
-    line(2.78, .76, 3, .52);
-    line(3.22, .76, 3, .52);
+    _drawText(canvas, label, p(3, 1), radius * 1.1);
+  }
+
+  /// Battery / cell: long plate = positive (pin 0, left), short = negative.
+  void _drawCell(
+    Canvas canvas,
+    void Function(double, double, double, double) line,
+    Offset Function(double, double) p,
+    Paint paint, {
+    required int cells,
+  }) {
+    final gap = .5;
+    final total = cells * gap + (cells - 1) * .3;
+    var x = 3 - total / 2;
+    line(0, 1, x, 1);
+    for (var i = 0; i < cells; i++) {
+      line(x, .35, x, 1.65); // long (+)
+      x += gap;
+      line(x, .62, x, 1.38); // short (-)
+      if (i < cells - 1) x += .3;
+    }
+    line(x, 1, 6, 1);
+    _plus(line, 3 - total / 2 - .3, .5, .11);
+  }
+
+  void _drawLightArrows(
+    Canvas canvas,
+    Offset Function(double, double) p,
+    Paint paint, {
+    required bool incoming,
+    Offset at = const Offset(0.9, 0.0),
+  }) {
+    for (var i = 0; i < 2; i++) {
+      final start = Offset(at.dx + i * .55, at.dy);
+      final end = Offset(start.dx + .45, start.dy + .45);
+      final a = p(start.dx, start.dy);
+      final b = p(end.dx, end.dy);
+      final from = incoming ? a : b;
+      final to = incoming ? b : a;
+      canvas.drawLine(from, to, paint);
+      final dir = (to - from);
+      final len = dir.distance;
+      if (len == 0) continue;
+      final u = dir / len;
+      final n = Offset(-u.dy, u.dx);
+      final head = len * .35;
+      canvas.drawLine(to, to - u * head + n * head * .6, paint);
+      canvas.drawLine(to, to - u * head - n * head * .6, paint);
+    }
+  }
+
+  void _drawDiac(
+    Canvas canvas,
+    void Function(double, double, double, double) line,
+    Offset Function(double, double) p,
+    Paint paint,
+  ) {
+    line(0, 1, 2.0, 1);
+    line(4.0, 1, 6, 1);
+    line(2.0, .25, 2.0, 1.75);
+    line(4.0, .25, 4.0, 1.75);
+    final t1 = Path()
+      ..moveTo(p(2.0, .3).dx, p(2.0, .3).dy)
+      ..lineTo(p(2.0, .95).dx, p(2.0, .95).dy)
+      ..lineTo(p(4.0, .62).dx, p(4.0, .62).dy)
+      ..close();
+    final t2 = Path()
+      ..moveTo(p(4.0, 1.7).dx, p(4.0, 1.7).dy)
+      ..lineTo(p(4.0, 1.05).dx, p(4.0, 1.05).dy)
+      ..lineTo(p(2.0, 1.38).dx, p(2.0, 1.38).dy)
+      ..close();
+    canvas.drawPath(t1, paint);
+    canvas.drawPath(t2, paint);
+  }
+
+  /// TRIAC on a 4 x 4 footprint: MT1 bottom, MT2 top, gate on the left.
+  void _drawTriac(
+    Canvas canvas,
+    void Function(double, double, double, double) line,
+    Offset Function(double, double) p,
+    Paint paint,
+  ) {
+    line(2, 0, 2, .8);
+    line(2, 3.2, 2, 4);
+    line(1.1, .8, 2.9, .8);
+    line(1.1, 3.2, 2.9, 3.2);
+    final up = Path()
+      ..moveTo(p(1.2, 2.0).dx, p(1.2, 2.0).dy)
+      ..lineTo(p(2.8, 2.0).dx, p(2.8, 2.0).dy)
+      ..lineTo(p(2.0, .85).dx, p(2.0, .85).dy)
+      ..close();
+    final down = Path()
+      ..moveTo(p(1.2, 2.1).dx, p(1.2, 2.1).dy)
+      ..lineTo(p(2.8, 2.1).dx, p(2.8, 2.1).dy)
+      ..lineTo(p(2.0, 3.15).dx, p(2.0, 3.15).dy)
+      ..close();
+    canvas.drawPath(up, paint);
+    canvas.drawPath(down, paint);
+    line(0, 3, 1.0, 3);
+    line(1.0, 3, 1.35, 2.6);
+  }
+
+  /// Two coils with an optional core, on a 6 x 4 footprint:
+  /// primary (pins 0,1) on the left, secondary (pins 2,3) on the right.
+  void _drawTransformer(
+    Canvas canvas,
+    void Function(double, double, double, double) line,
+    Offset Function(double, double) p,
+    Paint paint, {
+    required bool core,
+  }) {
+    void coil(double x, bool bulgeLeft) {
+      line(bulgeLeft ? 0 : 6, 0, x, 0);
+      line(x, 0, x, .5);
+      line(x, 3.5, x, 4);
+      line(bulgeLeft ? 0 : 6, 4, x, 4);
+      for (var i = 0; i < 3; i++) {
+        final cy = 1.0 + i;
+        canvas.drawArc(
+          Rect.fromPoints(p(x - .5, cy - .5), p(x + .5, cy + .5)),
+          -math.pi / 2,
+          bulgeLeft ? -math.pi : math.pi,
+          false,
+          paint,
+        );
+      }
+    }
+
+    coil(2.2, true);
+    coil(3.8, false);
+    if (core) {
+      line(2.85, .4, 2.85, 3.6);
+      line(3.15, .4, 3.15, 3.6);
+    } else {
+      line(2.75, .4, 2.75, 3.6);
+      line(3.25, .4, 3.25, 3.6);
+    }
+    // Polarity dots.
+    final dot = Paint()
+      ..color = strokeColor
+      ..style = PaintingStyle.fill;
+    canvas.drawCircle(p(1.5, .22), 2.0, dot);
+    canvas.drawCircle(p(4.5, .22), 2.0, dot);
+  }
+
+  /// Diamond controlled source. Output pins (0,1) are on the right, control
+  /// pins on the left (4-terminal) or implied (2-terminal CCxS).
+  void _drawControlledSource(
+    Canvas canvas,
+    void Function(double, double, double, double) line,
+    Offset Function(double, double) p,
+    Paint paint, {
+    required bool voltage,
+    required bool fourTerminal,
+  }) {
+    if (fourTerminal) {
+      // 6 x 4: out+ (6,0), out- (6,4), ctrl+ (0,0), ctrl- (0,4)
+      line(6, 0, 4, 0);
+      line(4, 0, 4, .7);
+      line(6, 4, 4, 4);
+      line(4, 4, 4, 3.3);
+      line(0, 0, 1.2, 0);
+      line(0, 4, 1.2, 4);
+      line(1.2, 0, 1.2, 1.0);
+      line(1.2, 4, 1.2, 3.0);
+      _plus(line, 1.55, .55, .1);
+      line(1.45, 3.45, 1.65, 3.45);
+      _drawDiamondBody(canvas, p, paint, 4, 2, voltage);
+    } else {
+      // 6 x 2: pins (0,1), (6,1)
+      line(0, 1, 2.0, 1);
+      line(4.0, 1, 6, 1);
+      final d = Path()
+        ..moveTo(p(3, .1).dx, p(3, .1).dy)
+        ..lineTo(p(4.0, 1).dx, p(4.0, 1).dy)
+        ..lineTo(p(3, 1.9).dx, p(3, 1.9).dy)
+        ..lineTo(p(2.0, 1).dx, p(2.0, 1).dy)
+        ..close();
+      canvas.drawPath(d, paint);
+      if (voltage) {
+        _plus(line, 2.55, 1, .1);
+        line(3.35, 1, 3.55, 1);
+      } else {
+        line(2.6, 1, 3.5, 1);
+        line(3.5, 1, 3.3, .85);
+        line(3.5, 1, 3.3, 1.15);
+      }
+    }
+  }
+
+  void _drawDiamondBody(
+    Canvas canvas,
+    Offset Function(double, double) p,
+    Paint paint,
+    double cx,
+    double cy,
+    bool voltage,
+  ) {
+    final d = Path()
+      ..moveTo(p(cx, cy - 1.3).dx, p(cx, cy - 1.3).dy)
+      ..lineTo(p(cx + 1.3, cy).dx, p(cx + 1.3, cy).dy)
+      ..lineTo(p(cx, cy + 1.3).dx, p(cx, cy + 1.3).dy)
+      ..lineTo(p(cx - 1.3, cy).dx, p(cx - 1.3, cy).dy)
+      ..close();
+    canvas.drawPath(d, paint);
+    void ln(double x1, double y1, double x2, double y2) =>
+        canvas.drawLine(p(x1, y1), p(x2, y2), paint);
+    if (voltage) {
+      ln(cx - .15, cy - .6, cx + .15, cy - .6);
+      ln(cx, cy - .75, cx, cy - .45);
+      ln(cx - .15, cy + .6, cx + .15, cy + .6);
+    } else {
+      // Current flows into out+ (top): arrow up.
+      ln(cx, cy + .55, cx, cy - .55);
+      ln(cx, cy - .55, cx - .18, cy - .3);
+      ln(cx, cy - .55, cx + .18, cy - .3);
+    }
+  }
+
+  /// Relay: coil box (pins 0,1) on the left, a contact (pins 2,3) on the
+  /// right, linked by a dashed line.
+  void _drawRelay(
+    Canvas canvas,
+    void Function(double, double, double, double) line,
+    Offset Function(double, double) p,
+    Paint paint,
+  ) {
+    line(0, 0, 1.3, 0);
+    line(1.3, 0, 1.3, .6);
+    line(1.3, 3.4, 1.3, 4);
+    line(0, 4, 1.3, 4);
+    canvas.drawRect(Rect.fromPoints(p(.8, .6), p(1.8, 3.4)), paint);
+
+    line(6, 0, 4.7, 0);
+    line(4.7, 0, 4.7, .9);
+    line(6, 4, 4.7, 4);
+    line(4.7, 4, 4.7, 3.1);
+    _contactDot(canvas, p(4.7, .9), paint..style = PaintingStyle.stroke);
+    _contactDot(
+      canvas,
+      p(4.7, 3.1),
+      Paint()
+        ..color = strokeColor
+        ..style = PaintingStyle.fill,
+    );
+    if (switchClosed) {
+      line(4.7, .9, 4.7, 3.1);
+    } else {
+      line(4.7, .9, 4.0, 2.7);
+    }
+
+    final dash = Paint()
+      ..color = strokeColor.withValues(alpha: 0.7)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeWidth * .7;
+    for (var x = 1.9; x < 3.9; x += .4) {
+      canvas.drawLine(p(x, 2), p(x + .2, 2), dash);
+    }
   }
 
   void _drawGround(
@@ -545,8 +1017,9 @@ class CircuitSymbolPainter extends CustomPainter {
     Canvas canvas,
     void Function(double, double, double, double) line,
     Offset Function(double, double) p,
-    Paint paint,
-  ) {
+    Paint paint, {
+    _DiodeBar bar = _DiodeBar.plain,
+  }) {
     line(0, 1, 2.15, 1);
     line(3.85, 1, 6, 1);
     final triangle = Path()
@@ -556,6 +1029,22 @@ class CircuitSymbolPainter extends CustomPainter {
       ..close();
     canvas.drawPath(triangle, paint);
     line(3.85, .25, 3.85, 1.75);
+    switch (bar) {
+      case _DiodeBar.schottky:
+        // S-shaped cathode ends.
+        line(3.85, .25, 4.15, .25);
+        line(4.15, .25, 4.15, .45);
+        line(3.85, 1.75, 3.55, 1.75);
+        line(3.55, 1.75, 3.55, 1.55);
+        break;
+      case _DiodeBar.tunnel:
+        // Both ends of the cathode bar bend the same way.
+        line(3.85, .25, 4.15, .25);
+        line(3.85, 1.75, 4.15, 1.75);
+        break;
+      case _DiodeBar.plain:
+        break;
+    }
   }
 
   void _drawZenerDiode(
@@ -674,3 +1163,34 @@ class CircuitSymbolPainter extends CustomPainter {
         oldDelegate.switchPosition != switchPosition;
   }
 }
+
+
+enum _Wave { none, sine, square, pulse, triangle, sawtooth }
+
+enum _DiodeBar { plain, schottky, tunnel }
+
+/// Short block-diagram captions for IC-style parts that have no
+/// schematic glyph of their own.
+const Map<String, String> _blockLabels = {
+  '555 timer': '555',
+  'Voltage regulator': 'REG',
+  'Adjustable voltage regulator': 'ADJ',
+  'Differential amplifier': 'DIFF',
+  'Instrumentation amplifier': 'INA',
+  'Current mirror': 'CM',
+  'Voltage reference': 'VREF',
+  'Oscillator': 'OSC',
+  'Active low-pass filter': 'LPF',
+  'Active high-pass filter': 'HPF',
+  'Band-pass filter': 'BPF',
+  'Band-stop filter': 'BSF',
+  'Integrator': '\u222B',
+  'Differentiator': 'd/dt',
+  'Rectifier': 'RECT',
+  'Clipper': 'CLIP',
+  'Clamper': 'CLMP',
+  'Peak detector': 'PEAK',
+  'Sample-and-hold circuit': 'S/H',
+  'Charge pump': 'CP',
+  'Phase-locked loop (PLL)': 'PLL',
+};

@@ -22,6 +22,29 @@ ComponentDef _part(
   }.contains(engineType)) {
     size = const Size(6, 4);
     pins = const [Offset(6, 0), Offset(0, 2), Offset(6, 4)];
+  } else if (const {
+    'transformer',
+    'coupledInductors',
+    'vcvs',
+    'vccs',
+    'relay',
+  }.contains(engineType)) {
+    // Two ports, one on each side. Primary / coil / control on the left,
+    // secondary / contact / output on the right.
+    size = const Size(6, 4);
+    pins = switch (engineType) {
+      'vcvs' || 'vccs' => const [
+        Offset(6, 0),
+        Offset(6, 4),
+        Offset(0, 0),
+        Offset(0, 4),
+      ],
+      _ => const [Offset(0, 0), Offset(0, 4), Offset(6, 0), Offset(6, 4)],
+    };
+  } else if (engineType == 'triac') {
+    // mt1 bottom, mt2 top, gate on the left (engine order: mt1, mt2, gate).
+    size = const Size(4, 4);
+    pins = const [Offset(2, 4), Offset(2, 0), Offset(0, 3)];
   } else if (engineType == 'spdtSwitch') {
     // Common (pole) on the left, the two throws on the right. Pin order
     // matches the engine: 0 = common, 1 = throw A, 2 = throw B.

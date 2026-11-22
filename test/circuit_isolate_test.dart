@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'package:flutter_test/flutter_test.dart';
 
 import '../lib/voltSim/voltSim_Engine/circuit_isolate.dart';
@@ -1076,6 +1077,60 @@ void main() {
     }
   });
 
+  group('Inductor start-up', () {
+    test('RL current ramps with the L/R time constant', () async {
+      final engine = CircuitEngineHandle();
+      await engine.start();
+      await engine.ready;
+      try {
+        // tau = L / R = 0.1 / 10 = 10 ms
+        final loaded = await engine.loadCircuit(2, [
+          ComponentSpec('voltageSource', 'V1', [1, 0], {'volts': 10.0}),
+          ComponentSpec('resistor', 'R1', [1, 2], {'ohms': 10.0}),
+          ComponentSpec('inductor', 'L1', [2, 0], {'henries': 0.1}),
+        ], dt: 1e-4);
+        expect(loaded, isTrue);
+
+        engine.startSimulation(timeScale: 1.0);
+        final snapshot = await _nextSnapshotWhere(
+          engine,
+          (s) => s.simTime >= 0.004 && s.componentCurrents.containsKey('L1'),
+        );
+        final expected = 1.0 * (1 - math.exp(-snapshot.simTime / 0.01));
+        expect(snapshot.componentCurrents['L1']!.abs(), closeTo(expected, 0.03));
+        expect(snapshot.componentCurrents['L1']!.abs(), lessThan(0.95));
+      } finally {
+        engine.dispose();
+      }
+    });
+  });
+
+  group('Open switches', () {
+    test('an open SPST carries exactly zero current', () async {
+      final engine = CircuitEngineHandle();
+      await engine.start();
+      await engine.ready;
+      try {
+        final loaded = await engine.loadCircuit(2, [
+          ComponentSpec('voltageSource', 'V1', [1, 0], {'volts': 10.0}),
+          ComponentSpec('spstSwitch', 'S1', [1, 2], {'closed': false}),
+          ComponentSpec('resistor', 'R1', [2, 0], {'ohms': 1000.0}),
+        ], dt: 0.001);
+        expect(loaded, isTrue);
+
+        engine.startSimulation(stepsPerFrame: 1);
+        final snapshot = await _nextSnapshotWhere(
+          engine,
+          (s) => s.componentCurrents.containsKey('S1'),
+        );
+        expect(snapshot.componentCurrents['S1'], 0.0);
+        expect(snapshot.nodeVoltages[1].abs(), lessThan(1e-6));
+      } finally {
+        engine.dispose();
+      }
+    });
+  });
+
   group('Transient energy state across topology rebuilds', () {
     test(
       'preserves capacitor voltage so it discharges after a rebuild',
@@ -1205,11 +1260,15 @@ void main() {
           expect(initiallyLoaded, isTrue);
 
           engine.startSimulation(stepsPerFrame: 1);
+          // The inductor now starts from zero current and ramps (tau = 10 ms,
+          // dt = 10 ms, so the error halves each step). Wait for it to settle.
           final energized = await _nextSnapshotWhere(
             engine,
-            (snapshot) => snapshot.componentCurrents.containsKey('L1'),
+            (snapshot) =>
+                snapshot.simTime >= 0.25 &&
+                snapshot.componentCurrents.containsKey('L1'),
           );
-          expect(energized.componentCurrents['L1'], closeTo(1.0, 1e-5));
+          expect(energized.componentCurrents['L1'], closeTo(1.0, 1e-4));
 
           // Simulate opening the source switch while retaining a valid
           // freewheel path across the inductor.
@@ -1621,6 +1680,80 @@ void main() {
 
     await subscription.cancel();
     engine.dispose();
+  });
+
+  group('Wall-clock paced mode', () {
+    test('tracks real time and streams waveform samples', () async {
+      final engine = CircuitEngineHandle();
+      await engine.start();
+      await engine.ready;
+
+      try {
+        final loaded = await engine.loadCircuit(1, [
+          ComponentSpec('voltageSource', 'V1', [1, 0], {'volts': 5.0}),
+          ComponentSpec('resistor', 'R1', [1, 0], {'ohms': 1000.0}),
+        ], dt: 1e-4);
+        expect(loaded, isTrue);
+
+        final snapshots = <SimulationSnapshot>[];
+        final subscription = engine.events.listen((event) {
+          if (event is SimulationSnapshot) snapshots.add(event);
+        });
+
+        engine.startSimulation(timeScale: 1.0);
+        await Future<void>.delayed(const Duration(milliseconds: 700));
+        engine.stopSimulation();
+        await subscription.cancel();
+
+        expect(snapshots, isNotEmpty);
+        final last = snapshots.last;
+        // Simulated time cannot run ahead of the wall clock at 1x, and a
+        // trivial circuit must keep up with it.
+        expect(last.simTime, lessThan(1.0));
+        // Generous lower bound: `flutter test` runs files in parallel, so the
+        // engine isolate can be starved on a busy laptop.
+        expect(last.simTime, greaterThan(0.05));
+
+        final samples = snapshots.expand((s) => s.samples).toList();
+        expect(samples.length, greaterThan(snapshots.length));
+        for (var i = 1; i < samples.length; i++) {
+          expect(samples[i].t, greaterThan(samples[i - 1].t));
+        }
+        final withSamples = snapshots
+            .where((s) => s.samples.isNotEmpty)
+            .toList();
+        expect(withSamples, isNotEmpty);
+        expect(withSamples.last.sampleLabels, contains('R1'));
+        expect(
+          withSamples.last.samples.first.currents.length,
+          withSamples.last.sampleLabels.length,
+        );
+      } finally {
+        engine.dispose();
+      }
+    });
+
+    test('rejects a non-positive timeScale', () async {
+      final engine = CircuitEngineHandle();
+      await engine.start();
+      await engine.ready;
+
+      try {
+        await engine.loadCircuit(1, [
+          ComponentSpec('voltageSource', 'V1', [1, 0], {'volts': 5.0}),
+          ComponentSpec('resistor', 'R1', [1, 0], {'ohms': 1000.0}),
+        ]);
+        final error = engine.events
+            .where((e) => e is EngineErrorEvent)
+            .cast<EngineErrorEvent>()
+            .first
+            .timeout(const Duration(seconds: 3));
+        engine.startSimulation(timeScale: 0.0);
+        expect((await error).message, contains('timeScale'));
+      } finally {
+        engine.dispose();
+      }
+    });
   });
 
   group('Simulation start validation', () {

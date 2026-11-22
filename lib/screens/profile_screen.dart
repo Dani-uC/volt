@@ -3,6 +3,7 @@ import '../data/volt_repository.dart';
 import '../l10n/app_localizations.dart';
 import '../localization/locale_controller.dart';
 import '../theme/app_theme.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show SignOutScope;
 
 class _ProfileData {
   final Profile? profile;
@@ -504,5 +505,12 @@ Future<void> _signOut(BuildContext context) async {
     DevSession.active.value = false; // leave the offline dev session
     return;
   }
-  await supabase.auth.signOut();
+  try {
+    await supabase.auth.signOut();
+  } catch (_) {
+    // Offline (or the server is unreachable): still log out on this device.
+    try {
+      await supabase.auth.signOut(scope: SignOutScope.local);
+    } catch (_) {}
+  }
 }

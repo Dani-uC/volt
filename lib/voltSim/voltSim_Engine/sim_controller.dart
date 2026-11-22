@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/scheduler.dart';
 
 import '../circuit_model.dart';
 import 'netlist_builder.dart'; // your unified netlist file; use its real name
@@ -182,6 +183,10 @@ class SimController extends ChangeNotifier {
         if (buf.length > _scopeLen) buf.removeAt(0);
       }
       _ingestSamples(e);
+      // Data is stored immediately, but listeners are told at most once per
+      // display frame so the UI rebuilds in step with vsync.
+      _notifyOnNextFrame();
+      return;
     } else if (e is EngineErrorEvent) {
       engineError = e.message;
       running = false;
@@ -190,6 +195,24 @@ class SimController extends ChangeNotifier {
       running = false;
     }
     notifyListeners();
+  }
+
+  bool _frameNotifyPending = false;
+  bool _disposed = false;
+
+  void _notifyOnNextFrame() {
+    if (_frameNotifyPending || _disposed) return;
+    _frameNotifyPending = true;
+    try {
+      SchedulerBinding.instance.scheduleFrameCallback((_) {
+        _frameNotifyPending = false;
+        if (!_disposed) notifyListeners();
+      });
+    } catch (_) {
+      // No Flutter binding (plain unit tests): notify straight away.
+      _frameNotifyPending = false;
+      notifyListeners();
+    }
   }
 
   void _ingestSamples(SimulationSnapshot e) {
@@ -665,6 +688,7 @@ class SimController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
     _rebuildGeneration++;
     _resumeAfterLoad = false;
     _rebuildDebounce?.cancel();

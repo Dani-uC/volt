@@ -24,7 +24,7 @@ Color _traceColor(ScopeTrace trace) =>
 ///   * header scope button - hide the node-voltage / current readouts and
 ///     enlarge the oscilloscope across the screen (and back again).
 ///
-/// The panel floats: drag it by its title bar. Double-tapping a component or
+/// The panel floats: drag it by its title bar. Holding a component or
 /// wire on the canvas adds it to the scope (see [SimOutputPanelState.revealScope]).
 class SimOutputPanel extends StatefulWidget {
   const SimOutputPanel({super.key, required this.sim});
@@ -57,7 +57,7 @@ class SimOutputPanelState extends State<SimOutputPanel> {
   double _holdEnd = 0.0;
   double? _cursorX;
 
-  /// Called by the screen when something is double-tapped on the canvas:
+  /// Called by the screen when something is held for 2 s on the canvas:
   /// unfold the monitor and show the enlarged oscilloscope.
   void revealScope() {
     setState(() {
@@ -273,7 +273,7 @@ class SimOutputPanelState extends State<SimOutputPanel> {
                     child: Padding(
                       padding: EdgeInsets.all(8),
                       child: Text(
-                        'Double-tap a part or wire to plot it',
+                        'Hold a part or wire for 2 s to plot it',
                         textAlign: TextAlign.center,
                         style: TextStyle(color: _dim, fontSize: 11),
                       ),
@@ -407,7 +407,7 @@ class SimOutputPanelState extends State<SimOutputPanel> {
                 const Padding(
                   padding: EdgeInsets.only(top: 8),
                   child: Text(
-                    'Double-tap a component or wire on the canvas to plot it '
+                    'Hold a component or wire on the canvas for 2 s to plot it '
                     '(up to $kMaxScopeTraces channels).',
                     style: TextStyle(color: _dim, fontSize: 11),
                   ),

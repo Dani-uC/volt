@@ -5,6 +5,7 @@ import 'circuit_model.dart';
 import 'component_properties_panel.dart';
 import 'wire_router.dart';
 import 'voltSim_Engine/sim_controller.dart'; // SIM:
+import 'dart:async';
 import 'dart:math';
 
 /// Draws a palette component directly with CustomPainter so the symbol
@@ -30,7 +31,7 @@ class CircuitCanvas extends StatefulWidget {
   final VoidCallback? onTopologyChanged;
   final ValueChanged<String?>? onSelectionChanged;
 
-  /// Fired when a component or wire is double-tapped. The screen plots it on
+  /// Fired when a component or wire is held for 2 s. The screen plots it on
   /// the oscilloscope.
   final void Function({String? componentId, String? wireId})? onInspect;
 
@@ -296,29 +297,6 @@ class CircuitCanvasState extends State<CircuitCanvas> {
   // COMPONENT SELECTION
   // ============================================================
 
-  // Double-tap detection is done by hand (two taps on the same target within
-  // 350 ms) so a single tap still selects instantly instead of waiting for a
-  // double-tap timeout.
-  String? _lastTapKey;
-  DateTime? _lastTapAt;
-
-  bool _isDoubleTap(String key) {
-    final now = DateTime.now();
-    final last = _lastTapAt;
-    final isDouble =
-        _lastTapKey == key &&
-        last != null &&
-        now.difference(last) < const Duration(milliseconds: 350);
-    if (isDouble) {
-      _lastTapKey = null;
-      _lastTapAt = null;
-    } else {
-      _lastTapKey = key;
-      _lastTapAt = now;
-    }
-    return isDouble;
-  }
-
   // Switch types that get an on-canvas flip button next to the symbol.
   static const Set<String> _flippableSwitchTypes = {
     'spstSwitch',
@@ -349,13 +327,22 @@ class CircuitCanvasState extends State<CircuitCanvas> {
     }
   }
 
+  // Holding a part or wire for [_holdToPlot] sends it to the scope.
+  // Double-tapping does nothing special (it just selects, like a tap).
+  static const Duration _holdToPlot = Duration(seconds: 2);
+  String? _panelFor; // 'c:<id>' or 'w:<id>' while its panel is open
+  // Set when a hold fired; the tap that follows the release is ignored.
+  bool _holdFired = false;
+
   void _selectComponent(String id) {
-    if (_isDoubleTap('c:$id')) {
-      widget.onInspect?.call(componentId: id);
+    if (_holdFired) {
+      _holdFired = false;
+      return;
     }
     setState(() {
       _selectedComponentId = id;
       _selectedWireId = null;
+      _panelFor = 'c:$id';
     });
 
     widget.onSelectionChanged?.call(id);
@@ -363,6 +350,7 @@ class CircuitCanvasState extends State<CircuitCanvas> {
 
   void _deselectComponent() {
     setState(() {
+      _panelFor = null;
       _selectedComponentId = null;
     });
 
@@ -372,6 +360,7 @@ class CircuitCanvasState extends State<CircuitCanvas> {
   void _handleBackgroundTap() {
     setState(() {
       widget.onSelectionChanged?.call(null);
+      _panelFor = null;
       _selectedComponentId = null;
       _selectedWireId = null;
       _selectedWirePin = null;
@@ -446,8 +435,13 @@ class CircuitCanvasState extends State<CircuitCanvas> {
   }
 
   void _selectWire(String id) {
+    if (_holdFired) {
+      _holdFired = false;
+      return;
+    }
     setState(() {
       widget.onSelectionChanged?.call(null);
+      _panelFor = 'w:$id';
       _selectedWireId = id;
       _selectedComponentId = null;
       _selectedWirePin = null;
@@ -488,6 +482,13 @@ class CircuitCanvasState extends State<CircuitCanvas> {
     final selectedWire = _selectedWireId == null
         ? null
         : widget.board.wires[_selectedWireId];
+    final panelComponent =
+        selectedComponent != null && _panelFor == 'c:${selectedComponent.id}'
+        ? selectedComponent
+        : null;
+    final panelWire = selectedWire != null && _panelFor == 'w:${selectedWire.id}'
+        ? selectedWire
+        : null;
 
     return Stack(
       children: [
@@ -520,7 +521,18 @@ class CircuitCanvasState extends State<CircuitCanvas> {
                   ),
 
                   // WIRE SELECTION + BACKGROUND DESELECTION
-                  GestureDetector(
+                  _HoldDetector(
+                    duration: _holdToPlot,
+                    onPress: () => _holdFired = false,
+                    canStart: (p) => wirePainter.hitTestWire(p) != null,
+                    onHold: (p) {
+                      final wireId = wirePainter.hitTestWire(p);
+                      if (wireId != null) {
+                        _holdFired = true;
+                        widget.onInspect?.call(wireId: wireId);
+                      }
+                    },
+                    child: GestureDetector(
                     behavior: HitTestBehavior.translucent,
                     onTapUp: (details) {
                       final wireId = wirePainter.hitTestWire(
@@ -528,9 +540,6 @@ class CircuitCanvasState extends State<CircuitCanvas> {
                       );
 
                       if (wireId != null) {
-                        if (_isDoubleTap('w:$wireId')) {
-                          widget.onInspect?.call(wireId: wireId);
-                        }
                         _selectWire(wireId);
                       } else {
                         _handleBackgroundTap();
@@ -540,6 +549,7 @@ class CircuitCanvasState extends State<CircuitCanvas> {
                       width: canvasSize,
                       height: canvasSize,
                     ),
+                  ),
                   ),
 
                   // COMPONENTS
@@ -566,6 +576,12 @@ class CircuitCanvasState extends State<CircuitCanvas> {
                       onTap: () {
                         _selectComponent(component.id);
                       },
+                      onPress: () => _holdFired = false,
+                      onHold: () {
+                        _holdFired = true;
+                        widget.onInspect?.call(componentId: component.id);
+                      },
+                      holdDuration: _holdToPlot,
                       onFlip:
                           _flippableSwitchTypes.contains(
                             component.def.engineType,
@@ -593,25 +609,26 @@ class CircuitCanvasState extends State<CircuitCanvas> {
           curve: Curves.easeOutCubic,
           left: 0,
           right: 0,
-          bottom: selectedComponent != null || selectedWire != null ? 0 : -260,
-          child: selectedComponent != null
+          bottom: panelComponent != null || panelWire != null ? 0 : -260,
+          child: panelComponent != null
               ? ComponentPropertiesPanel(
-                  key: ValueKey(selectedComponent.id),
+                  key: ValueKey(panelComponent.id),
                   board: widget.board,
-                  component: selectedComponent,
+                  component: panelComponent,
                   sim: widget.sim,
                   onClose: _deselectComponent,
                   onDelete: _deleteSelectedComponent,
                   onRotate: _rotateSelectedComponent,
                 )
-              : selectedWire != null
+              : panelWire != null
               ? ComponentPropertiesPanel(
-                  key: ValueKey(selectedWire.id),
+                  key: ValueKey(panelWire.id),
                   board: widget.board,
-                  wire: selectedWire,
+                  wire: panelWire,
                   sim: widget.sim,
                   onClose: () {
                     setState(() {
+                      _panelFor = null;
                       _selectedWireId = null;
                     });
                   },
@@ -827,7 +844,15 @@ class _PlacedComponentWidget extends StatelessWidget {
     required this.onMoveUpdate,
     required this.onMoveEnd,
     this.onFlip,
+    this.onHold,
+    this.onPress,
+    this.holdDuration = const Duration(seconds: 2),
   });
+
+  /// Fired when the part is held (not dragged) for [holdDuration].
+  final VoidCallback? onHold;
+  final VoidCallback? onPress;
+  final Duration holdDuration;
 
   /// Non-null for switches: draws a flip button beside the symbol.
   final VoidCallback? onFlip;
@@ -911,7 +936,11 @@ class _PlacedComponentWidget extends StatelessWidget {
             top: pad,
             width: baseWidth,
             height: baseHeight,
-            child: GestureDetector(
+            child: _HoldDetector(
+              duration: holdDuration,
+              onPress: onPress,
+              onHold: (_) => onHold?.call(),
+              child: GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTap: onTap,
               onPanStart: (_) => onMoveStart(),
@@ -986,6 +1015,7 @@ class _PlacedComponentWidget extends StatelessWidget {
                 ),
               ),
             ),
+            ),
           ),
 
           // INDEPENDENT PIN HIT AREAS
@@ -1033,6 +1063,8 @@ class _PlacedComponentWidget extends StatelessWidget {
                   Offset(ex / 2 + 26, 0), // right
                   Offset(-(ex / 2 + 26), 0), // left
                   Offset(0, ey / 2 + 26), // below
+                  Offset(ex / 2 + 30, -(ey / 2 + 8)), // far above-right
+                  Offset(-(ex / 2 + 30), -(ey / 2 + 8)), // far above-left
                 ];
 
                 final pinCenters = <Offset>[
@@ -1043,21 +1075,58 @@ class _PlacedComponentWidget extends StatelessWidget {
                     ),
                 ];
 
+                // Where the (always upright) label really sits on screen: it
+                // hangs below the symbol in the part's own frame, so rotate
+                // that offset with the part.
+                final labelLocal = Offset(0, height / 2 + 11);
+                final labelOffset = switch (turns) {
+                  1 => Offset(-labelLocal.dy, labelLocal.dx),
+                  2 => Offset(-labelLocal.dx, -labelLocal.dy),
+                  3 => Offset(labelLocal.dy, -labelLocal.dx),
+                  _ => labelLocal,
+                };
+                final labelRect = Rect.fromCenter(
+                  center: center + labelOffset,
+                  width: component.label.length * 5.6 + 18,
+                  height: 18,
+                );
+
+                double distanceToLabel(Offset point) {
+                  final dx = max(
+                    max(labelRect.left - point.dx, 0.0),
+                    point.dx - labelRect.right,
+                  );
+                  final dy = max(
+                    max(labelRect.top - point.dy, 0.0),
+                    point.dy - labelRect.bottom,
+                  );
+                  return sqrt(dx * dx + dy * dy);
+                }
+
+                const pinNeed = pinHitRadius + buttonRadius + 4;
+                const labelNeed = buttonRadius + 6;
+
                 var chosen = candidates.first;
-                var bestClearance = -1.0;
+                var bestScore = -double.infinity;
                 for (final candidate in candidates) {
                   final spot = center + candidate;
-                  var clearance = double.infinity;
+                  var pinClearance = double.infinity;
                   for (final pinCenter in pinCenters) {
-                    clearance = min(clearance, (spot - pinCenter).distance);
+                    pinClearance = min(
+                      pinClearance,
+                      (spot - pinCenter).distance,
+                    );
                   }
-                  if (clearance >= pinHitRadius + buttonRadius + 4) {
+                  final score = min(
+                    pinClearance - pinNeed,
+                    distanceToLabel(spot) - labelNeed,
+                  );
+                  if (score >= 0) {
                     chosen = candidate;
-                    bestClearance = clearance;
-                    break;
+                    break; // first candidate clear of pins AND label
                   }
-                  if (clearance > bestClearance) {
-                    bestClearance = clearance;
+                  if (score > bestScore) {
+                    bestScore = score;
                     chosen = candidate;
                   }
                 }
@@ -1142,6 +1211,85 @@ class _PinIndicator extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+
+/// Fires [onHold] when a pointer stays down (within a small slop) for
+/// [duration]. It only listens, so taps, drags and double-taps underneath
+/// behave exactly as before.
+class _HoldDetector extends StatefulWidget {
+  const _HoldDetector({
+    required this.child,
+    required this.onHold,
+    this.onPress,
+    this.duration = const Duration(seconds: 2),
+    this.canStart,
+  });
+
+  /// Called on every pointer-down, before any hold timing starts.
+  final VoidCallback? onPress;
+
+  final Widget child;
+  final void Function(Offset localPosition) onHold;
+  final Duration duration;
+
+  /// Optional filter on the press position (e.g. "is there a wire here?").
+  final bool Function(Offset localPosition)? canStart;
+
+  @override
+  State<_HoldDetector> createState() => _HoldDetectorState();
+}
+
+class _HoldDetectorState extends State<_HoldDetector> {
+  static const double _slop = 10.0;
+
+  Timer? _timer;
+  Offset? _downAt;
+  int? _pointer;
+
+  void _cancel() {
+    _timer?.cancel();
+    _timer = null;
+    _downAt = null;
+    _pointer = null;
+  }
+
+  @override
+  void dispose() {
+    _cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: (event) {
+        _cancel();
+        widget.onPress?.call();
+        final local = event.localPosition;
+        if (widget.canStart != null && !widget.canStart!(local)) return;
+        _pointer = event.pointer;
+        _downAt = event.position;
+        _timer = Timer(widget.duration, () {
+          _timer = null;
+          widget.onHold(local);
+        });
+      },
+      onPointerMove: (event) {
+        final down = _downAt;
+        if (event.pointer != _pointer || down == null) return;
+        if ((event.position - down).distance > _slop) _cancel();
+      },
+      onPointerUp: (event) {
+        if (event.pointer == _pointer) _cancel();
+      },
+      onPointerCancel: (event) {
+        if (event.pointer == _pointer) _cancel();
+      },
+      child: widget.child,
     );
   }
 }

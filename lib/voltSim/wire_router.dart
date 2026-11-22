@@ -51,7 +51,7 @@ class WirePainter extends CustomPainter {
   static const _currentForMaxSpeed = 0.01;
 
   static const _turnPenalty = 8.0;
-  static const _maxIterations = 30000;
+  static const _maxIterations = 60000;
   static const _searchPadding = 5;
 
   // Direction indices: 0 right, 1 left, 2 down, 3 up. d ^ 1 is the opposite.
@@ -358,6 +358,50 @@ class WirePainter extends CustomPainter {
     }
 
     // ------------------------------------------------------------
+    // Tight spot: relax the clearance halo (bodies stay solid) and try
+    // again, so wires squeeze between close parts instead of cutting
+    // through them. Candidates are retried first because they are tidier.
+    // ------------------------------------------------------------
+    bool bodyOnly(int x, int y) => obs.blocked(
+      x,
+      y,
+      from.componentId,
+      to.componentId,
+      haloCounts: false,
+    );
+    final tight = <List<_GridNode>>[];
+    for (final pts in [
+      [aStub, bStub],
+      [aStub, _GridNode(bStub.x, aStub.y), bStub],
+      [aStub, _GridNode(aStub.x, bStub.y), bStub],
+      [aStub, _GridNode(mx, aStub.y), _GridNode(mx, bStub.y), bStub],
+      [aStub, _GridNode(aStub.x, my), _GridNode(bStub.x, my), bStub],
+    ]) {
+      if (_polylineClear(pts, bodyOnly, aStub, bStub)) tight.add(pts);
+    }
+    if (tight.isNotEmpty) {
+      List<_GridNode>? pick;
+      var pickScore = double.infinity;
+      for (final core in tight) {
+        final full = _simplify([aNode, aStub, ...core, bStub, bNode]);
+        final sc = _score(full);
+        if (sc < pickScore) {
+          pickScore = sc;
+          pick = full;
+        }
+      }
+      return _toPath(pick!, aPos, bPos);
+    }
+    final tightRoute = _aStar(aStub, aDir, bStub, bDir ^ 1, bodyOnly, obs);
+    if (tightRoute != null) {
+      return _toPath(
+        _simplify([aNode, aStub, ...tightRoute, bStub, bNode]),
+        aPos,
+        bPos,
+      );
+    }
+
+    // ------------------------------------------------------------
     // No route found: draw a plain L so the connection is still
     // visible (it may cross parts). Hook a debug warning in here.
     // ------------------------------------------------------------
@@ -649,10 +693,17 @@ class _Obstacles {
 
   /// A cell is blocked if any third-party component covers it (body or
   /// halo), or if one of the wire's own two components has its BODY there.
-  bool blocked(int x, int y, String ownA, String ownB) {
+  bool blocked(
+    int x,
+    int y,
+    String ownA,
+    String ownB, {
+    bool haloCounts = true,
+  }) {
     final occupants = _cells[_GridNode(x, y)];
     if (occupants == null) return false;
     for (final o in occupants) {
+      if (!haloCounts && !o.isBody) continue;
       final own = o.id == ownA || o.id == ownB;
       if (!own || o.isBody) return true;
     }

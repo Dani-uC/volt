@@ -19,8 +19,42 @@ ComponentDef _groundDef() => ComponentDef(
   isGround: true,
 );
 
+ComponentDef _spdtDef() => ComponentDef(
+  type: 'SPDT switch',
+  size: const Size(4, 4),
+  pins: const [Offset(0, 2), Offset(4, 0), Offset(4, 4)],
+  engineType: 'spdtSwitch',
+  defaultParams: const {'position': 0},
+);
+
 void main() {
   group('Netlist builder validation', () {
+    test('SPDT throw pins may be left unwired but the pole may not', () {
+      final board = CircuitBoard();
+      try {
+        final switchId = board.addComponent(_spdtDef(), Offset.zero);
+        final groundId = board.addComponent(_groundDef(), const Offset(10, 0));
+        // Wire only throw A to ground; throw B and the pole stay open.
+        board.addWire(PinRef(switchId, 1), PinRef(groundId, 0));
+
+        final netlist = buildNetlist(board);
+        expect(
+          netlist.errors.any((e) => e.contains('pin 3 is not connected')),
+          isFalse,
+        );
+        expect(
+          netlist.errors.any((e) => e.contains('pin 2 is not connected')),
+          isFalse,
+        );
+        expect(
+          netlist.errors.any((e) => e.contains('pin 1 is not connected')),
+          isTrue,
+        );
+      } finally {
+        board.dispose();
+      }
+    });
+
     test('invalid wire endpoints do not create phantom nodes', () {
       final board = CircuitBoard();
       try {

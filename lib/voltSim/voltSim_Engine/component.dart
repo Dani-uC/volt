@@ -2040,6 +2040,11 @@ class EnhancementModeMOSFET extends MOSFET {
 /// compensation, frequency response, slew rate, noise, or supply pins.
 
 /// A resistive branch used by simplified multi-terminal device models.
+/// Branches at or above this resistance are treated as open circuits when
+/// currents are reported: the (tiny) leakage is still in the matrix for
+/// numerical stability, but no current is shown or counted through them.
+const double kOpenCircuitResistance = 1e9;
+
 class NetworkBranch {
   final int terminalA;
   final int terminalB;
@@ -2136,6 +2141,7 @@ class NetworkElement implements Element {
     for (final branch in branches) {
       final a = nodes[branch.terminalA];
       final z = nodes[branch.terminalB];
+      if (branch.resistance >= kOpenCircuitResistance) continue;
       final current =
           (solution.voltage(a) - solution.voltage(z)) / branch.resistance;
       result[branch.terminalA] += current;

@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../data/volt_repository.dart';
 import '../theme/app_theme.dart';
+import 'auth_errors.dart';
 
 /// Deep link used to return to the app after Google sign-in on mobile.
 /// Must match the scheme in AndroidManifest.xml / Info.plist and be listed
@@ -19,10 +20,45 @@ Future<void> _signInWithGoogle(BuildContext context) async {
       OAuthProvider.google,
       redirectTo: kIsWeb ? null : _oauthRedirect,
     );
-  } on AuthException catch (e) {
-    if (context.mounted) _snack(context, e.message);
-  } catch (_) {
-    if (context.mounted) _snack(context, 'Google sign-in failed. Please try again.');
+  } catch (e) {
+    if (context.mounted) _snack(context, describeAuthError(e).message);
+  }
+}
+
+/// Inline error banner shown above the submit button.
+class _ErrorBanner extends StatelessWidget {
+  const _ErrorBanner(this.failure);
+  final AuthFailure failure;
+
+  @override
+  Widget build(BuildContext context) {
+    final offline = failure.kind == AuthFailureKind.offline;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 14),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: AppColors.danger.withAlpha(28),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppColors.danger.withAlpha(120)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(
+            offline ? Icons.wifi_off_rounded : Icons.error_outline_rounded,
+            color: AppColors.danger,
+            size: 20,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              failure.message,
+              style: const TextStyle(color: AppColors.danger, fontSize: 13.5),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 }
 
@@ -44,6 +80,7 @@ class _LoginScreenState extends State<LoginScreen> {
   final password = TextEditingController();
   bool obscure = true;
   bool loading = false;
+  AuthFailure? failure;
 
   @override
   void dispose() { email.dispose(); password.dispose(); super.dispose(); }
@@ -55,17 +92,20 @@ class _LoginScreenState extends State<LoginScreen> {
       DevSession.active.value = true;
       return;
     }
-    setState(() => loading = true);
+    setState(() {
+      loading = true;
+      failure = null;
+    });
     try {
       // On success AuthGate sees the new session and swaps in HomeShell.
+      // The session is stored on the device and restored on the next launch
+      // until the user logs out.
       await supabase.auth.signInWithPassword(
         email: email.text.trim(),
         password: password.text,
       );
-    } on AuthException catch (e) {
-      if (mounted) _snack(context, e.message);
-    } catch (_) {
-      if (mounted) _snack(context, 'Something went wrong. Check your connection and try again.');
+    } catch (e) {
+      if (mounted) setState(() => failure = describeAuthError(e));
     } finally {
       if (mounted) setState(() => loading = false);
     }
@@ -93,6 +133,7 @@ class _LoginScreenState extends State<LoginScreen> {
           validator: (v) => v == null || v.isEmpty ? 'Enter your password' : null),
         Align(alignment: Alignment.centerRight, child: TextButton(onPressed: () {}, child: const Text('Forgot password?'))),
         const SizedBox(height: 8),
+        if (failure != null) _ErrorBanner(failure!),
         SizedBox(height: 54, child: FilledButton(onPressed: loading ? null : login, child: loading ? _buttonSpinner : const Text('Log in'))),
         const SizedBox(height: 22),
         const _OrDivider(),
@@ -119,6 +160,7 @@ class _SignUpScreenState extends State<SignUpScreen> {
   final formKey = GlobalKey<FormState>();
   final name = TextEditingController(), email = TextEditingController(), password = TextEditingController(), confirm = TextEditingController();
   bool obscure = true, obscureConfirm = true, terms = false, loading = false;
+  AuthFailure? failure;
 
   @override
   void dispose() { name.dispose(); email.dispose(); password.dispose(); confirm.dispose(); super.dispose(); }
@@ -129,7 +171,10 @@ class _SignUpScreenState extends State<SignUpScreen> {
       _snack(context, 'Please accept the Terms of Service and Privacy Policy.');
       return;
     }
-    setState(() => loading = true);
+    setState(() {
+      loading = true;
+      failure = null;
+    });
     try {
       final res = await supabase.auth.signUp(
         email: email.text.trim(),
@@ -146,10 +191,8 @@ class _SignUpScreenState extends State<SignUpScreen> {
         _snack(context, 'Check your email to confirm your account, then log in.');
         Navigator.pop(context);
       }
-    } on AuthException catch (e) {
-      if (mounted) _snack(context, e.message);
-    } catch (_) {
-      if (mounted) _snack(context, 'Something went wrong. Check your connection and try again.');
+    } catch (e) {
+      if (mounted) setState(() => failure = describeAuthError(e));
     } finally {
       if (mounted) setState(() => loading = false);
     }
@@ -187,6 +230,7 @@ class _SignUpScreenState extends State<SignUpScreen> {
             contentPadding: EdgeInsets.zero, controlAffinity: ListTileControlAffinity.leading,
             title: const Text('I agree to the Terms of Service and Privacy Policy.')),
           const SizedBox(height: 8),
+          if (failure != null) _ErrorBanner(failure!),
           SizedBox(height: 54, child: FilledButton(onPressed: loading ? null : signUp, child: loading ? _buttonSpinner : const Text('Create account'))),
           const SizedBox(height: 20),
           const _OrDivider(),

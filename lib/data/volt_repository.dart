@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 /// Shortcut to the Supabase client (initialised in main.dart).
@@ -16,6 +17,23 @@ class DevSession {
 
   /// True while the dev session is active. AuthGate and VoltRepository watch it.
   static final ValueNotifier<bool> active = ValueNotifier<bool>(false);
+
+  static const _prefsKey = 'dev_session_active';
+  static bool _persisting = false;
+
+  /// Restores the dev session saved on this device (so, like a real login,
+  /// it survives app restarts until the user logs out) and keeps the saved
+  /// flag in step with [active] from then on. Call once from main().
+  static Future<void> restore() async {
+    if (!kEnableDevLogin) return;
+    final prefs = await SharedPreferences.getInstance();
+    active.value = prefs.getBool(_prefsKey) ?? false;
+    if (_persisting) return;
+    _persisting = true;
+    active.addListener(() {
+      prefs.setBool(_prefsKey, active.value);
+    });
+  }
 
   static bool matches(String e, String p) =>
       e.toLowerCase() == email && p == password;

@@ -319,9 +319,12 @@ class _EngineState {
 }
 
 /// Worker timing constants for paced mode.
-const int _frameIntervalUs = 16000; // ~60 Hz UI cadence
-const int _frameComputeBudgetUs = 12000; // max solver time per tick
-const int _targetSamplesPerFrame = 32; // waveform points per UI frame
+// Ticks run at ~120 Hz (twice per 60 Hz UI frame) in small batches, so the
+// UI always has a fresh snapshot for each frame instead of alternating
+// between 0 and 2 snapshots when a timer fires a little late.
+const int _frameIntervalUs = 8000;
+const int _frameComputeBudgetUs = 6000; // max solver time per tick
+const int _targetSamplesPerFrame = 16; // waveform points per tick
 const int _meterWindowUs = 400000; // speed readout smoothing window
 
 void _validateNodeCount(ComponentSpec spec, int expected) {
@@ -1116,7 +1119,7 @@ Element _buildElement(
     case 'relay':
       final coilR = _modelNumber(spec, 'coilResistance', 120.0);
       final contactR = _modelNumber(spec, 'contactResistance', 0.05);
-      final openR = _modelNumber(spec, 'openResistance', 1e9);
+      final openR = _modelNumber(spec, 'openResistance', 1e12);
       if (coilR <= 0 || contactR <= 0 || openR <= 0)
         throw ArgumentError('Relay resistances must be positive.');
       return _network(c, n, 'relay (static contact state)', [
@@ -1174,7 +1177,7 @@ Element _buildElement(
     case 'fuse':
     case 'circuitBreaker':
       final onR = _modelNumber(spec, 'onResistance', 1e-3);
-      final offR = _modelNumber(spec, 'offResistance', 1e9);
+      final offR = _modelNumber(spec, 'offResistance', 1e12);
       if (onR <= 0 || offR <= 0)
         throw ArgumentError('Switch resistances must be positive.');
       final closed = spec.type == 'fuse'
@@ -1187,7 +1190,7 @@ Element _buildElement(
       ]);
     case 'spdtSwitch':
       final r = _modelNumber(spec, 'onResistance', 1e-3);
-      final openR = _modelNumber(spec, 'offResistance', 1e9);
+      final openR = _modelNumber(spec, 'offResistance', 1e12);
       if (r <= 0 || openR <= 0)
         throw ArgumentError('Switch resistances must be positive.');
       final position = _readIntegerParameter(spec, 'position');
@@ -1200,7 +1203,7 @@ Element _buildElement(
       ]);
     case 'dpdtSwitch':
       final r = _modelNumber(spec, 'onResistance', 1e-3);
-      final openR = _modelNumber(spec, 'offResistance', 1e9);
+      final openR = _modelNumber(spec, 'offResistance', 1e12);
       if (r <= 0 || openR <= 0)
         throw ArgumentError('Switch resistances must be positive.');
       final position = _readIntegerParameter(spec, 'position');
@@ -1217,7 +1220,7 @@ Element _buildElement(
     case 'voltageControlledSwitch':
     case 'currentControlledSwitch':
       final onR = _modelNumber(spec, 'onResistance', 10.0);
-      final offR = _modelNumber(spec, 'offResistance', 1e9);
+      final offR = _modelNumber(spec, 'offResistance', 1e12);
       if (onR <= 0 || offR <= 0)
         throw ArgumentError('Switch resistances must be positive.');
       // The control pin is retained as a terminal, but switching state is
@@ -1934,6 +1937,11 @@ void _engineMain(SendPort mainSendPort) {
   // backlog is dropped (the pacing baseline is re-based) so the app stays
   // responsive and the achieved speed simply reports what the CPU can do.
   // ---------------------------------------------------------------
+  // Absolute tick grid: each tick is scheduled relative to the previous
+  // *planned* tick, not to when it finished, so timer lateness never
+  // accumulates into uneven frame spacing.
+  var nextTickUs = 0;
+
   void rebasePacing() {
     state.paceWallUs = state.clock.elapsedMicroseconds;
     state.paceSimTime = state.simTime;
@@ -2035,12 +2043,17 @@ void _engineMain(SendPort mainSendPort) {
 
   void pacedLoop() {
     if (!state.running) return;
-    final tickStart = state.clock.elapsedMicroseconds;
     runPacedFrame();
     if (!state.running) return;
-    final spent = state.clock.elapsedMicroseconds - tickStart;
-    final delayUs = math.max(1000, _frameIntervalUs - spent);
-    state.loopTimer = Timer(Duration(microseconds: delayUs), pacedLoop);
+    final now = state.clock.elapsedMicroseconds;
+    nextTickUs += _frameIntervalUs;
+    // If we fell behind by more than a tick, resynchronise instead of
+    // firing a burst of catch-up ticks.
+    if (nextTickUs < now + 500) nextTickUs = now + 500;
+    state.loopTimer = Timer(
+      Duration(microseconds: nextTickUs - now),
+      pacedLoop,
+    );
   }
 
   engineReceive.listen((message) {
@@ -2266,6 +2279,7 @@ void _engineMain(SendPort mainSendPort) {
         );
         rebasePacing();
         resetSpeedMeter();
+        nextTickUs = state.clock.elapsedMicroseconds;
         pacedLoop();
       }
     } else if (message is StopCmd) {

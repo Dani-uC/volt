@@ -116,7 +116,7 @@ class _VoltSimScreenState extends State<VoltSimScreen> {
     if (board.redo()) sim.rebuild(board);
   }
 
-  /// Double-tap on a component or wire: plot it on the (enlarged) scope.
+  /// Hold (2 s) on a component or wire: plot it on the (enlarged) scope.
   void _inspectOnScope({String? componentId, String? wireId}) {
     final AddTraceResult result;
     if (componentId != null) {
