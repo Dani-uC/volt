@@ -1977,7 +1977,10 @@ void _engineMain(SendPort mainSendPort) {
               0.0,
             );
             for (var i = 0; i < currents.length; i++) {
-              currents[i] = _extractCurrent(state.elementOrder[i], last).current;
+              currents[i] = _extractCurrent(
+                state.elementOrder[i],
+                last,
+              ).current;
             }
             samples.add(
               ScopeSample(
@@ -2094,6 +2097,9 @@ void _engineMain(SendPort mainSendPort) {
         // Build into temporary objects. Do not modify engine state yet.
         final circuit = Circuit(message.nodeCount);
         final newByLabel = <String, Element>{};
+        final specsByLabel = <String, ComponentSpec>{
+          for (final spec in message.components) spec.label: spec,
+        };
         final restoredTransientElements = Set<Element>.identity();
 
         // Pass 1: Build all components except CCCS and CCVS.
@@ -2138,26 +2144,49 @@ void _engineMain(SendPort mainSendPort) {
           }
         }
 
-        // Explicit reset clears all stored energy, even if the DC operating
-        // point would otherwise initialize a capacitor to a nonzero voltage.
+        // Explicit reset discards previously stored energy and restarts each
+        // element from its configured initial condition (zero by default),
+        // rather than from the DC operating point.
         if (!message.preserveTransientState) {
           for (final element in newByLabel.values) {
             if (element is Capacitor) {
-              element.restoreTransientState(voltage: 0.0, current: 0.0);
+              element.restoreTransientState(
+                voltage: element.initialVoltage,
+                current: 0.0,
+              );
               restoredTransientElements.add(element);
             } else if (element is Inductor) {
-              element.restoreTransientState(0.0);
+              element.restoreTransientState(element.initialCurrent);
               restoredTransientElements.add(element);
             }
           }
         }
 
-        // Initialize genuinely new storage elements from the DC operating
-        // point. Reset storage elements were explicitly initialized to zero.
-        for (final element in newByLabel.values) {
-          if (element is TransientElement &&
-              !restoredTransientElements.contains(element)) {
-            (element as TransientElement).updateState(initialSolution);
+        // A DC operating point treats an ideal inductor as a short circuit.
+        // Copying its DC branch current into the transient history makes a
+        // newly loaded RL circuit start at its final steady-state current,
+        // hiding the expected current ramp. Keep the constructor-provided
+        // initialCurrent (zero by default) for every new inductor, whether or
+        // not the user explicitly supplied the parameter.
+        //
+        // Capacitor startup and all other transient element initialisation
+        // retain their existing behaviour. Restored states above are never
+        // overwritten here.
+        for (final entry in newByLabel.entries) {
+          final element = entry.value;
+          if (element is! TransientElement ||
+              restoredTransientElements.contains(element) ||
+              element is Inductor) {
+            continue;
+          }
+
+          final params = specsByLabel[entry.key]?.params;
+          final hasExplicitInitialCondition =
+              element is Capacitor &&
+              (params?.containsKey('initialVoltage') ?? false);
+
+          if (!hasExplicitInitialCondition) {
+           (element as TransientElement).updateState(initialSolution);
           }
         }
 
@@ -2172,9 +2201,7 @@ void _engineMain(SendPort mainSendPort) {
         state.simTime = 0.0;
         // Stable ordering for waveform-sample extraction.
         state.labelOrder = List<String>.unmodifiable(state.byLabel.keys);
-        state.elementOrder = List<Element>.unmodifiable(
-          state.byLabel.values,
-        );
+        state.elementOrder = List<Element>.unmodifiable(state.byLabel.values);
         state.stepCounter = 0;
         state.sampleEvery = 1;
         state.achievedSpeed = 0.0;
@@ -2329,6 +2356,7 @@ class CircuitEngineHandle {
 
   void setValue(String label, double value) =>
       _commandPort?.send(SetValueCmd(label, value));
+
   /// Starts (or re-times) the simulation. Pass [timeScale] for wall-clock
   /// paced playback (simulated seconds per real second); omit it for the
   /// legacy fixed `stepsPerFrame` behaviour.
