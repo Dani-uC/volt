@@ -713,6 +713,39 @@ class CircuitBoard extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Next id counter value; saved in circuit files so ids continue exactly.
+  int get nextId => _nextId;
+
+  /// Replaces the whole board with a loaded circuit (e.g. from a JSON file).
+  /// Positions, rotations, labels, parameters and wire ids are kept exactly as
+  /// given. One undo step restores the previous board.
+  void loadCircuit({
+    required Iterable<PlacedComponent> newComponents,
+    required Iterable<Wire> newWires,
+    int? nextId,
+  }) {
+    _recordBeforeMutation();
+    components
+      ..clear()
+      ..addAll({for (final c in newComponents) c.id: c});
+    wires
+      ..clear()
+      ..addAll({for (final w in newWires) w.id: w});
+
+    var next = _nextId;
+    if (nextId != null && nextId > next) next = nextId;
+    for (final id in [...components.keys, ...wires.keys]) {
+      final n = id.length > 1 ? int.tryParse(id.substring(1)) : null;
+      if (n != null && n >= next) next = n + 1;
+    }
+    _nextId = next;
+
+    _rowCursorX = 2.0;
+    _rowCursorY = 2.0;
+    _rowMaxHeightThisRow = 0.0;
+    notifyListeners();
+  }
+
   String? duplicateComponent(String id) {
     final source = components[id];
     if (source == null) return null;

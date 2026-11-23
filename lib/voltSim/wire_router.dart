@@ -1,5 +1,7 @@
 import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
+
 import 'circuit_model.dart';
 import 'voltSim_Engine/sim_controller.dart';
 
@@ -29,7 +31,7 @@ class WirePainter extends CustomPainter {
 
   final CircuitBoard board;
   final double cellSize;
-  final SimController? sim;
+   final SimController? sim;
   final String? selectedWireId;
 
   /// Owned by the canvas; cleared whenever the board changes.
@@ -254,6 +256,8 @@ class WirePainter extends CustomPainter {
         path = _routeWire(wire.fromRef, wire.toRef, obstacles);
         routeCache?[entry.key] = path;
       }
+
+
 
       // Voltage-based wire coloring.
       // Get voltage once for both wire and particle coloring.

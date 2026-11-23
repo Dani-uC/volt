@@ -78,6 +78,31 @@ class CircuitCanvasState extends State<CircuitCanvas> {
     return sceneCenter / cellSize;
   }
 
+  /// Pans (keeping the current zoom) so [grid] sits in the middle of the
+  /// visible canvas. Used after loading a circuit so it is in view.
+  void centerOnGrid(Offset grid, {double obscuredLeft = 0}) {
+    final renderObject = _viewportKey.currentContext?.findRenderObject();
+    if (renderObject is! RenderBox || !renderObject.hasSize) return;
+    final m = _transformationController.value.clone();
+    final scale = m.getMaxScaleOnAxis();
+    final visibleLeft = obscuredLeft.clamp(0.0, renderObject.size.width);
+    final viewCenter = Offset(
+      visibleLeft + (renderObject.size.width - visibleLeft) / 2,
+      renderObject.size.height / 2,
+    );
+    m.setEntry(0, 3, viewCenter.dx - grid.dx * cellSize * scale);
+    m.setEntry(1, 3, viewCenter.dy - grid.dy * cellSize * scale);
+    _transformationController.value = m;
+    widget.onSelectionChanged?.call(null);
+    setState(() {
+      _wireRouteCache.clear();
+      _selectedComponentId = null;
+      _selectedWireId = null;
+      _selectedWirePin = null;
+      _panelFor = null;
+    });
+  }
+
   // ------------------------------------------------------------
   // WIRING STATE
   // ------------------------------------------------------------

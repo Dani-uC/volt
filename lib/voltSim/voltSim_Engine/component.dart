@@ -588,12 +588,18 @@ class CCVS implements Element {
   }
 }
 
-/// Backward-Euler companion model: conductance C/dt in parallel with a
-/// current source depending on last step's voltage. At dt==0, open
-/// circuit (correct DC steady-state for a fully-charged capacitor).
+/// Companion model for a capacitor. Uses the trapezoidal rule (SPICE's
+/// default integration method) once one step of history exists:
+///   i[n] = (2C/dt)(v[n] - v[n-1]) - i[n-1]
+/// The very first step after a (re)start uses backward Euler (SPICE does
+/// the same after a discontinuity), because the stored current is then not
+/// yet a trustworthy history value. Backward Euler alone numerically damps
+/// every resonance, which kills LC oscillators. At dt == 0, open circuit.
 class Capacitor implements Element, TransientElement {
   double _current = 0.0;
   double _lastDt = 0.0;
+  bool _trapReady = false;
+  bool _lastStampTrap = false;
 
   double get current => _current;
   double get initialVoltage => _prevVoltage;
@@ -616,14 +622,15 @@ class Capacitor implements Element, TransientElement {
   void stamp(List<List<double>> A, List<double> b, double dt, Solution? guess) {
     _lastDt = dt;
     if (dt <= 0) return;
-    final g = capacitance / dt;
+    _lastStampTrap = _trapReady;
+    final g = (_lastStampTrap ? 2.0 : 1.0) * capacitance / dt;
     if (nodeA != 0) A[nodeA - 1][nodeA - 1] += g;
     if (nodeB != 0) A[nodeB - 1][nodeB - 1] += g;
     if (nodeA != 0 && nodeB != 0) {
       A[nodeA - 1][nodeB - 1] -= g;
       A[nodeB - 1][nodeA - 1] -= g;
     }
-    final ieq = g * _prevVoltage;
+    final ieq = g * _prevVoltage + (_lastStampTrap ? _current : 0.0);
     if (nodeA != 0) b[nodeA - 1] += ieq;
     if (nodeB != 0) b[nodeB - 1] -= ieq;
   }
@@ -632,9 +639,14 @@ class Capacitor implements Element, TransientElement {
   void updateState(Solution s) {
     final voltage = s.voltage(nodeA) - s.voltage(nodeB);
 
-    _current = _lastDt > 0
-        ? capacitance / _lastDt * (voltage - _prevVoltage)
-        : 0.0;
+    if (_lastDt > 0) {
+      final g = (_lastStampTrap ? 2.0 : 1.0) * capacitance / _lastDt;
+      _current =
+          g * (voltage - _prevVoltage) - (_lastStampTrap ? _current : 0.0);
+      _trapReady = true;
+    } else {
+      _current = 0.0;
+    }
 
     _prevVoltage = voltage;
   }
@@ -650,16 +662,22 @@ class Capacitor implements Element, TransientElement {
     }
     _prevVoltage = voltage;
     _current = current;
+    _trapReady = false;
   }
 }
 
-/// Backward-Euler companion model: resistance L/dt in series with a
-/// voltage source depending on last step's current. At dt==0, short
-/// circuit (correct DC steady-state for an inductor).
+/// Companion model for an inductor: trapezoidal rule (SPICE default) once
+/// history exists, backward Euler on the first step after a (re)start.
+///   v[n] = (2L/dt)(i[n] - i[n-1]) - v[n-1]
+/// At dt == 0, short circuit (correct DC steady state for an inductor).
 class Inductor implements Element, TransientElement {
   final int nodeA, nodeB;
   final double inductance; // henries
   double _prevCurrent;
+  double _prevVoltage = 0.0;
+  double _lastDt = 0.0;
+  bool _trapReady = false;
+  bool _lastStampTrap = false;
   double get initialCurrent => _prevCurrent;
   Inductor(
     this.nodeA,
@@ -676,14 +694,16 @@ class Inductor implements Element, TransientElement {
   @override
   void stamp(List<List<double>> A, List<double> b, double dt, Solution? guess) {
     final k = branchIndex!;
+    _lastDt = dt;
     if (nodeA != 0) A[k][nodeA - 1] += 1;
     if (nodeB != 0) A[k][nodeB - 1] -= 1;
     if (dt <= 0) {
       b[k] = 0;
     } else {
-      final req = inductance / dt;
+      _lastStampTrap = _trapReady;
+      final req = (_lastStampTrap ? 2.0 : 1.0) * inductance / dt;
       A[k][k] = -req;
-      b[k] = -req * _prevCurrent;
+      b[k] = -req * _prevCurrent - (_lastStampTrap ? _prevVoltage : 0.0);
     }
     if (nodeA != 0) A[nodeA - 1][k] += 1;
     if (nodeB != 0) A[nodeB - 1][k] -= 1;
@@ -692,6 +712,12 @@ class Inductor implements Element, TransientElement {
   @override
   void updateState(Solution s) {
     _prevCurrent = s.branchCurrents[this]!;
+    if (_lastDt > 0) {
+      _prevVoltage = s.voltage(nodeA) - s.voltage(nodeB);
+      _trapReady = true;
+    } else {
+      _prevVoltage = 0.0;
+    }
   }
 
   /// Restore magnetic energy state after a topology rebuild. Current
@@ -701,6 +727,8 @@ class Inductor implements Element, TransientElement {
       throw ArgumentError('Inductor state must be finite.');
     }
     _prevCurrent = current;
+    _prevVoltage = 0.0;
+    _trapReady = false;
   }
 }
 

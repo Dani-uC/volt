@@ -283,7 +283,21 @@ class _VoltSimScreenState extends State<VoltSimScreen> {
                   child: Material(
                     elevation: 12,
                     color: const Color(0xFF1A1F29),
-                    child: SettingsDrawer(sim: sim),
+                    child: SettingsDrawer(
+                      sim: sim,
+                      board: board,
+                      onCircuitLoaded: (center) {
+                        sim.rebuild(board);
+                        _closeDrawers();
+                        if (center != null) {
+                          // After the drawer has closed, bring the circuit
+                          // into view.
+                          WidgetsBinding.instance.addPostFrameCallback((_) {
+                            _canvasKey.currentState?.centerOnGrid(center);
+                          });
+                        }
+                      },
+                    ),
                   ),
                 ),
               ],

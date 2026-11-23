@@ -1,0 +1,296 @@
+{
+  "format": "voltsim-circuit",
+  "version": 1,
+  "grid": {
+    "cellSize": 20.0
+  },
+  "nextId": 28,
+  "components": [
+    {
+      "id": "c0",
+      "type": "Capacitor",
+      "x": 60.0,
+      "y": 18.0,
+      "rotation": 2,
+      "label": "C1",
+      "params": {
+        "farads": 0.00001
+      }
+    },
+    {
+      "id": "c1",
+      "type": "Resistor",
+      "x": 55.0,
+      "y": 12.0,
+      "rotation": 3,
+      "label": "R1",
+      "params": {
+        "ohms": 1000.0
+      }
+    },
+    {
+      "id": "c2",
+      "type": "DC voltage source",
+      "x": 43.0,
+      "y": 8.0,
+      "rotation": 2,
+      "label": "V1",
+      "params": {
+        "volts": 5.0
+      }
+    },
+    {
+      "id": "c5",
+      "type": "NPN BJT",
+      "x": 78.0,
+      "y": 23.0,
+      "rotation": 0,
+      "label": "NPN_BJT1",
+      "params": {
+        "BF": 100.0,
+        "isPnp": false
+      }
+    },
+    {
+      "id": "c6",
+      "type": "Ground",
+      "x": 44.0,
+      "y": 20.0,
+      "rotation": 0,
+      "label": "GND1",
+      "params": {}
+    },
+    {
+      "id": "c7",
+      "type": "Resistor",
+      "x": 64.0,
+      "y": 12.0,
+      "rotation": 3,
+      "label": "R2",
+      "params": {
+        "ohms": 22000.0
+      }
+    },
+    {
+      "id": "c8",
+      "type": "Resistor",
+      "x": 71.0,
+      "y": 12.0,
+      "rotation": 3,
+      "label": "R3",
+      "params": {
+        "ohms": 22000.0
+      }
+    },
+    {
+      "id": "c9",
+      "type": "Resistor",
+      "x": 80.0,
+      "y": 12.0,
+      "rotation": 3,
+      "label": "R4",
+      "params": {
+        "ohms": 1000.0
+      }
+    },
+    {
+      "id": "c12",
+      "type": "Capacitor",
+      "x": 75.0,
+      "y": 18.0,
+      "rotation": 2,
+      "label": "C2",
+      "params": {
+        "farads": 0.00001
+      }
+    },
+    {
+      "id": "c15",
+      "type": "NPN BJT",
+      "x": 54.0,
+      "y": 23.0,
+      "rotation": 0,
+      "label": "NPN_BJT2",
+      "params": {
+        "BF": 100.0,
+        "isPnp": false
+      }
+    },
+    {
+      "id": "c16",
+      "type": "Ground",
+      "x": 56.0,
+      "y": 34.0,
+      "rotation": 0,
+      "label": "GND2",
+      "params": {}
+    }
+  ],
+  "wires": [
+    {
+      "id": "w10",
+      "from": {
+        "component": "c0",
+        "pin": 1
+      },
+      "to": {
+        "component": "c1",
+        "pin": 0
+      }
+    },
+    {
+      "id": "w11",
+      "from": {
+        "component": "c0",
+        "pin": 0
+      },
+      "to": {
+        "component": "c7",
+        "pin": 0
+      }
+    },
+    {
+      "id": "w13",
+      "from": {
+        "component": "c12",
+        "pin": 1
+      },
+      "to": {
+        "component": "c8",
+        "pin": 0
+      }
+    },
+    {
+      "id": "w14",
+      "from": {
+        "component": "c12",
+        "pin": 0
+      },
+      "to": {
+        "component": "c9",
+        "pin": 0
+      }
+    },
+    {
+      "id": "w17",
+      "from": {
+        "component": "c16",
+        "pin": 0
+      },
+      "to": {
+        "component": "c15",
+        "pin": 2
+      }
+    },
+    {
+      "id": "w18",
+      "from": {
+        "component": "c16",
+        "pin": 0
+      },
+      "to": {
+        "component": "c5",
+        "pin": 2
+      }
+    },
+    {
+      "id": "w19",
+      "from": {
+        "component": "c15",
+        "pin": 0
+      },
+      "to": {
+        "component": "c0",
+        "pin": 1
+      }
+    },
+    {
+      "id": "w20",
+      "from": {
+        "component": "c6",
+        "pin": 0
+      },
+      "to": {
+        "component": "c2",
+        "pin": 1
+      }
+    },
+    {
+      "id": "w21",
+      "from": {
+        "component": "c2",
+        "pin": 0
+      },
+      "to": {
+        "component": "c1",
+        "pin": 1
+      }
+    },
+    {
+      "id": "w22",
+      "from": {
+        "component": "c1",
+        "pin": 1
+      },
+      "to": {
+        "component": "c7",
+        "pin": 1
+      }
+    },
+    {
+      "id": "w23",
+      "from": {
+        "component": "c7",
+        "pin": 1
+      },
+      "to": {
+        "component": "c8",
+        "pin": 1
+      }
+    },
+    {
+      "id": "w24",
+      "from": {
+        "component": "c8",
+        "pin": 1
+      },
+      "to": {
+        "component": "c9",
+        "pin": 1
+      }
+    },
+    {
+      "id": "w25",
+      "from": {
+        "component": "c9",
+        "pin": 0
+      },
+      "to": {
+        "component": "c5",
+        "pin": 0
+      }
+    },
+    {
+      "id": "w26",
+      "from": {
+        "component": "c5",
+        "pin": 1
+      },
+      "to": {
+        "component": "c0",
+        "pin": 0
+      }
+    },
+    {
+      "id": "w27",
+      "from": {
+        "component": "c15",
+        "pin": 1
+      },
+      "to": {
+        "component": "c12",
+        "pin": 1
+      }
+    }
+  ]
+}

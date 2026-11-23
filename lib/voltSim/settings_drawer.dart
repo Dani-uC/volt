@@ -2,6 +2,8 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import 'circuit_file_section.dart';
+import 'circuit_model.dart';
 import 'voltSim_Engine/scope_trace.dart';
 import 'voltSim_Engine/sim_controller.dart';
 
@@ -12,7 +14,16 @@ class SettingsDrawer extends StatelessWidget {
   const SettingsDrawer({
     super.key,
     required this.sim,
+    required this.board,
+    required this.onCircuitLoaded,
   });
+
+  /// The circuit being edited (saved to / loaded from JSON from here).
+  final CircuitBoard board;
+
+  /// Called after a circuit was loaded so the screen can rebuild the
+  /// simulation and bring the circuit into view.
+  final void Function(Offset? center) onCircuitLoaded;
 
 
   /// Source of the live timing settings (speed, time step) and readouts.
@@ -74,6 +85,9 @@ class SettingsDrawer extends StatelessWidget {
             color: _text,
           ),
         ),
+        const SizedBox(height: 20),
+        _SectionLabel('Circuit file'),
+        CircuitFileSection(board: board, onLoaded: onCircuitLoaded),
         const SizedBox(height: 20),
         _SectionLabel('Simulation speed'),
         Row(

@@ -1,0 +1,137 @@
+import 'dart:convert';
+
+import '../data/volt_repository.dart';
+import '../screens/auth_errors.dart';
+import 'circuit_model.dart';
+import 'circuit_serializer.dart';
+
+/// One saved circuit as shown in the "My cloud circuits" list.
+class CloudCircuit {
+  const CloudCircuit({
+    required this.id,
+    required this.name,
+    required this.componentCount,
+    this.updatedAt,
+  });
+
+  final String id;
+  final String name;
+  final int componentCount;
+  final DateTime? updatedAt;
+}
+
+/// Saves / loads circuits in the user's Supabase `circuits` table, using the
+/// same JSON format as circuit files, so a circuit saved locally can be
+/// uploaded and vice versa. Row-level security keeps each user's circuits
+/// private.
+class CloudCircuits {
+  const CloudCircuits._();
+
+  /// Null when cloud saving can be used, otherwise a message for the user.
+  static String? get unavailableReason {
+    if (DevSession.active.value) {
+      return 'Cloud saving needs a real account (you are in dev mode).';
+    }
+    if (supabase.auth.currentUser == null) {
+      return 'Sign in to use cloud saving.';
+    }
+    return null;
+  }
+
+  static Future<List<CloudCircuit>> list() async {
+    final rows = await supabase
+        .from('circuits')
+        .select('id, name, component_count, updated_at')
+        .order('updated_at', ascending: false);
+    return [
+      for (final r in rows)
+        CloudCircuit(
+          id: r['id'] as String,
+          name: r['name'] as String,
+          componentCount: (r['component_count'] as num?)?.toInt() ?? 0,
+          updatedAt: DateTime.tryParse('${r['updated_at']}')?.toLocal(),
+        ),
+    ];
+  }
+
+  /// Saves [board] under [name]. If one of your circuits already has that
+  /// name it is updated. Returns true when an existing circuit was replaced.
+  static Future<bool> save(String name, CircuitBoard board) async {
+    final data = circuitToJson(board);
+    final fields = <String, dynamic>{
+      'name': name,
+      'node_count': _nodeCount(board),
+      'component_count': board.components.length,
+      'data': data,
+    };
+    final existing = await supabase
+        .from('circuits')
+        .select('id')
+        .eq('name', name)
+        .order('updated_at', ascending: false)
+        .limit(1)
+        .maybeSingle();
+    if (existing != null) {
+      await supabase
+          .from('circuits')
+          .update({
+            ...fields,
+            'updated_at': DateTime.now().toUtc().toIso8601String(),
+          })
+          .eq('id', existing['id'] as String);
+      return true;
+    }
+    await supabase.from('circuits').insert(fields);
+    return false;
+  }
+
+  /// The circuit's JSON text, ready for [decodeCircuit].
+  static Future<String> loadJson(String id) async {
+    final row = await supabase
+        .from('circuits')
+        .select('data')
+        .eq('id', id)
+        .single();
+    return jsonEncode(row['data']);
+  }
+
+  static Future<void> delete(String id) async {
+    await supabase.from('circuits').delete().eq('id', id);
+  }
+
+  /// A standard, user-friendly message for any failure.
+  static String describeError(Object error) {
+    final failure = describeAuthError(error);
+    if (failure.kind == AuthFailureKind.offline) return kOfflineMessage;
+    final text = error.toString().toLowerCase();
+    if (text.contains('42p01') || text.contains('does not exist')) {
+      return 'Cloud saving is not set up yet. Run the circuits table SQL '
+          'from supabase/schema.sql.';
+    }
+    if (text.contains('jwt') || text.contains('401')) {
+      return 'Your session has expired. Please sign in again.';
+    }
+    return 'Something went wrong while talking to the cloud. '
+        'Please try again.';
+  }
+
+  /// Number of electrical nets (groups of wired-together pins).
+  static int _nodeCount(CircuitBoard board) {
+    final parent = <PinRef, PinRef>{};
+    PinRef find(PinRef a) {
+      var root = parent.putIfAbsent(a, () => a);
+      while (root != parent[root]) {
+        root = parent[root]!;
+      }
+      parent[a] = root;
+      return root;
+    }
+
+    for (final w in board.wires.values) {
+      final a = find(w.fromRef);
+      final b = find(w.toRef);
+      if (a != b) parent[a] = b;
+    }
+    return {for (final pin in parent.keys.toList()) find(pin)}.length;
+  }
+}

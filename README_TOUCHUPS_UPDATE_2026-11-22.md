@@ -20,3 +20,10 @@ This build = your current project (including your inductor start-up fix in `circ
 * Removed "Show grid" / "Snap to grid" from the settings drawer (both always on).
 * Title bar: no "VoltSim" title or sim-time chip; the buttons share the whole bar (sim time is still in the info sheet).
 * Hold-to-plot is now 1 second.
+
+## Circuit files (JSON)
+Settings drawer → **Circuit file**: Save file / Open file (needs `file_picker`, run `flutter pub get`), Copy JSON / Paste JSON (clipboard, no extra package).
+Format `voltsim-circuit` v1: every component (id, type, x, y in grid units, rotation 0–3, label, params) and every wire (id, from/to component + pin), plus `nextId`. Wire routes are not stored: they are computed from component positions/rotations, so a loaded circuit looks identical. Loading is one undo step.
+
+## Cloud circuits
+Circuit file section → **Save to cloud** / **My cloud circuits**. Uses the existing Supabase `circuits` table (RLS: each user sees only their own); the circuit JSON goes in the `data` column, so cloud and file saves are interchangeable and saved circuits also appear in the Lab screen. Saving under an existing name updates that circuit. Dev-mode / signed-out users get a clear message instead.

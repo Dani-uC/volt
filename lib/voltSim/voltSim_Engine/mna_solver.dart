@@ -56,6 +56,11 @@ class ConvergenceError extends StateError {
   ConvergenceError(super.message);
 }
 
+/// Singular (or numerically singular) matrix; recoverable with GMIN.
+class _SingularMatrixError extends StateError {
+  _SingularMatrixError(super.message);
+}
+
 class Solution {
   final List<double> nodeVoltages;
 
@@ -1646,15 +1651,21 @@ class Circuit {
       }
     }
 
-    if (_gshunt > 0.0) {
-      print('DEBUG GMIN: $_gshunt');
-      print('DEBUG MATRIX SIZE: ${A.length}');
-      for (var i = 0; i < A.length; i++) {
-        print('DEBUG A[$i]: ${A[i]}');
+    List<double> x;
+    try {
+      x = _gaussianSolve(A, b);
+    } on _SingularMatrixError {
+      // Nodes whose only DC connections are capacitors and inductors (an LC
+      // tank, a series-C coupled stage) form a floating island at the DC
+      // operating point. SPICE cures this with GMIN, a tiny conductance from
+      // every node to ground (.OPTIONS GMIN = 1e-12 S). Do the same, but
+      // only when the plain matrix is singular, so every circuit that
+      // solves normally is untouched.
+      for (var i = 0; i < nodeCount; i++) {
+        A[i][i] += kDefaultGmin;
       }
+      x = _gaussianSolve(A, b);
     }
-
-    final x = _gaussianSolve(A, b);
     final nodeVoltages = x.sublist(0, nodeCount);
 
     final branchCurrents = <Element, double>{};
@@ -2250,6 +2261,17 @@ class Circuit {
     }
 
     final M = List.generate(n, (i) => [...A[i], b[i]]);
+    // Original magnitude of each row, so a pivot is judged against its own
+    // row (a legitimate 1e-15 S conductance is fine; rounding noise left
+    // over from a cancelled floating island is not).
+    final rowScale = List<double>.generate(n, (i) {
+      var m = 0.0;
+      for (var j = 0; j < n; j++) {
+        final v = A[i][j].abs();
+        if (v > m) m = v;
+      }
+      return m;
+    });
 
     for (int col = 0; col < n; col++) {
       int pivot = col;
@@ -2260,47 +2282,27 @@ class Circuit {
         }
       }
 
-      if (M[pivot][col] == 0.0) {
-        print('========== GAUSSIAN SINGULAR DIAGNOSTIC ==========');
-        print('Matrix size: $n');
-        print('Failed column: $col');
-        print('Selected pivot row: $pivot');
-        print('Pivot value: ${M[pivot][col]}');
-        print('Matrix after elimination:');
-
-        for (var r = 0; r < n; r++) {
-          print('M[$r]: ${M[r]}');
-        }
-
-        print('==================================================');
-
-        throw StateError('Singular matrix at column $col, pivot row $pivot.');
+      if (M[pivot][col] == 0.0 ||
+          M[pivot][col].abs() <= 1e-14 * rowScale[pivot]) {
+        throw _SingularMatrixError(
+          'Singular matrix. '
+          'Check for floating nodes, missing ground references, '
+          'or voltage-source loops.',
+        );
       }
+
+      final tmpScale = rowScale[col];
+      rowScale[col] = rowScale[pivot];
+      rowScale[pivot] = tmpScale;
 
       final tmp = M[col];
       M[col] = M[pivot];
       M[pivot] = tmp;
 
-      if (n == 8 && col >= 4) {
-        print('\n========== PIVOT TRACE: COLUMN $col ==========');
-        print('Selected pivot row: $pivot');
-        print('Pivot value: ${M[pivot][col]}');
-
-        for (var r = 0; r < n; r++) {
-          print('BEFORE M[$r]: ${M[r]}');
-        }
-      }
       final pivotValue = M[col][col];
 
       for (int row = 0; row < n; row++) {
         if (row == col) continue;
-
-        if (n == 8 && col >= 4) {
-          for (var r = 0; r < n; r++) {
-            print('AFTER  M[$r]: ${M[r]}');
-          }
-          print('==============================================');
-        }
 
         final factor = M[row][col] / pivotValue;
 
