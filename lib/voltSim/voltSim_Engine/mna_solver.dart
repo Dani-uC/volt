@@ -1664,7 +1664,11 @@ class Circuit {
       for (var i = 0; i < nodeCount; i++) {
         A[i][i] += kDefaultGmin;
       }
-      x = _gaussianSolve(A, b);
+      // After GMIN the matrix is solvable but can be badly scaled (a 1 mOhm
+      // switch next to a 1e-12 S GMIN), so judge pivots on an absolute floor
+      // instead of relative to the row. Exact singularities (voltage-source
+      // loops give an exact 0 pivot) are still rejected.
+      x = _gaussianSolve(A, b, afterGmin: true);
     }
     final nodeVoltages = x.sublist(0, nodeCount);
 
@@ -2243,7 +2247,11 @@ class Circuit {
     return s;
   }
 
-  List<double> _gaussianSolve(List<List<double>> A, List<double> b) {
+  List<double> _gaussianSolve(
+    List<List<double>> A,
+    List<double> b, {
+    bool afterGmin = false,
+  }) {
     final n = b.length;
 
     if (A.length != n || A.any((row) => row.length != n)) {
@@ -2282,8 +2290,11 @@ class Circuit {
         }
       }
 
-      if (M[pivot][col] == 0.0 ||
-          M[pivot][col].abs() <= 1e-14 * rowScale[pivot]) {
+      final pivotMagnitude = M[pivot][col].abs();
+      final singular = afterGmin
+          ? pivotMagnitude <= 1e-3 * kDefaultGmin
+          : pivotMagnitude == 0.0 || pivotMagnitude <= 1e-14 * rowScale[pivot];
+      if (singular) {
         throw _SingularMatrixError(
           'Singular matrix. '
           'Check for floating nodes, missing ground references, '

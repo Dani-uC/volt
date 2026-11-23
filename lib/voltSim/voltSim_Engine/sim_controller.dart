@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
 
 import '../circuit_model.dart';
@@ -42,9 +41,13 @@ class SimController extends SimView {
   bool _circuitLoaded = false;
   bool _resumeAfterLoad = false;
 
+  @override
   SimulationSnapshot? snapshot;
+  @override
   List<String> errors = const [];
+  @override
   String? engineError;
+  @override
   bool running = false;
 
   // ------------------------------------------------------------------
@@ -165,6 +168,7 @@ class SimController extends SimView {
 
   bool get scopeFull => traces.length >= kMaxScopeTraces;
 
+  @override
   Future<void> init() async {
     await _engine.start();
     await _engine.ready;
@@ -414,6 +418,7 @@ class SimController extends SimView {
 
   /// Call when connectivity or the component set changes (add/delete
   /// part or wire). NOT on drags or value edits.
+  @override
   void rebuild(CircuitBoard board, {bool preserveTransientState = true}) {
     _board = board;
     _rebuildDebounce?.cancel();
@@ -505,6 +510,7 @@ class SimController extends SimView {
     });
   }
 
+  @override
   void start() {
     if (_loadingCircuit) {
       _resumeAfterLoad = true;
@@ -517,6 +523,7 @@ class SimController extends SimView {
     notifyListeners();
   }
 
+  @override
   void stop() {
     // Stop also cancels an automatic resume waiting for a circuit load.
     _resumeAfterLoad = false;
@@ -525,6 +532,7 @@ class SimController extends SimView {
     notifyListeners();
   }
 
+  @override
   void reset(CircuitBoard board) {
     stop(); // running = false first, so rebuild won't auto-resume
     // Unlike a switch/topology change, an explicit reset clears stored energy.
@@ -534,6 +542,7 @@ class SimController extends SimView {
   /// Dial drag. Live for R / V / I; everything else needs a reload.
   /// Update the component's params on the board BEFORE calling this, so a
   /// rebuild picks up the new value.
+  @override
   void setValue(String label, String engineType, double v, CircuitBoard board) {
     const liveTypes = {'resistor', 'voltageSource', 'currentSource'};
     if (liveTypes.contains(engineType)) {
@@ -545,6 +554,7 @@ class SimController extends SimView {
 
   // --- Read helpers for painters/panels ---
 
+  @override
   double? voltageAtPin(PinRef p) {
     final n = _net?.pinNode[p];
     final s = snapshot;
@@ -589,6 +599,7 @@ class SimController extends SimView {
   /// The engine's primary component current follows the component's defined
   /// terminal/branch orientation. For multi-terminal parts, use
   /// [currentAtPin] when a specific terminal current is required.
+  @override
   double? currentThroughComponent(PlacedComponent component) {
     if (component.def.isGround || component.def.engineType == null) {
       return null;
@@ -606,6 +617,7 @@ class SimController extends SimView {
   ///
   /// The solver's branch-current sign follows the wire element's node order,
   /// which is the same order used when the wire branch is built.
+  @override
   double? currentThroughWire(String wireId) {
     final label = _net?.wireLabelById[wireId] ?? '__WIRE_$wireId';
     return snapshot?.componentCurrents[label];
@@ -616,6 +628,7 @@ class SimController extends SimView {
   /// This is the conventional two-terminal voltage V(pin 0) - V(pin 1).
   /// Components with fewer than two pins (such as ground) have no voltage
   /// across them and return null.
+  @override
   double? voltageAcrossComponent(PlacedComponent component) {
     if (component.def.pins.length < 2) return null;
 
