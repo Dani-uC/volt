@@ -1,4 +1,3 @@
-import 'dart:ui' show FontFeature;
 import 'package:material_ui/material_ui.dart';
 
 import 'circuit_model.dart';
@@ -30,10 +29,6 @@ class VoltSimToolbar extends StatelessWidget implements PreferredSizeWidget {
   static const _text = Color(0xFFE7ECF2);
   static const _textDim = Color(0xFF7C8798);
   static const _phosphor = Color(0xFF46F0A0);
-
-  /// Below this screen width the live time chip is hidden from the title
-  /// (it is still shown in the info sheet) so the title never overflows.
-  static const _narrowWidth = 400.0;
 
   @override
   Size get preferredSize => const Size.fromHeight(kToolbarHeight);
@@ -120,43 +115,14 @@ class VoltSimToolbar extends StatelessWidget implements PreferredSizeWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isNarrow = MediaQuery.sizeOf(context).width < _narrowWidth;
-
     // Rebuilds on every snapshot so the clock, play/pause icon and
     // info sheet values stay live.
     return ListenableBuilder(
       listenable: Listenable.merge([sim, board]),
       builder: (context, _) {
         final isRunning = sim.running;
-        return AppBar(
-          backgroundColor: _panel,
-          elevation: 0,
-          scrolledUnderElevation: 0,
-          titleSpacing: 8,
-          title: Row(
-            children: [
-              // Flexible + ellipsis: the title shrinks instead of overflowing.
-              const Flexible(
-                child: Text(
-                  'VoltSim',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontWeight: FontWeight.w700,
-                    fontSize: 17,
-                    color: _text,
-                  ),
-                ),
-              ),
-              if (!isNarrow) ...[
-                const SizedBox(width: 10),
-                Flexible(
-                  child: _LiveTimeChip(simTime: _simTime, isRunning: isRunning),
-                ),
-              ],
-            ],
-          ),
-          actions: [
+        final buttons = <Widget>[
+
             _action(
               tooltip: 'Undo',
               icon: Icons.undo,
@@ -199,8 +165,20 @@ class VoltSimToolbar extends StatelessWidget implements PreferredSizeWidget {
               color: _textDim,
               onPressed: () => _showInfoSheet(context),
             ),
-            const SizedBox(width: 4),
-          ],
+        ];
+        // The buttons share the whole bar evenly (no title or clock).
+        return AppBar(
+          backgroundColor: _panel,
+          elevation: 0,
+          scrolledUnderElevation: 0,
+          automaticallyImplyLeading: false,
+          titleSpacing: 4,
+          title: Row(
+            children: [
+              for (final button in buttons)
+                Expanded(child: Center(child: button)),
+            ],
+          ),
         );
       },
     );
@@ -267,87 +245,6 @@ class VoltSimToolbar extends StatelessWidget implements PreferredSizeWidget {
           ),
         );
       },
-    );
-  }
-}
-
-class _LiveTimeChip extends StatefulWidget {
-  const _LiveTimeChip({required this.simTime, required this.isRunning});
-  final String simTime;
-  final bool isRunning;
-
-  @override
-  State<_LiveTimeChip> createState() => _LiveTimeChipState();
-}
-
-class _LiveTimeChipState extends State<_LiveTimeChip>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 1600),
-  );
-
-  @override
-  void initState() {
-    super.initState();
-    if (widget.isRunning) _controller.repeat(reverse: true);
-  }
-
-  @override
-  void didUpdateWidget(covariant _LiveTimeChip oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.isRunning == oldWidget.isRunning) return;
-    if (widget.isRunning) {
-      _controller.repeat(reverse: true);
-    } else {
-      _controller.stop();
-      _controller.value = 0;
-    }
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final dotColor = widget.isRunning
-        ? VoltSimToolbar._phosphor
-        : VoltSimToolbar._textDim;
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        FadeTransition(
-          opacity: Tween(begin: 1.0, end: 0.35).animate(_controller),
-          child: Container(
-            width: 6,
-            height: 6,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: dotColor,
-              boxShadow: widget.isRunning
-                  ? [BoxShadow(color: dotColor, blurRadius: 6)]
-                  : null,
-            ),
-          ),
-        ),
-        const SizedBox(width: 6),
-        Flexible(
-          child: Text(
-            widget.simTime,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 12,
-              color: dotColor,
-              fontWeight: FontWeight.w600,
-              fontFeatures: const [FontFeature.tabularFigures()],
-            ),
-          ),
-        ),
-      ],
     );
   }
 }

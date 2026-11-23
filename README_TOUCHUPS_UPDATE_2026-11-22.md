@@ -12,3 +12,11 @@
 
 ## Merge note
 This build = your current project (including your inductor start-up fix in `circuit_isolate.dart`, kept intact) + all of the above. Added test: "RL current ramps with the L/R time constant".
+
+## 2026-11-23 touch-ups
+* Transistor symbols redrawn to standard form: BJT in a circle with an emitter arrow on the emitter line (NPN out / PNP in); MOSFET (enhancement = broken channel, depletion = solid, body arrow N in / P out); JFET with gate arrow; IGBT.
+* Independent sources: larger circle, smaller waveform / +/- marks with clearance from the circle.
+* Palette tiles no longer squash symbols (uniform scale via FittedBox; the painter itself now scales uniformly).
+* Removed "Show grid" / "Snap to grid" from the settings drawer (both always on).
+* Title bar: no "VoltSim" title or sim-time chip; the buttons share the whole bar (sim time is still in the info sheet).
+* Hold-to-plot is now 1 second.

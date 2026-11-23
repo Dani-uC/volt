@@ -355,13 +355,22 @@ class _PartTile extends StatelessWidget {
                           ),
                         ),
 
-                        child: Transform.scale(
-                          scale: 0.85,
-                          child: CustomPaint(
-                            size: const Size(120, 40),
-                            painter: CircuitSymbolPainter(
-                              strokeColor: const Color(0xFFB8C4D0),
-                              definition: def,
+                        // Keep the part's own proportions: FittedBox scales
+                        // the whole drawing uniformly into the tile.
+                        child: Padding(
+                          padding: const EdgeInsets.all(8),
+                          child: FittedBox(
+                            fit: BoxFit.contain,
+                            child: CustomPaint(
+                              size: Size(
+                                def.size.width * 20,
+                                def.size.height * 20,
+                              ),
+                              painter: CircuitSymbolPainter(
+                                strokeColor: const Color(0xFFB8C4D0),
+                                strokeWidth: 1.6,
+                                definition: def,
+                              ),
                             ),
                           ),
                         ),

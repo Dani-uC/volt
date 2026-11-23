@@ -11,17 +11,9 @@ import 'voltSim_Engine/sim_controller.dart';
 class SettingsDrawer extends StatelessWidget {
   const SettingsDrawer({
     super.key,
-    required this.showGrid,
-    required this.snapToGrid,
-    required this.onShowGridChanged,
-    required this.onSnapToGridChanged,
     required this.sim,
   });
 
-  final bool showGrid;
-  final bool snapToGrid;
-  final ValueChanged<bool> onShowGridChanged;
-  final ValueChanged<bool> onSnapToGridChanged;
 
   /// Source of the live timing settings (speed, time step) and readouts.
   final SimController sim;
@@ -83,22 +75,6 @@ class SettingsDrawer extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 20),
-        _SectionLabel('Canvas'),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          activeThumbColor: _phosphor,
-          title: const Text('Show grid', style: TextStyle(color: _text)),
-          value: showGrid,
-          onChanged: onShowGridChanged,
-        ),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          activeThumbColor: _phosphor,
-          title: const Text('Snap to grid', style: TextStyle(color: _text)),
-          value: snapToGrid,
-          onChanged: onSnapToGridChanged,
-        ),
-        const SizedBox(height: 12),
         _SectionLabel('Simulation speed'),
         Row(
           children: [

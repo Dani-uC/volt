@@ -42,11 +42,18 @@ class CircuitSymbolPainter extends CustomPainter {
 
     if (def.size.width <= 0 || def.size.height <= 0) return;
 
-    final sx = size.width / def.size.width;
-    final sy = size.height / def.size.height;
+    // One uniform scale (centred) so a symbol is never squashed when it is
+    // drawn into a box with a different aspect ratio, e.g. a palette tile.
+    final sx = math.min(
+      size.width / def.size.width,
+      size.height / def.size.height,
+    );
+    final sy = sx;
+    final originX = (size.width - def.size.width * sx) / 2;
+    final originY = (size.height - def.size.height * sy) / 2;
 
     Offset p(double x, double y) {
-      return Offset(x * sx, y * sy);
+      return Offset(originX + x * sx, originY + y * sy);
     }
 
     final paint = Paint()
@@ -173,7 +180,7 @@ class CircuitSymbolPainter extends CustomPainter {
         break;
       case 'Phototransistor':
         _drawBjt(canvas, line, p, paint, fillPaint, pnp: false);
-        _drawLightArrows(canvas, p, paint, incoming: true, at: const Offset(1.6, 0.2));
+        _drawLightArrows(canvas, p, paint, incoming: true, at: const Offset(0.1, 0.0));
         break;
 
       case 'PNP BJT':
@@ -181,13 +188,24 @@ class CircuitSymbolPainter extends CustomPainter {
         break;
 
       case 'N-channel MOSFET':
-      case 'P-channel MOSFET':
-      case 'N-channel JFET':
-      case 'P-channel JFET':
-      case 'IGBT':
-      case 'Depletion-mode MOSFET':
       case 'Enhancement-mode MOSFET':
-        _drawMosfet(canvas, line, p, paint);
+        _drawMosfet(canvas, line, p, paint, fillPaint, pChannel: false);
+        break;
+      case 'P-channel MOSFET':
+        _drawMosfet(canvas, line, p, paint, fillPaint, pChannel: true);
+        break;
+      case 'Depletion-mode MOSFET':
+        _drawMosfet(canvas, line, p, paint, fillPaint,
+            pChannel: false, depletion: true);
+        break;
+      case 'N-channel JFET':
+        _drawJfet(canvas, line, p, paint, fillPaint, pChannel: false);
+        break;
+      case 'P-channel JFET':
+        _drawJfet(canvas, line, p, paint, fillPaint, pChannel: true);
+        break;
+      case 'IGBT':
+        _drawIgbt(canvas, line, p, paint, fillPaint);
         break;
 
       case 'SPST switch':
@@ -560,23 +578,31 @@ class CircuitSymbolPainter extends CustomPainter {
     Paint paint, {
     required _Wave wave,
   }) {
-    line(0, 1, 2.15, 1);
-    line(3.85, 1, 6, 1);
+    line(0, 1, 2.2, 1);
+    line(3.8, 1, 6, 1);
 
     // Use the smaller pixel scale so the source stays circular even if the
     // component is laid out with slightly non-square constraints.
     final radius = math.min(
-      0.72 * (p(1, 0).dx - p(0, 0).dx),
-      0.72 * (p(0, 1).dy - p(0, 0).dy),
+      0.8 * (p(1, 0).dx - p(0, 0).dx),
+      0.8 * (p(0, 1).dy - p(0, 0).dy),
     );
     canvas.drawCircle(p(3, 1), radius, paint);
 
     if (wave == _Wave.none) {
-      _plus(line, 2.6, 1, .13);
-      line(3.27, 1, 3.53, 1); // minus
+      _plus(line, 2.62, 1, .1);
+      line(3.28, 1, 3.48, 1); // minus
     } else {
-      _drawWave(canvas, p, paint, wave, centerY: 1.0, halfHeight: .3);
-      _plus(line, 1.75, .6, .12);
+      _drawWave(
+        canvas,
+        p,
+        paint,
+        wave,
+        centerY: 1.0,
+        halfHeight: .22,
+        halfWidth: .4,
+      );
+      _plus(line, 1.75, .6, .1);
     }
   }
 
@@ -589,21 +615,29 @@ class CircuitSymbolPainter extends CustomPainter {
     Paint paint, {
     required _Wave wave,
   }) {
-    line(0, 1, 2.15, 1);
-    line(3.85, 1, 6, 1);
+    line(0, 1, 2.2, 1);
+    line(3.8, 1, 6, 1);
     final radius = math.min(
-      0.72 * (p(1, 0).dx - p(0, 0).dx),
-      0.72 * (p(0, 1).dy - p(0, 0).dy),
+      0.8 * (p(1, 0).dx - p(0, 0).dx),
+      0.8 * (p(0, 1).dy - p(0, 0).dy),
     );
     canvas.drawCircle(p(3, 1), radius, paint);
     final y = wave == _Wave.none ? 1.0 : 1.32;
-    final x0 = wave == _Wave.none ? 2.55 : 2.62;
-    final x1 = wave == _Wave.none ? 3.5 : 3.38;
+    final x0 = wave == _Wave.none ? 2.6 : 2.68;
+    final x1 = wave == _Wave.none ? 3.4 : 3.32;
     line(x0, y, x1, y);
-    line(x1, y, x1 - .2, y - .17);
-    line(x1, y, x1 - .2, y + .17);
+    line(x1, y, x1 - .16, y - .13);
+    line(x1, y, x1 - .16, y + .13);
     if (wave != _Wave.none) {
-      _drawWave(canvas, p, paint, wave, centerY: .78, halfHeight: .17, halfWidth: .4);
+      _drawWave(
+        canvas,
+        p,
+        paint,
+        wave,
+        centerY: .72,
+        halfHeight: .12,
+        halfWidth: .32,
+      );
     }
   }
 
@@ -707,11 +741,11 @@ class CircuitSymbolPainter extends CustomPainter {
     Paint paint,
     String label,
   ) {
-    line(0, 1, 2.15, 1);
-    line(3.85, 1, 6, 1);
+    line(0, 1, 2.2, 1);
+    line(3.8, 1, 6, 1);
     final radius = math.min(
-      0.72 * (p(1, 0).dx - p(0, 0).dx),
-      0.72 * (p(0, 1).dy - p(0, 0).dy),
+      0.8 * (p(1, 0).dx - p(0, 0).dx),
+      0.8 * (p(0, 1).dy - p(0, 0).dy),
     );
     canvas.drawCircle(p(3, 1), radius, paint);
     _drawText(canvas, label, p(3, 1), radius * 1.1);
@@ -1069,6 +1103,32 @@ class CircuitSymbolPainter extends CustomPainter {
     line(3.85, 1.7, 4.15, 1.48);
   }
 
+  /// Filled arrowhead with its tip at [tip] pointing along [dir] (unit grid
+  /// coordinates).
+  void _arrowHead(
+    Canvas canvas,
+    Offset Function(double, double) p,
+    Paint fill,
+    Offset tip,
+    Offset dir, {
+    double length = .5,
+    double halfWidth = .2,
+  }) {
+    final d = dir / dir.distance;
+    final n = Offset(-d.dy, d.dx);
+    final back = tip - d * length;
+    final a = back + n * halfWidth;
+    final b = back - n * halfWidth;
+    final path = Path()
+      ..moveTo(p(tip.dx, tip.dy).dx, p(tip.dx, tip.dy).dy)
+      ..lineTo(p(a.dx, a.dy).dx, p(a.dx, a.dy).dy)
+      ..lineTo(p(b.dx, b.dy).dx, p(b.dx, b.dy).dy)
+      ..close();
+    canvas.drawPath(path, fill);
+  }
+
+  /// IEEE-style BJT in a circle on a 4 x 4 footprint:
+  /// collector (4,0), base (0,2), emitter (4,4).
   void _drawBjt(
     Canvas canvas,
     void Function(double, double, double, double) line,
@@ -1077,34 +1137,41 @@ class CircuitSymbolPainter extends CustomPainter {
     Paint fillPaint, {
     required bool pnp,
   }) {
-    // Base.
-    line(0, 2, 2.05, 2);
-    line(2.05, .8, 2.05, 3.2);
+    final r = math.min(
+      1.6 * (p(1, 0).dx - p(0, 0).dx),
+      1.6 * (p(0, 1).dy - p(0, 0).dy),
+    );
+    canvas.drawCircle(p(2.3, 2), r, paint);
+
+    // Base lead and base plate.
+    line(0, 2, 1.45, 2);
+    line(1.45, 1.05, 1.45, 2.95);
 
     // Collector and emitter.
-    line(2.05, 1.05, 3.25, .35);
-    line(3.25, .35, 4, 0);
-    line(2.05, 2.95, 3.25, 3.65);
-    line(3.25, 3.65, 4, 4);
+    line(1.45, 1.6, 4, 0);
+    line(1.45, 2.4, 4, 4);
 
-    // Emitter arrow.
-    final arrow = Path();
+    // Emitter arrow lies on the emitter line: NPN points away from the
+    // base, PNP points toward it.
+    const dx = 2.55, dy = 1.6;
+    final dir = Offset(dx, dy);
     if (pnp) {
-      // PNP arrow points inward, toward the base.
-      arrow
-        ..moveTo(p(3.65, 3.55).dx, p(3.65, 3.55).dy)
-        ..lineTo(p(3.15, 3.25).dx, p(3.15, 3.25).dy)
-        ..lineTo(p(3.38, 3.0).dx, p(3.38, 3.0).dy)
-        ..close();
+      _arrowHead(
+        canvas,
+        p,
+        fillPaint,
+        Offset(1.45 + dx * .22, 2.4 + dy * .22),
+        -dir,
+      );
     } else {
-      // NPN arrow points outward, away from the base.
-      arrow
-        ..moveTo(p(3.15, 3.25).dx, p(3.15, 3.25).dy)
-        ..lineTo(p(3.65, 3.55).dx, p(3.65, 3.55).dy)
-        ..lineTo(p(3.38, 3.0).dx, p(3.38, 3.0).dy)
-        ..close();
+      _arrowHead(
+        canvas,
+        p,
+        fillPaint,
+        Offset(1.45 + dx * .78, 2.4 + dy * .78),
+        dir,
+      );
     }
-    canvas.drawPath(arrow, fillPaint);
   }
 
   void _drawOpAmp(
@@ -1127,28 +1194,94 @@ class CircuitSymbolPainter extends CustomPainter {
     line(.78, 3, 1.08, 3);
   }
 
+  /// Common FET leads on a 6 x 4 footprint: gate (0,2), drain (6,0),
+  /// source (6,4).
+  void _fetLeads(
+    void Function(double, double, double, double) line, {
+    required double channelX,
+    required double drainY,
+    required double sourceY,
+  }) {
+    line(channelX, drainY, 4.2, drainY);
+    line(4.2, drainY, 4.2, 0);
+    line(4.2, 0, 6, 0);
+    line(channelX, sourceY, 4.2, sourceY);
+    line(4.2, sourceY, 4.2, 4);
+    line(4.2, 4, 6, 4);
+  }
+
+  /// Insulated-gate FET (enhancement = broken channel, depletion = solid).
   void _drawMosfet(
     Canvas canvas,
     void Function(double, double, double, double) line,
     Offset Function(double, double) p,
     Paint paint,
+    Paint fillPaint, {
+    required bool pChannel,
+    bool depletion = false,
+  }) {
+    line(0, 2, 1.8, 2);
+    line(1.8, .8, 1.8, 3.2); // gate plate
+    if (depletion) {
+      line(2.4, .7, 2.4, 3.3);
+    } else {
+      line(2.4, .7, 2.4, 1.3);
+      line(2.4, 1.7, 2.4, 2.3);
+      line(2.4, 2.7, 2.4, 3.3);
+    }
+    _fetLeads(line, channelX: 2.4, drainY: 1.0, sourceY: 3.0);
+    // Body lead to the source, with the polarity arrow.
+    line(2.4, 2, 4.2, 2);
+    line(4.2, 2, 4.2, 3);
+    if (pChannel) {
+      _arrowHead(canvas, p, fillPaint, const Offset(3.55, 2), const Offset(1, 0),
+          length: .4, halfWidth: .16);
+    } else {
+      _arrowHead(canvas, p, fillPaint, const Offset(2.4, 2), const Offset(-1, 0),
+          length: .4, halfWidth: .16);
+    }
+  }
+
+  /// Junction FET: solid channel, gate arrow (N: toward the channel).
+  void _drawJfet(
+    Canvas canvas,
+    void Function(double, double, double, double) line,
+    Offset Function(double, double) p,
+    Paint paint,
+    Paint fillPaint, {
+    required bool pChannel,
+  }) {
+    line(0, 2, 2.4, 2);
+    line(2.4, .7, 2.4, 3.3);
+    _fetLeads(line, channelX: 2.4, drainY: 1.0, sourceY: 3.0);
+    if (pChannel) {
+      _arrowHead(canvas, p, fillPaint, const Offset(1.3, 2), const Offset(-1, 0),
+          length: .45, halfWidth: .18);
+    } else {
+      _arrowHead(canvas, p, fillPaint, const Offset(2.4, 2), const Offset(1, 0),
+          length: .45, halfWidth: .18);
+    }
+  }
+
+  /// IGBT: insulated gate on the left, collector plate with an emitter arrow.
+  void _drawIgbt(
+    Canvas canvas,
+    void Function(double, double, double, double) line,
+    Offset Function(double, double) p,
+    Paint paint,
+    Paint fillPaint,
   ) {
-    // Gate lead and gate plate.
-    line(0, 2, 2.1, 2);
-    line(2.1, .75, 2.1, 3.25);
-
-    // Channel.
-    line(3.1, .65, 3.1, 3.35);
-    line(2.7, .95, 2.7, 3.05);
-
-    // Drain/source leads to the right-side pins.
-    line(3.1, .65, 4.45, 0);
-    line(4.45, 0, 6, 0);
-    line(3.1, 3.35, 4.45, 4);
-    line(4.45, 4, 6, 4);
-
-    // Body connection marker.
-    line(2.7, 2, 3.1, 2);
+    line(0, 2, 1.7, 2);
+    line(1.7, .8, 1.7, 3.2); // gate plate
+    line(2.3, .8, 2.3, 3.2); // collector-emitter plate
+    line(2.3, 1.1, 4.2, 1.1);
+    line(4.2, 1.1, 4.2, 0);
+    line(4.2, 0, 6, 0);
+    line(2.3, 2.9, 4.2, 2.9);
+    line(4.2, 2.9, 4.2, 4);
+    line(4.2, 4, 6, 4);
+    _arrowHead(canvas, p, fillPaint, const Offset(3.6, 2.9), const Offset(1, 0),
+        length: .45, halfWidth: .17);
   }
 
   @override

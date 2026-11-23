@@ -57,7 +57,7 @@ class SimOutputPanelState extends State<SimOutputPanel> {
   double _holdEnd = 0.0;
   double? _cursorX;
 
-  /// Called by the screen when something is held for 2 s on the canvas:
+  /// Called by the screen when something is held for 1 s on the canvas:
   /// unfold the monitor and show the enlarged oscilloscope.
   void revealScope() {
     setState(() {
@@ -273,7 +273,7 @@ class SimOutputPanelState extends State<SimOutputPanel> {
                     child: Padding(
                       padding: EdgeInsets.all(8),
                       child: Text(
-                        'Hold a part or wire for 2 s to plot it',
+                        'Hold a part or wire for 1 s to plot it',
                         textAlign: TextAlign.center,
                         style: TextStyle(color: _dim, fontSize: 11),
                       ),
@@ -407,7 +407,7 @@ class SimOutputPanelState extends State<SimOutputPanel> {
                 const Padding(
                   padding: EdgeInsets.only(top: 8),
                   child: Text(
-                    'Hold a component or wire on the canvas for 2 s to plot it '
+                    'Hold a component or wire on the canvas for 1 s to plot it '
                     '(up to $kMaxScopeTraces channels).',
                     style: TextStyle(color: _dim, fontSize: 11),
                   ),

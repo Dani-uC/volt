@@ -31,7 +31,7 @@ class CircuitCanvas extends StatefulWidget {
   final VoidCallback? onTopologyChanged;
   final ValueChanged<String?>? onSelectionChanged;
 
-  /// Fired when a component or wire is held for 2 s. The screen plots it on
+  /// Fired when a component or wire is held for 1 s. The screen plots it on
   /// the oscilloscope.
   final void Function({String? componentId, String? wireId})? onInspect;
 
@@ -329,7 +329,7 @@ class CircuitCanvasState extends State<CircuitCanvas> {
 
   // Holding a part or wire for [_holdToPlot] sends it to the scope.
   // Double-tapping does nothing special (it just selects, like a tap).
-  static const Duration _holdToPlot = Duration(seconds: 2);
+  static const Duration _holdToPlot = Duration(seconds: 1);
   String? _panelFor; // 'c:<id>' or 'w:<id>' while its panel is open
   // Set when a hold fired; the tap that follows the release is ignored.
   bool _holdFired = false;
@@ -846,7 +846,7 @@ class _PlacedComponentWidget extends StatelessWidget {
     this.onFlip,
     this.onHold,
     this.onPress,
-    this.holdDuration = const Duration(seconds: 2),
+    this.holdDuration = const Duration(seconds: 1),
   });
 
   /// Fired when the part is held (not dragged) for [holdDuration].
@@ -1224,7 +1224,7 @@ class _HoldDetector extends StatefulWidget {
     required this.child,
     required this.onHold,
     this.onPress,
-    this.duration = const Duration(seconds: 2),
+    this.duration = const Duration(seconds: 1),
     this.canStart,
   });
 

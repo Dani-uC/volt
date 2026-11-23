@@ -36,8 +36,9 @@ class _VoltSimScreenState extends State<VoltSimScreen> {
   bool _settingsOpen = false;
 
   // Settings
-  bool _gridType = true;
-  bool _snapToGrid = true;
+  // Grid and snapping are always on (no longer user options).
+  final bool _gridType = true;
+  final bool _snapToGrid = true;
 
   @override
   void initState() {
@@ -116,7 +117,7 @@ class _VoltSimScreenState extends State<VoltSimScreen> {
     if (board.redo()) sim.rebuild(board);
   }
 
-  /// Hold (2 s) on a component or wire: plot it on the (enlarged) scope.
+  /// Hold (1 s) on a component or wire: plot it on the (enlarged) scope.
   void _inspectOnScope({String? componentId, String? wireId}) {
     final AddTraceResult result;
     if (componentId != null) {
@@ -282,17 +283,7 @@ class _VoltSimScreenState extends State<VoltSimScreen> {
                   child: Material(
                     elevation: 12,
                     color: const Color(0xFF1A1F29),
-                    child: SettingsDrawer(
-                      showGrid: _gridType,
-                      snapToGrid: _snapToGrid,
-                      onShowGridChanged: (value) {
-                        setState(() => _gridType = value);
-                      },
-                      onSnapToGridChanged: (value) {
-                        setState(() => _snapToGrid = value);
-                      },
-                      sim: sim,
-                    ),
+                    child: SettingsDrawer(sim: sim),
                   ),
                 ),
               ],
