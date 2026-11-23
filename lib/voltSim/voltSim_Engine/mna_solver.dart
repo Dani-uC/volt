@@ -1646,6 +1646,14 @@ class Circuit {
       }
     }
 
+    if (_gshunt > 0.0) {
+      print('DEBUG GMIN: $_gshunt');
+      print('DEBUG MATRIX SIZE: ${A.length}');
+      for (var i = 0; i < A.length; i++) {
+        print('DEBUG A[$i]: ${A[i]}');
+      }
+    }
+
     final x = _gaussianSolve(A, b);
     final nodeVoltages = x.sublist(0, nodeCount);
 
@@ -2253,21 +2261,46 @@ class Circuit {
       }
 
       if (M[pivot][col] == 0.0) {
-        throw StateError(
-          'Singular matrix. '
-          'Check for floating nodes, missing ground references, '
-          'or voltage-source loops.',
-        );
+        print('========== GAUSSIAN SINGULAR DIAGNOSTIC ==========');
+        print('Matrix size: $n');
+        print('Failed column: $col');
+        print('Selected pivot row: $pivot');
+        print('Pivot value: ${M[pivot][col]}');
+        print('Matrix after elimination:');
+
+        for (var r = 0; r < n; r++) {
+          print('M[$r]: ${M[r]}');
+        }
+
+        print('==================================================');
+
+        throw StateError('Singular matrix at column $col, pivot row $pivot.');
       }
 
       final tmp = M[col];
       M[col] = M[pivot];
       M[pivot] = tmp;
 
+      if (n == 8 && col >= 4) {
+        print('\n========== PIVOT TRACE: COLUMN $col ==========');
+        print('Selected pivot row: $pivot');
+        print('Pivot value: ${M[pivot][col]}');
+
+        for (var r = 0; r < n; r++) {
+          print('BEFORE M[$r]: ${M[r]}');
+        }
+      }
       final pivotValue = M[col][col];
 
       for (int row = 0; row < n; row++) {
         if (row == col) continue;
+
+        if (n == 8 && col >= 4) {
+          for (var r = 0; r < n; r++) {
+            print('AFTER  M[$r]: ${M[r]}');
+          }
+          print('==============================================');
+        }
 
         final factor = M[row][col] / pivotValue;
 
