@@ -6,6 +6,7 @@ import '../circuit_model.dart';
 import 'netlist_builder.dart'; // your unified netlist file; use its real name
 import 'circuit_isolate.dart';
 import 'scope_trace.dart';
+import '../sim_view.dart';
 
 /// Result of asking the scope to plot something.
 enum AddTraceResult { added, alreadyPresent, full, invalid }
@@ -29,7 +30,7 @@ class MonitorNet {
   final List<String> pinNames;
 }
 
-class SimController extends ChangeNotifier {
+class SimController extends SimView {
   final _engine = CircuitEngineHandle();
   StreamSubscription<EngineEvent>? _sub;
   Netlist? _net;

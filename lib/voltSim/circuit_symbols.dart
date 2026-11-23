@@ -1,6 +1,8 @@
 import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 import 'circuit_model.dart';
+import '../digitalSim/digital_palette.dart' show isDigitalDef;
+import '../digitalSim/digital_symbols.dart';
 
 /// Draws circuit symbols directly onto Flutter's canvas.
 ///
@@ -18,6 +20,8 @@ class CircuitSymbolPainter extends CustomPainter {
     this.rotorPhase = 0.0,
     this.switchClosed = false,
     this.switchPosition = 0,
+    this.pinLevels,
+    this.rotationQuarterTurns = 0,
   });
 
   /// Component definition to draw. This makes the painter usable both
@@ -36,11 +40,32 @@ class CircuitSymbolPainter extends CustomPainter {
   /// Throw selected on SPDT / DPDT switches (0 or 1).
   final int switchPosition;
 
+  /// Logic level of every pin (digital parts only): 0, 1, 2 = unknown,
+  /// 3 = floating, -1 = unconnected. Null for analog parts.
+  final List<int>? pinLevels;
+
+  /// Used by digital symbols to keep text upright in a rotated component.
+  final int rotationQuarterTurns;
+
   @override
   void paint(Canvas canvas, Size size) {
     final def = definition;
 
     if (def.size.width <= 0 || def.size.height <= 0) return;
+
+    // Digital parts have their own symbol set.
+    if (isDigitalDef(def)) {
+      paintDigitalSymbol(
+        canvas: canvas,
+        size: size,
+        def: def,
+        stroke: strokeColor,
+        strokeWidth: strokeWidth,
+        levels: pinLevels,
+        rotationQuarterTurns: rotationQuarterTurns,
+      );
+      return;
+    }
 
     // One uniform scale (centred) so a symbol is never squashed when it is
     // drawn into a box with a different aspect ratio, e.g. a palette tile.
@@ -1293,7 +1318,18 @@ class CircuitSymbolPainter extends CustomPainter {
         oldDelegate.ledIntensity != ledIntensity ||
         oldDelegate.rotorPhase != rotorPhase ||
         oldDelegate.switchClosed != switchClosed ||
-        oldDelegate.switchPosition != switchPosition;
+        oldDelegate.switchPosition != switchPosition ||
+        oldDelegate.rotationQuarterTurns != rotationQuarterTurns ||
+        !_sameLevels(oldDelegate.pinLevels, pinLevels);
+  }
+
+  static bool _sameLevels(List<int>? a, List<int>? b) {
+    if (identical(a, b)) return true;
+    if (a == null || b == null || a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
   }
 }
 

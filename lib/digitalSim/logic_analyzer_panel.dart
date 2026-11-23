@@ -1,0 +1,393 @@
+import 'package:material_ui/material_ui.dart';
+
+import 'digital_colors.dart';
+import 'digital_netlist.dart';
+import 'digital_sim_controller.dart';
+import 'engine/logic.dart';
+
+String formatNs(num ns) {
+  final a = ns.abs();
+  if (a >= 1e9) return '${(ns / 1e9).toStringAsFixed(3)} s';
+  if (a >= 1e6) return '${(ns / 1e6).toStringAsFixed(3)} ms';
+  if (a >= 1e3) return '${(ns / 1e3).toStringAsFixed(3)} µs';
+  return '${ns.toStringAsFixed(0)} ns';
+}
+
+/// Timing-diagram panel for the digital simulator (the counterpart of the
+/// analog simulator's oscilloscope panel).
+class LogicAnalyzerPanel extends StatefulWidget {
+  const LogicAnalyzerPanel({super.key, required this.sim});
+
+  final DigitalSimController sim;
+
+  @override
+  State<LogicAnalyzerPanel> createState() => _LogicAnalyzerPanelState();
+}
+
+class _LogicAnalyzerPanelState extends State<LogicAnalyzerPanel> {
+  static const _panel = Color(0xE61A1F29);
+  static const _text = Color(0xFFE7ECF2);
+  static const _dim = Color(0xFF7C8798);
+  static const _phosphor = Color(0xFF46F0A0);
+  static const _maxRows = 10;
+
+  bool _expanded = true;
+
+  Widget _iconButton(IconData icon, String tooltip, VoidCallback onPressed) {
+    return IconButton(
+      tooltip: tooltip,
+      icon: Icon(icon),
+      iconSize: 20,
+      color: _text,
+      padding: EdgeInsets.zero,
+      constraints: const BoxConstraints.tightFor(width: 34, height: 34),
+      visualDensity: VisualDensity.compact,
+      onPressed: onPressed,
+    );
+  }
+
+  Widget _chip(DigitalSignal signal, bool selected) {
+    return GestureDetector(
+      onTap: () => widget.sim.toggleWatch(signal.net),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+        decoration: BoxDecoration(
+          color: selected ? const Color(0x3346F0A0) : const Color(0x22FFFFFF),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: selected ? _phosphor : const Color(0x33FFFFFF),
+          ),
+        ),
+        child: Text(
+          signal.name,
+          style: TextStyle(
+            fontSize: 10.5,
+            fontFamily: 'monospace',
+            color: selected ? _phosphor : _dim,
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: widget.sim,
+      builder: (context, _) {
+        final sim = widget.sim;
+        final shown = sim.signals
+            .where((s) => sim.watched.contains(s.net))
+            .take(_maxRows)
+            .toList();
+
+        return Container(
+          decoration: BoxDecoration(
+            color: _panel,
+            borderRadius: BorderRadius.circular(10),
+          ),
+          padding: const EdgeInsets.all(10),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => setState(() => _expanded = !_expanded),
+                child: Row(
+                  children: [
+                    const Text(
+                      'Logic analyzer',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: _text,
+                      ),
+                    ),
+                    const Spacer(),
+                    Text(
+                      formatNs(sim.timeNs),
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontFamily: 'monospace',
+                        color: _phosphor,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Icon(
+                      _expanded ? Icons.expand_less : Icons.expand_more,
+                      size: 18,
+                      color: _dim,
+                    ),
+                  ],
+                ),
+              ),
+              if (_expanded) ...[
+                const SizedBox(height: 4),
+                Row(
+                  children: [
+                    _iconButton(
+                      Icons.skip_next,
+                      'Step to next event',
+                      sim.stepOnce,
+                    ),
+                    _iconButton(
+                      Icons.zoom_in,
+                      'Zoom in (shorter window)',
+                      sim.zoomIn,
+                    ),
+                    _iconButton(
+                      Icons.zoom_out,
+                      'Zoom out (longer window)',
+                      sim.zoomOut,
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        'window ${formatNs(sim.windowNs)}',
+                        style: const TextStyle(fontSize: 10.5, color: _dim),
+                      ),
+                    ),
+                  ],
+                ),
+                for (final e in sim.errors.take(3))
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(
+                      e,
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        color: Color(0xFFFF6B6B),
+                      ),
+                    ),
+                  ),
+                if (sim.engineError != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(
+                      sim.engineError!,
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        color: Color(0xFFFF6B6B),
+                      ),
+                    ),
+                  ),
+                if (sim.signals.isEmpty && sim.errors.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.only(top: 6),
+                    child: Text(
+                      'Connect parts with wires to see signals here.',
+                      style: TextStyle(fontSize: 11.5, color: _dim),
+                    ),
+                  )
+                else if (sim.signals.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 62),
+                    child: SingleChildScrollView(
+                      child: Wrap(
+                        spacing: 4,
+                        runSpacing: 4,
+                        children: [
+                          for (final s in sim.signals.take(40))
+                            _chip(s, sim.watched.contains(s.net)),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  if (shown.isNotEmpty)
+                    SizedBox(
+                      height: shown.length * _WaveformPainter.rowHeight + 8,
+                      width: double.infinity,
+                      child: CustomPaint(
+                        painter: _WaveformPainter(
+                          sim: sim,
+                          rows: shown,
+                          nowNs: sim.timeNs,
+                          windowNs: sim.windowNs,
+                        ),
+                      ),
+                    ),
+                ],
+              ],
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _WaveformPainter extends CustomPainter {
+  _WaveformPainter({
+    required this.sim,
+    required this.rows,
+    required this.nowNs,
+    required this.windowNs,
+  });
+
+  final DigitalSimController sim;
+  final List<DigitalSignal> rows;
+  final int nowNs;
+  final double windowNs;
+
+  static const double rowHeight = 24;
+  static const double _labelWidth = 74;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final plotLeft = _labelWidth;
+    final plotRight = size.width - 4;
+    final plotWidth = plotRight - plotLeft;
+    if (plotWidth <= 10) return;
+
+    final t1 = nowNs.toDouble();
+    final t0 = t1 - windowNs;
+
+    // Faint vertical grid: four divisions of the window.
+    final grid = Paint()
+      ..color = const Color(0x22FFFFFF)
+      ..strokeWidth = 1;
+    for (var i = 0; i <= 4; i++) {
+      final x = plotLeft + plotWidth * i / 4;
+      canvas.drawLine(Offset(x, 0), Offset(x, size.height), grid);
+    }
+
+    double xOf(num t) => plotLeft + ((t - t0) / windowNs) * plotWidth;
+
+    for (var r = 0; r < rows.length; r++) {
+      final signal = rows[r];
+      final top = 4 + r * rowHeight;
+      final yHigh = top + 3;
+      final yLow = top + rowHeight - 5;
+      final yMid = top + rowHeight / 2 - 1;
+
+      final label = TextPainter(
+        text: TextSpan(
+          text: signal.name.length > 11
+              ? '${signal.name.substring(0, 10)}…'
+              : signal.name,
+          style: const TextStyle(
+            color: Color(0xFFB8C2D0),
+            fontSize: 10,
+            fontFamily: 'monospace',
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      label.paint(canvas, Offset(0, yMid - label.height / 2));
+
+      double yFor(Logic v) =>
+          v == Logic.one ? yHigh : (v == Logic.zero ? yLow : yMid);
+
+      Color colorFor(Logic v) => switch (v) {
+        Logic.one => kLogicHigh,
+        Logic.zero => kLogicLow,
+        Logic.x => kLogicUnknown,
+        Logic.z => kLogicFloating,
+      };
+
+      void segment(double x1, double x2, Logic v) {
+        if (x2 <= x1) return;
+        final paint = Paint()
+          ..color = colorFor(v)
+          ..strokeWidth = 1.8
+          ..style = PaintingStyle.stroke;
+        if (v == Logic.x) {
+          canvas.drawRect(
+            Rect.fromLTRB(x1, yHigh, x2, yLow),
+            Paint()..color = const Color(0x33FF5252),
+          );
+        }
+        final y = yFor(v);
+        canvas.drawLine(Offset(x1, y), Offset(x2, y), paint);
+      }
+
+      final points = sim.traces[signal.net];
+      if (points == null || points.isEmpty) continue;
+
+      // Level at the left edge of the window.
+      Logic? level;
+      var start = 0;
+      for (var i = 0; i < points.length; i++) {
+        if (points[i].timeNs <= t0) {
+          level = points[i].value;
+          start = i + 1;
+        } else {
+          break;
+        }
+      }
+
+      var prevX = plotLeft;
+      for (var i = start; i < points.length; i++) {
+        final p = points[i];
+        final x = xOf(p.timeNs).clamp(plotLeft, plotRight).toDouble();
+        if (level != null) {
+          segment(prevX, x, level);
+          // Vertical edge between the old and new level.
+          final edge = Paint()
+            ..color = colorFor(p.value)
+            ..strokeWidth = 1.8
+            ..style = PaintingStyle.stroke;
+          canvas.drawLine(
+            Offset(x, yFor(level)),
+            Offset(x, yFor(p.value)),
+            edge,
+          );
+        }
+        level = p.value;
+        prevX = x;
+      }
+      if (level != null) segment(prevX, plotRight, level);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _WaveformPainter old) => true;
+}
+
+/// Speed control shown in the settings drawer's "Simulation" section.
+class DigitalSpeedSection extends StatelessWidget {
+  const DigitalSpeedSection({super.key, required this.sim});
+
+  final DigitalSimController sim;
+
+  static const _textDim = Color(0xFF7C8798);
+  static const _border = Color(0xFF232A35);
+  static const _phosphor = Color(0xFF46F0A0);
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: sim,
+      builder: (context, _) {
+        final last = DigitalSimController.speeds.length - 1;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Simulation speed: ${DigitalSimController.speedLabel(sim.speed)}',
+              style: const TextStyle(color: _textDim, fontSize: 13),
+            ),
+            Slider(
+              activeColor: _phosphor,
+              inactiveColor: _border,
+              min: 0,
+              max: last.toDouble(),
+              divisions: last,
+              value: sim.speedIndex.toDouble(),
+              onChanged: (v) => sim.setSpeedIndex(v.round()),
+            ),
+            const Text(
+              'Simulated time per real second. At 1x a 1 Hz clock blinks '
+              'once a second; slow a fast clock down (1/1000x) to watch '
+              'each tick, or speed up a slow one.',
+              style: TextStyle(color: _textDim, fontSize: 12),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}

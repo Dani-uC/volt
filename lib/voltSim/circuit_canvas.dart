@@ -4,7 +4,7 @@ import 'circuit_grid.dart';
 import 'circuit_model.dart';
 import 'component_properties_panel.dart';
 import 'wire_router.dart';
-import 'voltSim_Engine/sim_controller.dart'; // SIM:
+import 'sim_view.dart'; // SIM:
 import 'dart:async';
 import 'dart:math';
 
@@ -24,7 +24,7 @@ class CircuitCanvas extends StatefulWidget {
 
   // SIM: the simulation controller. Used to push live value edits to the
   // engine and to reload the circuit when a part's params change.
-  final SimController sim;
+  final SimView sim;
 
   // SIM: fired when connectivity changes (wire added, component deleted).
   // The screen responds with sim.rebuild(board). NOT fired on drags.
@@ -211,7 +211,8 @@ class CircuitCanvasState extends State<CircuitCanvas> {
         if (!labelChanged &&
             existsNow &&
             value is num &&
-            _liveParamKey[type] == key) {
+            (_liveParamKey[type] == key ||
+                widget.sim.liveParamKey(type) == key)) {
           widget.sim.setValue(c.label, type, value.toDouble(), board);
         } else {
           // Boolean flags and parameter additions/removals require a full
@@ -622,6 +623,28 @@ class CircuitCanvasState extends State<CircuitCanvas> {
                       onMoveUpdate: _updateMove,
                       onMoveEnd: _endMove,
                     ),
+
+                  // FLOATING INPUT BUTTONS (digital simulator)
+                  //
+                  // Hand-operated inputs (toggle switches, the 4-bit input)
+                  // get a small button riding above the part, so they can be
+                  // flipped without opening the properties panel. It is drawn
+                  // after the components so it sits on top and receives the
+                  // tap, and it lives inside the zoomable scene so it pans,
+                  // zooms and moves with the part.
+                  for (final component in widget.board.components.values)
+                    if (widget.sim.floatingToggleLabel(component) != null)
+                      _FloatingToggle(
+                        key: ValueKey('toggle-${component.id}'),
+                        component: component,
+                        label: widget.sim.floatingToggleLabel(component)!,
+                        on: widget.sim.floatingToggleOn(component),
+                        cellSize: cellSize,
+                        onPressed: () => widget.sim.pressFloatingToggle(
+                          component,
+                          widget.board,
+                        ),
+                      ),
                 ],
               ),
             ),
@@ -680,7 +703,7 @@ class _AnimatedComponentSymbol extends StatefulWidget {
   });
 
   final PlacedComponent component;
-  final SimController sim;
+  final SimView sim;
   final Size size;
   final Color strokeColor;
 
@@ -707,7 +730,20 @@ class _AnimatedComponentSymbolState extends State<_AnimatedComponentSymbol>
       widget.component.def.engineType == 'dcMotor' ||
       widget.component.def.engineType == 'acMotor';
   bool get _isLed => widget.component.def.engineType == 'led';
-  bool get _needsSimulationUpdates => _isMotor || _isLed;
+  bool get _needsSimulationUpdates =>
+      _isMotor || _isLed || widget.sim.isDigital;
+
+  /// Last pin levels drawn (digital parts), to repaint only on change.
+  List<int>? _lastLevels;
+
+  static bool _sameLevels(List<int>? a, List<int>? b) {
+    if (identical(a, b)) return true;
+    if (a == null || b == null || a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
 
   // LED conventional current is positive from anode to cathode. Reverse
   // leakage must not illuminate the LED.
@@ -768,7 +804,18 @@ class _AnimatedComponentSymbolState extends State<_AnimatedComponentSymbol>
 
   void _onSimulationChanged() {
     _syncAnimation();
-    if (_isLed && mounted) setState(() {});
+    if (!mounted) return;
+    if (_isLed) {
+      setState(() {});
+      return;
+    }
+    if (widget.sim.isDigital) {
+      final levels = widget.sim.pinLevelsFor(widget.component);
+      if (!_sameLevels(levels, _lastLevels)) {
+        _lastLevels = levels;
+        setState(() {});
+      }
+    }
   }
 
   @override
@@ -777,7 +824,10 @@ class _AnimatedComponentSymbolState extends State<_AnimatedComponentSymbol>
     final oldType = oldWidget.component.def.engineType;
     final newType = widget.component.def.engineType;
     if (oldWidget.sim != widget.sim || oldType != newType) {
-      if (oldType == 'led' || oldType == 'dcMotor' || oldType == 'acMotor') {
+      if (oldType == 'led' ||
+          oldType == 'dcMotor' ||
+          oldType == 'acMotor' ||
+          oldWidget.sim.isDigital) {
         oldWidget.sim.removeListener(_onSimulationChanged);
       }
       if (_needsSimulationUpdates) widget.sim.addListener(_onSimulationChanged);
@@ -828,6 +878,10 @@ class _AnimatedComponentSymbolState extends State<_AnimatedComponentSymbol>
     final pulse = _ledPulse;
     final pulseFactor = pulse == null ? 1.0 : 0.82 + pulse.value * 0.18;
     final ledIntensity = baseLedIntensity * pulseFactor;
+    final pinLevels = widget.sim.isDigital
+        ? widget.sim.pinLevelsFor(widget.component)
+        : null;
+    _lastLevels = pinLevels;
     Widget buildSymbol() => CustomPaint(
       size: widget.size,
       painter: CircuitSymbolPainter(
@@ -842,6 +896,8 @@ class _AnimatedComponentSymbolState extends State<_AnimatedComponentSymbol>
                 0.5
             ? 1
             : 0,
+        pinLevels: pinLevels,
+        rotationQuarterTurns: widget.component.rotationQuarterTurns,
       ),
     );
     final rotor = _rotor;
@@ -883,7 +939,7 @@ class _PlacedComponentWidget extends StatelessWidget {
   final VoidCallback? onFlip;
 
   final PlacedComponent component;
-  final SimController sim;
+  final SimView sim;
   final double cellSize;
   final PinRef? selectedWirePin;
   final bool isSelected;
@@ -1315,6 +1371,81 @@ class _HoldDetectorState extends State<_HoldDetector> {
         if (event.pointer == _pointer) _cancel();
       },
       child: widget.child,
+    );
+  }
+}
+
+// ==================================================================
+// FLOATING INPUT BUTTON
+// ==================================================================
+
+/// A small pill centred above a hand-operated input, showing its value
+/// (0/1, or a hex digit) and flipping it when tapped.
+///
+/// It is a sibling of the component in the scene stack rather than a child:
+/// Flutter only delivers taps inside a parent's bounds, and the part's hit
+/// box has no spare room above the symbol.
+class _FloatingToggle extends StatelessWidget {
+  const _FloatingToggle({
+    super.key,
+    required this.component,
+    required this.label,
+    required this.on,
+    required this.cellSize,
+    required this.onPressed,
+  });
+
+  final PlacedComponent component;
+  final String label;
+  final bool on;
+  final double cellSize;
+  final VoidCallback onPressed;
+
+  static const double _buttonWidth = 40;
+  static const double _buttonHeight = 22;
+  static const double _gap = 6;
+
+  @override
+  Widget build(BuildContext context) {
+    final def = component.def;
+    final width = def.size.width * cellSize;
+    final height = def.size.height * cellSize;
+    final turns = ((component.rotationQuarterTurns % 4) + 4) % 4;
+
+    // Components rotate about their centre, so the centre is unchanged and
+    // only the vertical half-extent swaps for quarter turns of 1 and 3.
+    final centerX = component.gridPosition.dx * cellSize + width / 2;
+    final centerY = component.gridPosition.dy * cellSize + height / 2;
+    final halfHeight = (turns.isOdd ? width : height) / 2;
+
+    final accent = on ? const Color(0xFF46F0A0) : const Color(0xFF8A94A3);
+
+    return Positioned(
+      left: centerX - _buttonWidth / 2,
+      top: centerY - halfHeight - _gap - _buttonHeight,
+      width: _buttonWidth,
+      height: _buttonHeight,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onPressed,
+        child: Container(
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: const Color(0xFF1A1F29),
+            borderRadius: BorderRadius.circular(11),
+            border: Border.all(color: accent, width: 1.5),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              color: accent,
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              fontFamily: 'monospace',
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

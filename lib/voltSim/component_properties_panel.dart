@@ -1,6 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'circuit_model.dart';
-import 'voltSim_Engine/sim_controller.dart';
+import 'sim_view.dart';
 
 /// Bottom-sliding panel for editing a selected component's params and
 /// label. Keyed by component id from the caller (via ValueKey) so
@@ -25,7 +25,7 @@ class ComponentPropertiesPanel extends StatefulWidget {
   final CircuitBoard board;
   final PlacedComponent? component;
   final Wire? wire;
-  final SimController? sim;
+  final SimView? sim;
   final VoidCallback onClose;
   final VoidCallback onDelete;
   final VoidCallback onRotate;
@@ -166,6 +166,10 @@ class _ComponentPropertiesPanelState extends State<ComponentPropertiesPanel> {
 
   String _unitForParameter(String key) {
     switch (key) {
+      case 'delayNs':
+        return 'ns';
+      case 'dutyPercent':
+        return '%';
       case 'ohms':
       case 'maxOhms':
       case 'r0':
@@ -274,7 +278,16 @@ class _ComponentPropertiesPanelState extends State<ComponentPropertiesPanel> {
   }
 
   double _stepForParameter(String key, double value) {
+    // Logic parts: integer-valued parameters (delay, input value, modulus,
+    // ROM words w0..w15) step by one.
+    if (RegExp(r'^w\d+$').hasMatch(key)) return 1;
     switch (key) {
+      case 'delayNs':
+      case 'value':
+      case 'modulus':
+        return 1;
+      case 'dutyPercent':
+        return 5;
       case 'ohms':
       case 'maxOhms':
       case 'r0':
@@ -687,18 +700,27 @@ class _ComponentPropertiesPanelState extends State<ComponentPropertiesPanel> {
                 ),
 
                 const SizedBox(height: 12),
-                _MeasurementLine(
-                  label: 'Voltage drop',
-                  value: _formatVoltage(
-                    widget.sim?.voltageAcrossComponent(component),
+                // Analog parts show voltage and current; logic parts show
+                // the level on each of their pins instead.
+                if (widget.sim?.isDigital == true)
+                  _StateBlock(
+                    label: 'Pin levels',
+                    value: widget.sim?.stateText(component) ?? '—',
+                  )
+                else ...[
+                  _MeasurementLine(
+                    label: 'Voltage drop',
+                    value: _formatVoltage(
+                      widget.sim?.voltageAcrossComponent(component),
+                    ),
                   ),
-                ),
-                _MeasurementLine(
-                  label: 'Current',
-                  value: _formatCurrent(
-                    widget.sim?.currentThroughComponent(component),
+                  _MeasurementLine(
+                    label: 'Current',
+                    value: _formatCurrent(
+                      widget.sim?.currentThroughComponent(component),
+                    ),
                   ),
-                ),
+                ],
 
                 // Parameters
                 if (component.params.isNotEmpty) ...[
@@ -778,6 +800,41 @@ class _ComponentPropertiesPanelState extends State<ComponentPropertiesPanel> {
       ),
     );
   }
+}
+
+/// Label above a value that may be long (wraps instead of overflowing).
+class _StateBlock extends StatelessWidget {
+  const _StateBlock({required this.label, required this.value});
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 3),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: const TextStyle(
+            color: ComponentPropertiesPanel._textDim,
+            fontSize: 12,
+          ),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          value,
+          softWrap: true,
+          style: const TextStyle(
+            color: ComponentPropertiesPanel._text,
+            fontSize: 12,
+            fontFamily: 'monospace',
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ],
+    ),
+  );
 }
 
 class _MeasurementLine extends StatelessWidget {

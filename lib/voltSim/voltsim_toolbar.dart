@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'circuit_model.dart';
+import 'sim_view.dart';
 import 'voltSim_Engine/sim_controller.dart';
 
 /// Native mobile app bar for VoltSim, wired to the SimController.
@@ -16,14 +17,19 @@ class VoltSimToolbar extends StatelessWidget implements PreferredSizeWidget {
     required this.onUndo,
     required this.onRedo,
     required this.board,
+    this.onSwitchSimulator,
   });
 
-  final SimController sim;
+  final SimView sim;
   final CircuitBoard board;
   final String? selectedComponentId;
   final VoidCallback onDuplicate;
   final VoidCallback onUndo;
   final VoidCallback onRedo;
+
+  /// Switches between the analog and digital simulators. Null hides the
+  /// switch button.
+  final VoidCallback? onSwitchSimulator;
 
   static const _panel = Color(0xFF1A1F29);
   static const _text = Color(0xFFE7ECF2);
@@ -33,13 +39,19 @@ class VoltSimToolbar extends StatelessWidget implements PreferredSizeWidget {
   @override
   Size get preferredSize => const Size.fromHeight(kToolbarHeight);
 
-  String get _simTime => '${sim.scopeTime.toStringAsFixed(6)}s';
+  String get _simTime {
+    final s = sim;
+    final t = s is SimController ? s.scopeTime : (s.snapshot?.simTime ?? 0.0);
+    return '${t.toStringAsFixed(6)}s';
+  }
 
   String get _stepInfo {
-    final speed = sim.running && sim.achievedSpeed > 0
-        ? sim.achievedSpeed
-        : sim.timeScale;
-    return 'dt = ${(sim.effectiveDt * 1e6).toStringAsFixed(0)}µs · '
+    final s = sim;
+    if (s is! SimController) return s.statusLine;
+    final speed = s.running && s.achievedSpeed > 0
+        ? s.achievedSpeed
+        : s.timeScale;
+    return 'dt = ${(s.effectiveDt * 1e6).toStringAsFixed(0)}µs · '
         '${speed >= 10 ? speed.toStringAsFixed(0) : speed.toStringAsFixed(2)}× speed';
   }
 
@@ -165,6 +177,15 @@ class VoltSimToolbar extends StatelessWidget implements PreferredSizeWidget {
               color: _textDim,
               onPressed: () => _showInfoSheet(context),
             ),
+            if (onSwitchSimulator != null)
+              _action(
+                tooltip: sim.isDigital
+                    ? 'Switch to analog simulator'
+                    : 'Switch to digital simulator',
+                icon: sim.isDigital ? Icons.show_chart : Icons.developer_board,
+                color: sim.isDigital ? _phosphor : const Color(0xFF4DD0E1),
+                onPressed: onSwitchSimulator,
+              ),
         ];
         // The buttons share the whole bar evenly (no title or clock).
         return AppBar(

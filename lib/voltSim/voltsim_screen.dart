@@ -9,16 +9,43 @@ import 'settings_drawer.dart';
 import 'voltsim_toolbar.dart';
 import 'voltSim_Engine/sim_controller.dart';
 import 'sim_output_panel.dart';
+import 'sim_view.dart';
+import '../digitalSim/digital_palette.dart' show kDigitalCategories;
+import '../digitalSim/digital_sim_controller.dart';
+import '../digitalSim/logic_analyzer_panel.dart';
 
+/// Which simulator a [VoltSimScreen] runs.
+enum SimulatorMode { analog, digital }
+
+/// One screen for both simulators: the same canvas, parts drawer, toolbar
+/// and properties panel, driven by a [SimView] backend. The analog mode is
+/// unchanged; digital mode swaps in the logic engine, its parts catalogue,
+/// a logic analyzer and a speed control.
 class VoltSimScreen extends StatefulWidget {
-  const VoltSimScreen({super.key});
+  const VoltSimScreen({
+    super.key,
+    this.mode = SimulatorMode.analog,
+    this.isActive = true,
+    this.onSwitchSimulator,
+  });
+
+  final SimulatorMode mode;
+
+  /// False while another simulator is showing: a running simulation is
+  /// paused so it does not burn CPU in the background.
+  final bool isActive;
+
+  /// Called by the toolbar's analog/digital switch button.
+  final VoidCallback? onSwitchSimulator;
 
   @override
   State<VoltSimScreen> createState() => _VoltSimScreenState();
 }
 
 class _VoltSimScreenState extends State<VoltSimScreen> {
-  final SimController sim = SimController();
+  late final SimView sim = widget.mode == SimulatorMode.digital
+      ? DigitalSimController()
+      : SimController();
   final board = CircuitBoard();
 
   final GlobalKey<CircuitCanvasState> _canvasKey =
@@ -47,6 +74,12 @@ class _VoltSimScreenState extends State<VoltSimScreen> {
     sim.init().then((_) {
       if (mounted) sim.rebuild(board);
     });
+  }
+
+  @override
+  void didUpdateWidget(covariant VoltSimScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.isActive && !widget.isActive) sim.stop();
   }
 
   @override
@@ -119,11 +152,14 @@ class _VoltSimScreenState extends State<VoltSimScreen> {
 
   /// Hold (1 s) on a component or wire: plot it on the (enlarged) scope.
   void _inspectOnScope({String? componentId, String? wireId}) {
+    // The oscilloscope belongs to the analog simulator only.
+    final s = sim;
+    if (s is! SimController) return;
     final AddTraceResult result;
     if (componentId != null) {
-      result = sim.addComponentTrace(componentId);
+      result = s.addComponentTrace(componentId);
     } else if (wireId != null) {
-      result = sim.addWireTrace(wireId);
+      result = s.addWireTrace(wireId);
     } else {
       return;
     }
@@ -160,6 +196,7 @@ class _VoltSimScreenState extends State<VoltSimScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final s = sim;
     return CallbackShortcuts(
       bindings: <ShortcutActivator, VoidCallback>{
         const SingleActivator(LogicalKeyboardKey.keyZ, control: true): _undo,
@@ -193,6 +230,7 @@ class _VoltSimScreenState extends State<VoltSimScreen> {
               onDuplicate: _duplicateSelectedComponent,
               onUndo: _undo,
               onRedo: _redo,
+              onSwitchSimulator: widget.onSwitchSimulator,
             ),
 
             // --------------------------------------------------
@@ -230,11 +268,20 @@ class _VoltSimScreenState extends State<VoltSimScreen> {
                     onInspect: _inspectOnScope,
                   ),
                 ),
-                // Floating monitor. It positions itself (draggable) inside
-                // the full-size area; empty space stays click-through.
-                Positioned.fill(
-                  child: SimOutputPanel(key: _outputKey, sim: sim),
-                ),
+                // Analog: floating monitor. It positions itself (draggable)
+                // inside the full-size area; empty space stays click-through.
+                if (s is SimController)
+                  Positioned.fill(child: SimOutputPanel(key: _outputKey, sim: s))
+                // Digital: logic analyzer (timing diagram) in the top-left.
+                else if (s is DigitalSimController)
+                  Positioned(
+                    left: 8,
+                    top: 8,
+                    width: (MediaQuery.sizeOf(context).width - 16)
+                        .clamp(220.0, 440.0)
+                        .toDouble(),
+                    child: LogicAnalyzerPanel(sim: s),
+                  ),
 
                 // ----------------------------------------------
                 // PARTS DRAWER (slides from LEFT)
@@ -250,6 +297,9 @@ class _VoltSimScreenState extends State<VoltSimScreen> {
                     elevation: 12,
                     color: const Color(0xFF1A1F29),
                     child: PartsDrawer(
+                      categories: s is DigitalSimController
+                          ? kDigitalCategories
+                          : null,
                       onSelect: (def) {
                         // Place immediately and leave the drawer open so
                         // the user can keep tapping parts in.
@@ -284,7 +334,10 @@ class _VoltSimScreenState extends State<VoltSimScreen> {
                     elevation: 12,
                     color: const Color(0xFF1A1F29),
                     child: SettingsDrawer(
-                      sim: sim,
+                      sim: s is SimController ? s : null,
+                      digitalSection: s is DigitalSimController
+                          ? DigitalSpeedSection(sim: s)
+                          : null,
                       board: board,
                       onCircuitLoaded: (center) {
                         sim.rebuild(board);

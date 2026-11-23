@@ -1,0 +1,81 @@
+import 'package:material_ui/material_ui.dart';
+
+import 'circuit_model.dart';
+import 'voltSim_Engine/circuit_isolate.dart' show SimulationSnapshot;
+
+/// What the shared simulator UI (canvas, wire painter, properties panel,
+/// toolbar) needs from a simulation backend.
+///
+/// There are two backends: the analog `SimController` (MNA circuit solver)
+/// and the `DigitalSimController` (event-driven logic simulator). Every
+/// widget that used to take a `SimController` takes a `SimView` instead, so
+/// the same canvas and panels drive either engine.
+///
+/// Members with a body are optional hooks that only the digital backend
+/// overrides; the analog backend keeps these defaults, so its behavior is
+/// unchanged.
+abstract class SimView extends ChangeNotifier {
+  // ---- lifecycle / state ----------------------------------------------
+  bool get running;
+  List<String> get errors;
+  String? get engineError;
+
+  /// Latest frame. Digital backends report only [SimulationSnapshot.simTime]
+  /// (in seconds) and leave the voltage list empty.
+  SimulationSnapshot? get snapshot;
+
+  Future<void> init();
+  void rebuild(CircuitBoard board, {bool preserveTransientState = true});
+  void start();
+  void stop();
+  void reset(CircuitBoard board);
+
+  /// Push a live parameter edit (e.g. a resistance) without rebuilding.
+  void setValue(String label, String engineType, double v, CircuitBoard board);
+
+  // ---- readouts used by wires and the properties panel -----------------
+  double? voltageAtPin(PinRef pin);
+  double? currentThroughWire(String wireId);
+  double? currentThroughComponent(PlacedComponent component);
+  double? voltageAcrossComponent(PlacedComponent component);
+
+  // ---- optional hooks (analog keeps these defaults) ---------------------
+
+  /// Short product name shown in the toolbar.
+  String get title => 'VoltSim';
+
+  /// One-line status under the toolbar's info (timestep, speed, ...).
+  String get statusLine => '';
+
+  /// True for the logic simulator: wires show logic levels and the
+  /// properties panel shows a logic state instead of volts/amps.
+  bool get isDigital => false;
+
+  /// Wire colour for the logic level at [pin], or null in analog mode.
+  Color? logicColorAtPin(PinRef pin) => null;
+
+  /// Logic level of every pin of [component] for drawing its symbol:
+  /// 0, 1, 2 (unknown), 3 (floating), -1 (unconnected). Null in analog mode.
+  List<int>? pinLevelsFor(PlacedComponent component) => null;
+
+  /// Human-readable state of [component] for the properties panel
+  /// (e.g. "Q = 1"), or null when there is nothing to show.
+  String? stateText(PlacedComponent component) => null;
+
+  /// The parameter that can be changed while running without a rebuild.
+  String? liveParamKey(String engineType) => null;
+
+  /// Floating on-canvas button for hand-operated inputs (digital switches).
+  /// Returns the label to show, or null when [component] has no such button.
+  String? floatingToggleLabel(PlacedComponent component) => null;
+
+  /// Whether the floating button for [component] is in its "on" state.
+  bool floatingToggleOn(PlacedComponent component) => false;
+
+  /// Called when the floating button is pressed.
+  void pressFloatingToggle(PlacedComponent component, CircuitBoard board) {}
+
+  /// Advance one clock event while paused (digital only).
+  bool get supportsStepping => false;
+  void stepOnce() {}
+}

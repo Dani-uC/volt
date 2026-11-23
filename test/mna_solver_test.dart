@@ -273,10 +273,24 @@ void main() {
 
     expect(solution.voltage(1), closeTo(1.0, 1e-9));
   });
-  test('solver detects a singular matrix', () {
+  test('solver detects a singular matrix (voltage-source loop)', () {
     final circuit = Circuit(1);
 
+    circuit.addVoltageSource(1, 0, 5.0);
+    circuit.addVoltageSource(1, 0, 3.0);
+
     expect(() => circuit.solve(), throwsA(isA<StateError>()));
+  });
+
+  test('floating node is cured by GMIN like SPICE instead of failing', () {
+    final circuit = Circuit(2);
+
+    circuit.addVoltageSource(1, 0, 5.0);
+
+    final solution = circuit.solve(); // node 2 has nothing connected
+
+    expect(solution.voltage(1), closeTo(5.0, 1e-9));
+    expect(solution.voltage(2), closeTo(0.0, 1e-9));
   });
   test('solver rejects NaN values in the matrix', () {
     final circuit = Circuit(1);

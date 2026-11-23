@@ -13,10 +13,14 @@ import 'voltSim_Engine/sim_controller.dart';
 class SettingsDrawer extends StatelessWidget {
   const SettingsDrawer({
     super.key,
-    required this.sim,
+    this.sim,
     required this.board,
     required this.onCircuitLoaded,
-  });
+    this.digitalSection,
+  }) : assert(
+         sim != null || digitalSection != null,
+         'Pass the analog sim, or a digitalSection for digital mode.',
+       );
 
   /// The circuit being edited (saved to / loaded from JSON from here).
   final CircuitBoard board;
@@ -27,7 +31,13 @@ class SettingsDrawer extends StatelessWidget {
 
 
   /// Source of the live timing settings (speed, time step) and readouts.
-  final SimController sim;
+  /// Null in digital mode, where [digitalSection] replaces the analog
+  /// timing controls.
+  final SimController? sim;
+
+  /// Digital mode only: speed control shown instead of the analog timing
+  /// settings. Circuit files are analog-only, so that section is hidden.
+  final Widget? digitalSection;
 
   static const _panel = Color(0xFF11151C);
   static const _border = Color(0xFF232A35);
@@ -61,15 +71,37 @@ class SettingsDrawer extends StatelessWidget {
     return Drawer(
       backgroundColor: _panel,
       child: SafeArea(
-        child: ListenableBuilder(
-          listenable: sim,
-          builder: (context, _) => _buildBody(context),
-        ),
+        child: sim == null
+            ? _buildDigitalBody()
+            : ListenableBuilder(
+                listenable: sim!,
+                builder: (context, _) => _buildBody(context),
+              ),
       ),
     );
   }
 
+  Widget _buildDigitalBody() {
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(20, 20, 20, 20),
+      children: [
+        const Text(
+          'Settings',
+          style: TextStyle(
+            fontWeight: FontWeight.w700,
+            fontSize: 18,
+            color: _text,
+          ),
+        ),
+        const SizedBox(height: 20),
+        _SectionLabel('Simulation'),
+        if (digitalSection != null) digitalSection!,
+      ],
+    );
+  }
+
   Widget _buildBody(BuildContext context) {
+    final sim = this.sim!;
     final speed = sim.timeScale;
     final achieved = sim.achievedSpeed;
     final dt = sim.effectiveDt;

@@ -1,5 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../digitalSim/engine/digital_parts_info.dart'
+    show digitalReferencePrefix;
+
 /// A component TYPE from the palette (Resistor, Capacitor, LED, ...).
 /// Pins are defined in local, unrotated component space, in grid units.
 class ComponentDef {
@@ -10,6 +13,7 @@ class ComponentDef {
     this.engineType,
     this.defaultParams = const {},
     this.isGround = false,
+    this.defaultRotationQuarterTurns = 2,
   }) : assert(
          pins.every(
            (p) => p.dx == p.dx.roundToDouble() && p.dy == p.dy.roundToDouble(),
@@ -59,6 +63,10 @@ class ComponentDef {
   /// True for the Ground symbol: has one pin, contributes no
   /// ComponentSpec, just forces whatever net it touches to node 0.
   final bool isGround;
+
+  /// Rotation a newly placed instance starts with (quarter turns).
+  /// Analog parts are drawn for 2; digital parts face left-to-right at 0.
+  final int defaultRotationQuarterTurns;
 }
 
 /// A component that has been placed on the board.
@@ -429,6 +437,7 @@ class CircuitBoard extends ChangeNotifier {
       id: id,
       def: def,
       gridPosition: freePosition,
+      rotationQuarterTurns: def.defaultRotationQuarterTurns,
       label: _nextReferenceDesignator(def),
     );
     notifyListeners();
@@ -460,6 +469,10 @@ class CircuitBoard extends ChangeNotifier {
   }
 
   String _referencePrefix(ComponentDef def) {
+    final engineType = def.engineType;
+    if (engineType != null && engineType.startsWith('dg')) {
+      return digitalReferencePrefix(engineType);
+    }
     final type = def.type.trim().toUpperCase().replaceAll(RegExp(r'\s+'), '_');
     switch (type) {
       case 'RESISTOR':

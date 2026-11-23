@@ -1,9 +1,7 @@
 import 'dart:math' as math;
-
 import 'package:material_ui/material_ui.dart';
-
 import 'circuit_model.dart';
-import 'voltSim_Engine/sim_controller.dart';
+import 'sim_view.dart';
 
 // ====================================================================
 // WIRE PAINTER
@@ -31,7 +29,7 @@ class WirePainter extends CustomPainter {
 
   final CircuitBoard board;
   final double cellSize;
-   final SimController? sim;
+  final SimView? sim;
   final String? selectedWireId;
 
   /// Owned by the canvas; cleared whenever the board changes.
@@ -257,7 +255,16 @@ class WirePainter extends CustomPainter {
         routeCache?[entry.key] = path;
       }
 
-
+      // Digital mode: colour the wire by the logic level on its net
+      // (high / low / unknown / floating) and skip voltage and current
+      // visuals, which don't apply to logic signals.
+      final logicColor = sim?.logicColorAtPin(wire.fromRef);
+      if (logicColor != null) {
+        wirePaint.color = isSelected ? _selectedWireColor : logicColor;
+        wirePaint.strokeWidth = isSelected ? 2.8 : 2.4;
+        canvas.drawPath(path, wirePaint);
+        continue;
+      }
 
       // Voltage-based wire coloring.
       // Get voltage once for both wire and particle coloring.

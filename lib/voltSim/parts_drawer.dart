@@ -4,9 +4,13 @@ import 'component_palette.dart';
 import 'circuit_symbols.dart';
 
 class PartsDrawer extends StatelessWidget {
-  const PartsDrawer({super.key, required this.onSelect});
+  const PartsDrawer({super.key, required this.onSelect, this.categories});
 
   final ValueChanged<ComponentDef> onSelect;
+
+  /// Custom categories (name -> parts), in display order. Null shows the
+  /// built-in analog catalogue; the digital simulator passes its own.
+  final List<MapEntry<String, List<ComponentDef>>>? categories;
 
   static const _panel = Color(0xFF11151C);
   static const _tile = Color(0xFF171D26);
@@ -63,7 +67,16 @@ class PartsDrawer extends StatelessWidget {
             Expanded(
               child: ListView(
                 padding: const EdgeInsets.fromLTRB(12, 0, 12, 24),
-                children: [
+                children: categories != null
+                    ? [
+                        for (var i = 0; i < categories!.length; i++)
+                          _buildCategory(
+                            categories![i].key,
+                            categories![i].value,
+                            initiallyExpanded: i == 0,
+                          ),
+                      ]
+                    : [
                   _buildCategory(
                     'Passive Components',
                     _passiveParts,
@@ -81,7 +94,7 @@ class PartsDrawer extends StatelessWidget {
                   _buildCategory('Specialized Analog', _specializedParts),
                   _buildCategory('Advanced Analog', _advancedParts),
                   _buildCategory('Connections', _connectionParts),
-                ],
+                      ],
               ),
             ),
           ],

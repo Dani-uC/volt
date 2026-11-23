@@ -1,5 +1,5 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:volt/voltSim/voltsim_screen.dart';
+import 'package:volt/voltSim/simulator_shell.dart';
 import '../data/volt_repository.dart';
 import '../theme/app_theme.dart';
 import '../widget/volt_mascot.dart';
@@ -156,7 +156,7 @@ class _SimulatorCard extends StatelessWidget {
                     await Navigator.push(
                       context,
                       MaterialPageRoute(
-                        builder: (context) => const VoltSimScreen(),
+                        builder: (context) => const SimulatorShell(),
                       ),
                     );
                     onReturn();
