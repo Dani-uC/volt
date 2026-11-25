@@ -2,9 +2,14 @@ import 'package:material_ui/material_ui.dart';
 import 'circuit_symbols.dart';
 import 'circuit_grid.dart';
 import 'circuit_model.dart';
+import 'component_limits.dart';
+import 'component_value_label.dart';
+import 'param_dial.dart';
 import 'component_properties_panel.dart';
 import 'wire_router.dart';
 import 'sim_view.dart'; // SIM:
+import 'sim_output_panel.dart' show kScopeTraceColors;
+import 'voltSim_Engine/scope_trace.dart';
 import 'dart:async';
 import 'dart:math';
 
@@ -149,8 +154,12 @@ class CircuitCanvasState extends State<CircuitCanvas> {
   final Map<String, Map<String, Object?>> _lastParams = {};
   final Map<String, String> _lastLabels = {};
 
-  Map<String, Object?> _trackedParams(PlacedComponent c) =>
-      Map<String, Object?>.of(c.params);
+  /// Limits / thresholds are read by the UI only, so editing them must not
+  /// reload the circuit. (`blown` does change the netlist, so it is kept.)
+  Map<String, Object?> _trackedParams(PlacedComponent c) => {
+    for (final e in c.params.entries)
+      if (e.key == kBlownKey || !kLimitParamKeys.contains(e.key)) e.key: e.value,
+  };
 
   void selectComponent(String id) {
     if (!widget.board.components.containsKey(id)) return;
@@ -275,6 +284,18 @@ class CircuitCanvasState extends State<CircuitCanvas> {
     }
     _syncParamsToSim(); // SIM:
 
+    final blowMessage = widget.sim.takeBlowMessage();
+    if (blowMessage != null && mounted) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(blowMessage),
+            backgroundColor: const Color(0xFF8E1B24),
+          ),
+        );
+    }
+
     if (_selectedWireId != null &&
         !widget.board.wires.containsKey(_selectedWireId)) {
       _selectedWireId = null;
@@ -282,6 +303,38 @@ class CircuitCanvasState extends State<CircuitCanvas> {
     if (mounted) {
       setState(() {});
     }
+  }
+
+  List<_Probe> _collectProbes(WirePainter wirePainter) {
+    final probes = <_Probe>[];
+    for (final trace in widget.sim.probeTraces) {
+      Offset? at;
+      if (trace.isWire) {
+        at = wirePainter.wireMidpoint(trace.targetId);
+      } else {
+        final c = widget.board.components[trace.targetId];
+        if (c == null) continue;
+        if (trace.quantity.kind == ScopeQuantityKind.pinVoltage &&
+            trace.quantity.pin < c.def.pins.length) {
+          at = c.pinWorldPosition(trace.quantity.pin) * cellSize;
+        } else {
+          at =
+              (c.gridPosition +
+                  Offset(c.def.size.width / 2, c.def.size.height / 2)) *
+              cellSize;
+        }
+      }
+      if (at == null) continue;
+      probes.add(
+        _Probe(
+          point: at,
+          color: kScopeTraceColors[trace.colorSlot % kScopeTraceColors.length],
+          slot: trace.colorSlot,
+          text: 'CH${trace.colorSlot + 1} ${trace.unit}',
+        ),
+      );
+    }
+    return probes;
   }
 
   // ============================================================
@@ -360,7 +413,26 @@ class CircuitCanvasState extends State<CircuitCanvas> {
   // Set when a hold fired; the tap that follows the release is ignored.
   bool _holdFired = false;
 
+  /// The parameter being turned with the on-canvas dial, if any.
+  ({String id, String key, String unit, double start})? _dial;
+  bool _dialUndoRecorded = false;
+
+  void _openDial(String key, String unit) {
+    final id = _selectedComponentId;
+    final c = id == null ? null : widget.board.components[id];
+    final v = c?.params[key];
+    if (c == null || v is! num) return;
+    setState(() {
+      _panelFor = null; // hide the panel; the part stays selected
+      _dial = (id: c.id, key: key, unit: unit, start: v.toDouble());
+      _dialUndoRecorded = false;
+    });
+  }
+
+  void _closeDial() => setState(() => _dial = null);
+
   void _selectComponent(String id) {
+    if (_dial != null && _dial!.id != id) _dial = null;
     if (_holdFired) {
       _holdFired = false;
       return;
@@ -376,6 +448,7 @@ class CircuitCanvasState extends State<CircuitCanvas> {
 
   void _deselectComponent() {
     setState(() {
+      _dial = null;
       _panelFor = null;
       _selectedComponentId = null;
     });
@@ -386,6 +459,7 @@ class CircuitCanvasState extends State<CircuitCanvas> {
   void _handleBackgroundTap() {
     setState(() {
       widget.onSelectionChanged?.call(null);
+      _dial = null;
       _panelFor = null;
       _selectedComponentId = null;
       _selectedWireId = null;
@@ -516,6 +590,16 @@ class CircuitCanvasState extends State<CircuitCanvas> {
         ? selectedWire
         : null;
 
+    final dial = _dial;
+    final dialComponent = dial == null
+        ? null
+        : widget.board.components[dial.id];
+    if (dial != null && dialComponent == null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) setState(() => _dial = null);
+      });
+    }
+
     return Stack(
       children: [
         ColoredBox(
@@ -645,6 +729,18 @@ class CircuitCanvasState extends State<CircuitCanvas> {
                           widget.board,
                         ),
                       ),
+
+                  // OSCILLOSCOPE PROBES: mark every wire / part that is
+                  // being plotted, in the colour of its scope channel.
+                  IgnorePointer(
+                    child: ListenableBuilder(
+                      listenable: Listenable.merge([widget.sim, widget.board]),
+                      builder: (context, _) => CustomPaint(
+                        size: const Size(canvasSize, canvasSize),
+                        painter: _ProbePainter(_collectProbes(wirePainter)),
+                      ),
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -667,6 +763,7 @@ class CircuitCanvasState extends State<CircuitCanvas> {
                   onClose: _deselectComponent,
                   onDelete: _deleteSelectedComponent,
                   onRotate: _rotateSelectedComponent,
+                  onDial: _openDial,
                 )
               : panelWire != null
               ? ComponentPropertiesPanel(
@@ -685,6 +782,39 @@ class CircuitCanvasState extends State<CircuitCanvas> {
                 )
               : const SizedBox.shrink(),
         ),
+
+        // Circular slider for live value changes (panel hidden meanwhile).
+        if (dial != null && dialComponent != null)
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 16,
+            child: Center(
+              child: ParamDial(
+                key: ValueKey('dial:${dial.id}:${dial.key}'),
+                title: dialComponent.label,
+                paramName: dial.key,
+                unit: dial.unit,
+                value: dial.start,
+                linear: const {
+                  'position',
+                  'coupling',
+                  'dutyCycle',
+                }.contains(dial.key),
+                onDragStart: () {},
+                onChanged: (v) {
+                  widget.board.setComponentParamLive(
+                    dial.id,
+                    dial.key,
+                    v,
+                    recordUndo: !_dialUndoRecorded,
+                  );
+                  _dialUndoRecorded = true;
+                },
+                onDone: _closeDial,
+              ),
+            ),
+          ),
       ],
     );
   }
@@ -750,14 +880,17 @@ class _AnimatedComponentSymbolState extends State<_AnimatedComponentSymbol>
   double get _current =>
       widget.sim.currentThroughComponent(widget.component) ?? 0.0;
 
-  double get _forwardLedCurrent => _current > 1e-7 ? _current : 0.0;
+  double get _forwardLedCurrent =>
+      _current > minimumOf(widget.component, 'minCurrent', 2e-4)
+      ? _current
+      : 0.0;
 
   void _syncAnimation() {
     final rotor = _rotor;
     if (_isMotor &&
         rotor != null &&
         widget.sim.running &&
-        _current.abs() > 0.001) {
+        _current.abs() > minimumOf(widget.component, 'minCurrent', 0.005)) {
       final periodMs = (1000.0 / (1.0 + _current.abs() * 2.0))
           .clamp(180.0, 1000.0)
           .toInt();
@@ -896,6 +1029,8 @@ class _AnimatedComponentSymbolState extends State<_AnimatedComponentSymbol>
                 0.5
             ? 1
             : 0,
+        wiperPosition:
+            (widget.component.params['position'] as num?)?.toDouble() ?? 0.5,
         pinLevels: pinLevels,
         rotationQuarterTurns: widget.component.rotationQuarterTurns,
       ),
@@ -1047,11 +1182,41 @@ class _PlacedComponentWidget extends StatelessWidget {
                             component: component,
                             sim: sim,
                             size: Size(width, height),
-                            strokeColor: isCollisionTarget
+                            strokeColor: isCollisionTarget || isBlown(component)
                                 ? const Color(0xFFFF3B45)
                                 : isSelected
                                 ? const Color(0xFF5B93FF)
                                 : const Color(0xFFB8C4D0),
+                          ),
+                        ),
+
+                        // Destroyed part: big red cross over the symbol.
+                        if (isBlown(component))
+                          const Positioned.fill(
+                            child: IgnorePointer(
+                              child: Center(
+                                child: Icon(
+                                  Icons.close_rounded,
+                                  color: Color(0xFFFF3B45),
+                                  size: 34,
+                                ),
+                              ),
+                            ),
+                          ),
+
+                        // COMPONENT VALUE (opposite side of the name)
+                        Positioned(
+                          left: -20,
+                          right: -20,
+                          bottom: height + 3,
+                          child: Transform.rotate(
+                            angle: -turns * pi / 2,
+                            child: Center(
+                              child: _ComponentValueLabel(
+                                component: component,
+                                sim: sim,
+                              ),
+                            ),
                           ),
                         ),
 
@@ -1448,4 +1613,141 @@ class _FloatingToggle extends StatelessWidget {
       ),
     );
   }
+}
+
+/// The headline value (4.7 kΩ, 9 V, 1200 rpm ...) drawn opposite the name.
+/// Motors listen to the simulation so their speed stays live.
+class _ComponentValueLabel extends StatelessWidget {
+  const _ComponentValueLabel({required this.component, required this.sim});
+
+  final PlacedComponent component;
+  final SimView sim;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!isMotorPart(component)) return _build();
+    return ListenableBuilder(listenable: sim, builder: (_, __) => _build());
+  }
+
+  Widget _build() {
+    final text = componentValueLabel(
+      component,
+      motorCurrent: sim.currentThroughComponent(component) ?? 0.0,
+      running: sim.running,
+    );
+    if (text == null) return const SizedBox.shrink();
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: const Color(0xFF14202B),
+        borderRadius: BorderRadius.circular(5),
+        border: Border.all(color: const Color(0xFF2E4A44), width: 0.8),
+      ),
+      child: Text(
+        text,
+        textAlign: TextAlign.center,
+        style: TextStyle(
+          color: text == 'BLOWN'
+              ? const Color(0xFFFF5C66)
+              : const Color(0xFF7DF0C0),
+          fontSize: 9,
+          fontFamily: 'monospace',
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+    );
+  }
+}
+
+
+// ==================================================================
+// OSCILLOSCOPE PROBE MARKERS
+// ==================================================================
+
+class _Probe {
+  const _Probe({
+    required this.point,
+    required this.color,
+    required this.slot,
+    required this.text,
+  });
+  final Offset point;
+  final Color color;
+  final int slot;
+  final String text;
+}
+
+/// A scope-probe marker: a ring on the probed point, a short lead and a
+/// channel tag ("CH1 V") in that channel's colour.
+class _ProbePainter extends CustomPainter {
+  _ProbePainter(this.probes);
+  final List<_Probe> probes;
+
+  // Direction of the tag for each channel, so probes on the same part
+  // do not sit on top of each other.
+  static const List<Offset> _dirs = [
+    Offset(1, -1),
+    Offset(-1, -1),
+    Offset(1, 1),
+    Offset(-1, 1),
+    Offset(0, -1.5),
+  ];
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    for (final p in probes) {
+      final dir = _dirs[p.slot % _dirs.length];
+      final unit = dir / dir.distance;
+      final tip = p.point;
+
+      final glow = Paint()
+        ..color = p.color.withValues(alpha: 0.35)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5);
+      canvas.drawCircle(tip, 9, glow);
+
+      final ring = Paint()
+        ..color = p.color
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.2;
+      canvas.drawCircle(tip, 7, ring);
+      canvas.drawCircle(tip, 2.2, Paint()..color = p.color);
+
+      final start = tip + unit * 7;
+      final end = tip + unit * 30;
+      canvas.drawLine(
+        start,
+        end,
+        Paint()
+          ..color = p.color
+          ..strokeWidth = 2
+          ..strokeCap = StrokeCap.round,
+      );
+
+      final tp = TextPainter(
+        text: TextSpan(
+          text: p.text,
+          style: const TextStyle(
+            color: Color(0xFF0B0E13),
+            fontSize: 10,
+            fontWeight: FontWeight.w800,
+            fontFamily: 'monospace',
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      const padH = 5.0, padV = 2.0;
+      final w = tp.width + padH * 2, h = tp.height + padV * 2;
+      final left = dir.dx >= 0 ? end.dx : end.dx - w;
+      final top = dir.dy >= 0 ? end.dy : end.dy - h;
+      final rect = RRect.fromRectAndRadius(
+        Rect.fromLTWH(left, top, w, h),
+        const Radius.circular(5),
+      );
+      canvas.drawRRect(rect, Paint()..color = p.color);
+      tp.paint(canvas, Offset(left + padH, top + padV));
+    }
+  }
+
+  @override
+  bool shouldRepaint(_ProbePainter old) => true;
 }

@@ -1,3 +1,4 @@
+import '../component_limits.dart';
 import '../circuit_model.dart';
 import 'circuit_isolate.dart' show ComponentSpec;
 
@@ -145,12 +146,19 @@ Netlist buildNetlist(CircuitBoard board) {
       pinNode[PinRef(component.id, index)] = nodes[index];
     }
     if (component.def.isGround || component.def.engineType == null) continue;
+    // A destroyed part (see component_limits.dart) is an open circuit.
+    final destroyed = isBlown(component) && canBlow(component.def.engineType);
     specs.add(
       ComponentSpec(
-        component.def.engineType!,
+        destroyed ? 'resistor' : component.def.engineType!,
         component.label,
         nodes,
-        Map<String, dynamic>.of(component.params),
+        destroyed
+            ? const <String, dynamic>{'ohms': 1e9}
+            : {
+                for (final e in component.params.entries)
+                  if (!kLimitParamKeys.contains(e.key)) e.key: e.value,
+              },
       ),
     );
   }

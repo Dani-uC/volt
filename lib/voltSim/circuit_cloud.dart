@@ -54,16 +54,26 @@ class CloudCircuits {
     ];
   }
 
+  static Map<String, dynamic> _fields(
+    String name,
+    CircuitBoard board,
+    String simulator,
+  ) => <String, dynamic>{
+    'name': name,
+    'node_count': _nodeCount(board),
+    'component_count': board.components.length,
+    'data': circuitToJson(board, simulator: simulator),
+  };
+
   /// Saves [board] under [name]. If one of your circuits already has that
-  /// name it is updated. Returns true when an existing circuit was replaced.
-  static Future<bool> save(String name, CircuitBoard board) async {
-    final data = circuitToJson(board);
-    final fields = <String, dynamic>{
-      'name': name,
-      'node_count': _nodeCount(board),
-      'component_count': board.components.length,
-      'data': data,
-    };
+  /// name it is updated. Returns the row id and whether an existing
+  /// circuit was replaced.
+  static Future<({String id, bool replaced})> save(
+    String name,
+    CircuitBoard board, {
+    String simulator = kSimulatorAnalog,
+  }) async {
+    final fields = _fields(name, board, simulator);
     final existing = await supabase
         .from('circuits')
         .select('id')
@@ -72,17 +82,41 @@ class CloudCircuits {
         .limit(1)
         .maybeSingle();
     if (existing != null) {
+      final id = existing['id'] as String;
       await supabase
           .from('circuits')
           .update({
             ...fields,
             'updated_at': DateTime.now().toUtc().toIso8601String(),
           })
-          .eq('id', existing['id'] as String);
-      return true;
+          .eq('id', id);
+      return (id: id, replaced: true);
     }
-    await supabase.from('circuits').insert(fields);
-    return false;
+    final row = await supabase
+        .from('circuits')
+        .insert(fields)
+        .select('id')
+        .single();
+    return (id: row['id'] as String, replaced: false);
+  }
+
+  /// Overwrites the circuit with [id] (keeping or changing its [name]).
+  /// Returns false if that circuit no longer exists.
+  static Future<bool> update(
+    String id,
+    String name,
+    CircuitBoard board, {
+    String simulator = kSimulatorAnalog,
+  }) async {
+    final rows = await supabase
+        .from('circuits')
+        .update({
+          ..._fields(name, board, simulator),
+          'updated_at': DateTime.now().toUtc().toIso8601String(),
+        })
+        .eq('id', id)
+        .select('id');
+    return rows.isNotEmpty;
   }
 
   /// The circuit's JSON text, ready for [decodeCircuit].

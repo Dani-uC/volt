@@ -9,6 +9,10 @@ import 'component_palette.dart';
 const String kCircuitFormat = 'voltsim-circuit';
 const int kCircuitFormatVersion = 1;
 
+/// Simulator tags. Files without a tag are analog (every older save).
+const String kSimulatorAnalog = 'analog';
+const String kSimulatorDigital = 'digital';
+
 /// Thrown by [decodeCircuit] with a message that is safe to show to the user.
 class CircuitFormatException implements Exception {
   CircuitFormatException(this.message);
@@ -24,8 +28,11 @@ class CircuitDocument {
     required this.components,
     required this.wires,
     required this.nextId,
+    this.simulator = kSimulatorAnalog,
   });
 
+  /// Which simulator the circuit was built for ('analog' or 'digital').
+  final String simulator;
   final List<PlacedComponent> components;
   final List<Wire> wires;
   final int nextId;
@@ -59,10 +66,14 @@ class CircuitDocument {
 /// wire's id and pin references. Wire *routes* are not stored: they are
 /// computed deterministically from component positions and rotations, so the
 /// same data always draws the same wires.
-Map<String, dynamic> circuitToJson(CircuitBoard board) {
+Map<String, dynamic> circuitToJson(
+  CircuitBoard board, {
+  String simulator = kSimulatorAnalog,
+}) {
   return <String, dynamic>{
     'format': kCircuitFormat,
     'version': kCircuitFormatVersion,
+    if (simulator != kSimulatorAnalog) 'simulator': simulator,
     'grid': {'cellSize': CircuitBoard.cellSize},
     'nextId': board.nextId,
     'components': [
@@ -89,8 +100,12 @@ Map<String, dynamic> circuitToJson(CircuitBoard board) {
 }
 
 /// JSON text for [board] (indented by default so the file is readable).
-String encodeCircuit(CircuitBoard board, {bool pretty = true}) {
-  final map = circuitToJson(board);
+String encodeCircuit(
+  CircuitBoard board, {
+  bool pretty = true,
+  String simulator = kSimulatorAnalog,
+}) {
+  final map = circuitToJson(board, simulator: simulator);
   return pretty
       ? const JsonEncoder.withIndent('  ').convert(map)
       : jsonEncode(map);
@@ -133,7 +148,11 @@ dynamic _decodeValue(dynamic v) {
 
 /// Parses and validates circuit JSON. Never touches a board; throws
 /// [CircuitFormatException] describing the first problem found.
-CircuitDocument decodeCircuit(String source, {List<ComponentDef>? catalogue}) {
+CircuitDocument decodeCircuit(
+  String source, {
+  List<ComponentDef>? catalogue,
+  String simulator = kSimulatorAnalog,
+}) {
   final text = source.replaceFirst('\uFEFF', '').trim();
   if (text.isEmpty) throw CircuitFormatException('The text is empty.');
 
@@ -145,6 +164,13 @@ CircuitDocument decodeCircuit(String source, {List<ComponentDef>? catalogue}) {
   }
   if (root is! Map || root['format'] != kCircuitFormat) {
     throw CircuitFormatException('This is not a VoltSim circuit file.');
+  }
+  final fileSimulator = (root['simulator'] as String?) ?? kSimulatorAnalog;
+  if (fileSimulator != simulator) {
+    throw CircuitFormatException(
+      'This is a $fileSimulator circuit. Open it in the '
+      '$fileSimulator simulator.',
+    );
   }
   final version = root['version'];
   if (version is! int || version < 1 || version > kCircuitFormatVersion) {
@@ -296,5 +322,6 @@ CircuitDocument decodeCircuit(String source, {List<ComponentDef>? catalogue}) {
     components: components,
     wires: wires,
     nextId: nextId is int ? nextId : 0,
+    simulator: fileSimulator,
   );
 }

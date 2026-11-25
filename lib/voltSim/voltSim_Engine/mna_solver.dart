@@ -135,6 +135,7 @@ class Circuit {
   /// added to the absolute `tolerance`. Newton converges quadratically, so
   /// a relative step this small means the true error is far below it.
   static const double _relTol = 1e-6;
+  static const double _relTolLoose = 1e-3;
 
   /// Maximum number of times a transient step may be halved before the
   /// simulation gives up (dt / 2^N).
@@ -2026,6 +2027,12 @@ class Circuit {
           if (v.isFinite && v.abs() > vScale) vScale = v.abs();
         }
         final noiseFloor = 1e-8 * vScale;
+        // Nearly-off junction chains (e.g. a diode/LED ladder on a low
+        // supply) creep by ~1e-3 V per iteration because their node
+        // voltages are set by pA leakage currents. If the strict test has
+        // not been met after 25 iterations, fall back to SPICE's default
+        // RELTOL of 1e-3 so those circuits can settle.
+        final relTolNow = iter < 25 ? _relTol : _relTolLoose;
 
         for (var i = 0; i < nodeCount; i++) {
           final p = proposed.nodeVoltages[i];
@@ -2034,8 +2041,9 @@ class Circuit {
 
           if (limitedMode) {
             nextVoltages[i] = p;
-            final tol =
-                tolerance + noiseFloor + _relTol * math.max(p.abs(), g.abs());
+            final tol = tolerance +
+                noiseFloor +
+                relTolNow * math.max(p.abs(), g.abs());
             if (!delta.isFinite || delta.abs() > tol) nodesConverged = false;
             if (!delta.isFinite || delta.abs() > worstDelta) {
               worstDelta = delta.isFinite ? delta.abs() : double.infinity;

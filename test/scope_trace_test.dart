@@ -20,16 +20,37 @@ TraceBuffer _squareWave({
 
 void main() {
   group('TraceBuffer', () {
-    test('drops the oldest samples beyond capacity', () {
+    test('thins old samples instead of dropping the timeline', () {
       final buffer = TraceBuffer(capacity: 100);
       for (var i = 0; i < 1000; i++) {
         buffer.add(i.toDouble(), i.toDouble());
       }
-      expect(buffer.length, lessThanOrEqualTo(125));
-      expect(buffer.length, greaterThanOrEqualTo(100));
+      expect(buffer.length, lessThanOrEqualTo(100));
+      expect(buffer.length, greaterThanOrEqualTo(40));
+      // The very first sample is still there: no hole at the left edge.
+      expect(buffer.firstTime, 0.0);
       expect(buffer.lastTime, 999.0);
-      // Newest data is always retained.
+      // Newest data is always retained at full resolution.
       expect(buffer.valueAt(buffer.length - 1), 999.0);
+      // Times stay sorted.
+      for (var i = 1; i < buffer.length; i++) {
+        expect(buffer.timeAt(i), greaterThanOrEqualTo(buffer.timeAt(i - 1)));
+      }
+    });
+
+    test('thinning keeps peaks of old data', () {
+      final buffer = TraceBuffer(capacity: 100);
+      for (var i = 0; i < 40; i++) {
+        buffer.add(i.toDouble(), i == 10 ? 50.0 : 0.0);
+      }
+      for (var i = 40; i < 2000; i++) {
+        buffer.add(i.toDouble(), 0.0);
+      }
+      var peak = 0.0;
+      for (var i = 0; i < buffer.length; i++) {
+        if (buffer.valueAt(i) > peak) peak = buffer.valueAt(i);
+      }
+      expect(peak, 50.0);
     });
 
     test('ignores non-finite and out-of-order samples', () {

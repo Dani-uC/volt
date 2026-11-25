@@ -1,8 +1,9 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import 'circuit_model.dart';
 import 'sim_view.dart';
-import 'voltSim_Engine/sim_controller.dart';
 
 /// Native mobile app bar for VoltSim, wired to the SimController.
 ///
@@ -38,22 +39,6 @@ class VoltSimToolbar extends StatelessWidget implements PreferredSizeWidget {
 
   @override
   Size get preferredSize => const Size.fromHeight(kToolbarHeight);
-
-  String get _simTime {
-    final s = sim;
-    final t = s is SimController ? s.scopeTime : (s.snapshot?.simTime ?? 0.0);
-    return '${t.toStringAsFixed(6)}s';
-  }
-
-  String get _stepInfo {
-    final s = sim;
-    if (s is! SimController) return s.statusLine;
-    final speed = s.running && s.achievedSpeed > 0
-        ? s.achievedSpeed
-        : s.timeScale;
-    return 'dt = ${(s.effectiveDt * 1e6).toStringAsFixed(0)}µs · '
-        '${speed >= 10 ? speed.toStringAsFixed(0) : speed.toStringAsFixed(2)}× speed';
-  }
 
   void _run(BuildContext context) {
     if (sim.errors.isNotEmpty) {
@@ -112,14 +97,15 @@ class VoltSimToolbar extends StatelessWidget implements PreferredSizeWidget {
     required IconData icon,
     required Color color,
     required VoidCallback? onPressed,
+    Widget? customIcon,
   }) {
     return IconButton(
       tooltip: tooltip,
-      icon: Icon(icon),
-      iconSize: 22,
+      icon: customIcon ?? Icon(icon),
+      iconSize: 28,
       color: color,
       padding: EdgeInsets.zero,
-      constraints: const BoxConstraints.tightFor(width: 40, height: 40),
+      constraints: const BoxConstraints.tightFor(width: 44, height: 44),
       visualDensity: VisualDensity.compact,
       onPressed: onPressed,
     );
@@ -134,34 +120,33 @@ class VoltSimToolbar extends StatelessWidget implements PreferredSizeWidget {
       builder: (context, _) {
         final isRunning = sim.running;
         final buttons = <Widget>[
-
             _action(
               tooltip: 'Undo',
-              icon: Icons.undo,
+              icon: Icons.undo_rounded,
               color: board.canUndo ? _text : _textDim.withOpacity(0.45),
               onPressed: board.canUndo ? onUndo : null,
             ),
             _action(
               tooltip: 'Redo',
-              icon: Icons.redo,
+              icon: Icons.redo_rounded,
               color: board.canRedo ? _text : _textDim.withOpacity(0.45),
               onPressed: board.canRedo ? onRedo : null,
             ),
             _action(
               tooltip: isRunning ? 'Pause' : 'Run',
-              icon: isRunning ? Icons.pause : Icons.play_arrow,
+              icon: isRunning ? Icons.pause_rounded : Icons.play_arrow_rounded,
               color: isRunning ? _phosphor : _text,
               onPressed: isRunning ? sim.stop : () => _run(context),
             ),
             _action(
               tooltip: 'Reset',
-              icon: Icons.restart_alt,
+              icon: Icons.replay_rounded,
               color: _text,
               onPressed: () => sim.reset(board),
             ),
             _action(
               tooltip: 'Duplicate component',
-              icon: Icons.content_copy,
+              icon: Icons.content_copy_rounded,
               color: _phosphor,
               onPressed: selectedComponentId == null ? null : onDuplicate,
             ),
@@ -171,18 +156,15 @@ class VoltSimToolbar extends StatelessWidget implements PreferredSizeWidget {
               color: const Color(0xFFFF6B6B),
               onPressed: () => _confirmClear(context),
             ),
-            _action(
-              tooltip: 'Sim info',
-              icon: Icons.more_vert,
-              color: _textDim,
-              onPressed: () => _showInfoSheet(context),
-            ),
             if (onSwitchSimulator != null)
               _action(
                 tooltip: sim.isDigital
                     ? 'Switch to analog simulator'
                     : 'Switch to digital simulator',
-                icon: sim.isDigital ? Icons.show_chart : Icons.developer_board,
+                icon: Icons.developer_board_rounded,
+                customIcon: sim.isDigital
+                    ? const _SineIcon(color: _phosphor)
+                    : null,
                 color: sim.isDigital ? _phosphor : const Color(0xFF4DD0E1),
                 onPressed: onSwitchSimulator,
               ),
@@ -204,68 +186,53 @@ class VoltSimToolbar extends StatelessWidget implements PreferredSizeWidget {
       },
     );
   }
+}
 
-  void _showInfoSheet(BuildContext context) {
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: _panel,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(14)),
-      ),
-      builder: (context) {
-        // Separate ListenableBuilder so the sheet updates while open
-        return ListenableBuilder(
-          listenable: sim,
-          builder: (context, _) => SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.all(20),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'Simulation',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w700,
-                      fontSize: 16,
-                      color: _text,
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  Text(
-                    _stepInfo,
-                    style: const TextStyle(
-                      fontFamily: 'monospace',
-                      fontSize: 13,
-                      color: _textDim,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    't = $_simTime',
-                    style: const TextStyle(
-                      fontFamily: 'monospace',
-                      fontSize: 13,
-                      color: _phosphor,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  if (sim.engineError != null) ...[
-                    const SizedBox(height: 12),
-                    Text(
-                      sim.engineError!,
-                      style: const TextStyle(
-                        fontSize: 13,
-                        color: Color(0xFFFF6B6B),
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ),
-        );
-      },
+/// A smooth sine-wave glyph, used on the button that switches back to the
+/// analog simulator.
+class _SineIcon extends StatelessWidget {
+  const _SineIcon({required this.color});
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: 28,
+      height: 28,
+      child: CustomPaint(painter: _SinePainter(color)),
     );
   }
+}
+
+class _SinePainter extends CustomPainter {
+  _SinePainter(this.color);
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.6
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    final path = Path();
+    final w = size.width - 4;
+    final mid = size.height / 2;
+    final amp = size.height * 0.32;
+    for (var i = 0; i <= 48; i++) {
+      final t = i / 48;
+      final x = 2 + w * t;
+      final y = mid - amp * math.sin(t * 2 * math.pi);
+      if (i == 0) {
+        path.moveTo(x, y);
+      } else {
+        path.lineTo(x, y);
+      }
+    }
+    canvas.drawPath(path, paint);
+  }
+
+  @override
+  bool shouldRepaint(_SinePainter old) => old.color != color;
 }

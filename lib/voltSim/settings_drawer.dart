@@ -4,6 +4,8 @@ import 'package:material_ui/material_ui.dart';
 
 import 'circuit_file_section.dart';
 import 'circuit_model.dart';
+import 'circuit_serializer.dart' show kSimulatorDigital;
+import '../digitalSim/digital_palette.dart' show kDigitalPalette;
 import 'voltSim_Engine/scope_trace.dart';
 import 'voltSim_Engine/sim_controller.dart';
 
@@ -92,6 +94,14 @@ class SettingsDrawer extends StatelessWidget {
             fontSize: 18,
             color: _text,
           ),
+        ),
+        const SizedBox(height: 20),
+        _SectionLabel('Circuit file'),
+        CircuitFileSection(
+          board: board,
+          onLoaded: onCircuitLoaded,
+          simulator: kSimulatorDigital,
+          catalogue: kDigitalPalette,
         ),
         const SizedBox(height: 20),
         _SectionLabel('Simulation'),

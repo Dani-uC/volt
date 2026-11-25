@@ -6,12 +6,27 @@ import 'circuit_file_io.dart';
 import 'circuit_model.dart';
 import 'circuit_serializer.dart';
 
-/// Save / open the circuit as a JSON file, or copy / paste it as JSON text.
-class CircuitFileSection extends StatelessWidget {
+/// Where the circuit currently on a board was opened from / last saved to,
+/// so "Save changes" can write back to it. Kept per board (not in the
+/// widget) because the settings drawer is rebuilt every time it opens.
+class _CircuitSource {
+  _CircuitSource({required this.cloudId, required this.name});
+  final String cloudId;
+  String name;
+}
+
+final Expando<_CircuitSource> _sources = Expando<_CircuitSource>('source');
+
+/// Save / open the circuit as a JSON file, or copy / paste it as JSON text,
+/// or keep it in the cloud. A circuit opened from (or saved to) the cloud is
+/// remembered, so edits can be saved back with one tap.
+class CircuitFileSection extends StatefulWidget {
   const CircuitFileSection({
     super.key,
     required this.board,
     required this.onLoaded,
+    this.simulator = kSimulatorAnalog,
+    this.catalogue,
   });
 
   final CircuitBoard board;
@@ -20,12 +35,33 @@ class CircuitFileSection extends StatelessWidget {
   /// of the loaded circuit in grid units (null if it was empty).
   final void Function(Offset? center) onLoaded;
 
+  /// Which simulator this board belongs to; tagged into saved circuits and
+  /// checked when loading.
+  final String simulator;
+
+  /// Parts that may be loaded (defaults to the analog palette).
+  final List<ComponentDef>? catalogue;
+
   static const _border = Color(0xFF232A35);
   static const _text = Color(0xFFE7ECF2);
+  static const _textDim = Color(0xFF7C8798);
   static const _phosphor = Color(0xFF46F0A0);
 
-  void _toast(BuildContext context, String message) {
-    ScaffoldMessenger.of(context)
+  @override
+  State<CircuitFileSection> createState() => _CircuitFileSectionState();
+}
+
+class _CircuitFileSectionState extends State<CircuitFileSection> {
+  CircuitBoard get board => widget.board;
+
+  /// The remembered source, or null when there is none or the canvas has
+  /// since been cleared.
+  _CircuitSource? get _source =>
+      board.components.isEmpty ? null : _sources[board];
+
+  void _toast(String message, {ScaffoldMessengerState? via}) {
+    if (via == null && !mounted) return;
+    (via ?? ScaffoldMessenger.of(context))
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(content: Text(message)));
   }
@@ -33,139 +69,194 @@ class CircuitFileSection extends StatelessWidget {
   String _fileName() {
     final t = DateTime.now();
     String two(int v) => v.toString().padLeft(2, '0');
-    return 'voltsim_circuit_${t.year}${two(t.month)}${two(t.day)}_'
+    final prefix = widget.simulator == kSimulatorDigital
+        ? 'voltsim_digital'
+        : 'voltsim_circuit';
+    return '${prefix}_${t.year}${two(t.month)}${two(t.day)}_'
         '${two(t.hour)}${two(t.minute)}${two(t.second)}.json';
   }
 
   /// Parses [text] and, if it is a valid circuit, replaces the board.
-  bool _load(BuildContext context, String text) {
+  /// [source] (when given) is remembered for "Save changes".
+  bool _load(String text, {_CircuitSource? source}) {
+    // Loading closes the drawer, which may unmount this widget, so grab the
+    // messenger first.
+    final messenger = ScaffoldMessenger.of(context);
     try {
-      final doc = decodeCircuit(text);
+      final doc = decodeCircuit(
+        text,
+        catalogue: widget.catalogue,
+        simulator: widget.simulator,
+      );
       board.loadCircuit(
         newComponents: doc.components,
         newWires: doc.wires,
         nextId: doc.nextId,
       );
-      onLoaded(doc.center);
+      _sources[board] = source;
+      widget.onLoaded(doc.center);
+      if (mounted) setState(() {});
       _toast(
-        context,
         'Circuit loaded: ${doc.components.length} parts, '
         '${doc.wires.length} wires. Undo restores your previous circuit.',
+        via: messenger,
       );
       return true;
     } on CircuitFormatException catch (e) {
-      _toast(context, "Couldn't load circuit: ${e.message}");
+      _toast("Couldn't load circuit: ${e.message}", via: messenger);
     } catch (_) {
-      _toast(context, "Couldn't load circuit: the data is damaged.");
+      _toast("Couldn't load circuit: the data is damaged.", via: messenger);
     }
     return false;
   }
 
-  Future<void> _saveFile(BuildContext context) async {
+  Future<void> _saveFile() async {
     if (board.components.isEmpty) {
-      _toast(context, 'The canvas is empty — nothing to save.');
+      _toast('The canvas is empty — nothing to save.');
       return;
     }
     try {
       final saved = await saveCircuitFile(
-        encodeCircuit(board),
+        encodeCircuit(board, simulator: widget.simulator),
         fileName: _fileName(),
       );
-      if (context.mounted && saved != null) {
-        _toast(context, 'Saved $saved');
-      }
+      if (mounted && saved != null) _toast('Saved $saved');
     } catch (_) {
-      if (context.mounted) _toast(context, "Couldn't save the file.");
+      if (mounted) _toast("Couldn't save the file.");
     }
   }
 
-  Future<void> _openFile(BuildContext context) async {
+  Future<void> _openFile() async {
     try {
       final text = await pickCircuitFile();
-      if (text == null || !context.mounted) return;
-      _load(context, text);
+      if (text == null || !mounted) return;
+      _load(text);
     } catch (_) {
-      if (context.mounted) _toast(context, "Couldn't read that file.");
+      if (mounted) _toast("Couldn't read that file.");
     }
   }
 
-  Future<void> _copy(BuildContext context) async {
+  Future<void> _copy() async {
     if (board.components.isEmpty) {
-      _toast(context, 'The canvas is empty — nothing to copy.');
+      _toast('The canvas is empty — nothing to copy.');
       return;
     }
-    await Clipboard.setData(ClipboardData(text: encodeCircuit(board)));
-    if (context.mounted) _toast(context, 'Circuit JSON copied to clipboard.');
+    await Clipboard.setData(
+      ClipboardData(text: encodeCircuit(board, simulator: widget.simulator)),
+    );
+    if (mounted) _toast('Circuit JSON copied to clipboard.');
   }
 
-  Future<void> _paste(BuildContext context) async {
+  Future<void> _paste() async {
     final clip = await Clipboard.getData(Clipboard.kTextPlain);
-    if (!context.mounted) return;
+    if (!mounted) return;
     final text = await showDialog<String>(
       context: context,
       builder: (_) => _PasteDialog(initialText: clip?.text ?? ''),
     );
-    if (text == null || !context.mounted) return;
-    _load(context, text);
+    if (text == null || !mounted) return;
+    _load(text);
   }
 
-  Future<void> _saveCloud(BuildContext context) async {
+  /// Save under a (new) name; an existing name is replaced.
+  Future<void> _saveCloud() async {
     final blocked = CloudCircuits.unavailableReason;
     if (blocked != null) {
-      _toast(context, blocked);
+      _toast(blocked);
       return;
     }
     if (board.components.isEmpty) {
-      _toast(context, 'The canvas is empty — nothing to save.');
+      _toast('The canvas is empty — nothing to save.');
       return;
     }
     final name = await showDialog<String>(
       context: context,
-      builder: (_) => const _NameDialog(),
+      builder: (_) => _NameDialog(initialName: _source?.name ?? 'My circuit'),
     );
-    if (name == null || !context.mounted) return;
+    if (name == null || !mounted) return;
     try {
-      final replaced = await CloudCircuits.save(name, board);
-      if (context.mounted) {
+      final result = await CloudCircuits.save(
+        name,
+        board,
+        simulator: widget.simulator,
+      );
+      _sources[board] = _CircuitSource(cloudId: result.id, name: name);
+      if (mounted) {
+        setState(() {});
         _toast(
-          context,
-          replaced
+          result.replaced
               ? 'Updated "$name" in the cloud.'
               : 'Saved "$name" to the cloud.',
         );
       }
     } catch (e) {
-      if (context.mounted) _toast(context, CloudCircuits.describeError(e));
+      if (mounted) _toast(CloudCircuits.describeError(e));
     }
   }
 
-  Future<void> _openCloud(BuildContext context) async {
+  /// Write the current edits back to the circuit that was opened.
+  Future<void> _saveChanges() async {
+    final source = _source;
+    if (source == null) return _saveCloud();
     final blocked = CloudCircuits.unavailableReason;
     if (blocked != null) {
-      _toast(context, blocked);
+      _toast(blocked);
       return;
     }
-    final id = await showDialog<String>(
+    try {
+      final ok = await CloudCircuits.update(
+        source.cloudId,
+        source.name,
+        board,
+        simulator: widget.simulator,
+      );
+      if (!mounted) return;
+      if (ok) {
+        _toast('Saved changes to "${source.name}".');
+      } else {
+        // The original was deleted elsewhere: fall back to a fresh save.
+        _sources[board] = null;
+        setState(() {});
+        _toast('"${source.name}" no longer exists. Save it again.');
+      }
+    } catch (e) {
+      if (mounted) _toast(CloudCircuits.describeError(e));
+    }
+  }
+
+  Future<void> _openCloud() async {
+    final blocked = CloudCircuits.unavailableReason;
+    if (blocked != null) {
+      _toast(blocked);
+      return;
+    }
+    final picked = await showDialog<CloudCircuit>(
       context: context,
       builder: (_) => const _CloudListDialog(),
     );
-    if (id == null || !context.mounted) return;
+    if (picked == null || !mounted) return;
     try {
-      final text = await CloudCircuits.loadJson(id);
-      if (!context.mounted) return;
-      _load(context, text);
+      final text = await CloudCircuits.loadJson(picked.id);
+      if (!mounted) return;
+      _load(
+        text,
+        source: _CircuitSource(cloudId: picked.id, name: picked.name),
+      );
     } catch (e) {
-      if (context.mounted) _toast(context, CloudCircuits.describeError(e));
+      if (mounted) _toast(CloudCircuits.describeError(e));
     }
   }
 
   Widget _button(IconData icon, String label, VoidCallback onPressed) {
     return OutlinedButton.icon(
       onPressed: onPressed,
-      icon: Icon(icon, size: 18, color: _phosphor),
-      label: Text(label, style: const TextStyle(color: _text, fontSize: 13)),
+      icon: Icon(icon, size: 18, color: CircuitFileSection._phosphor),
+      label: Text(
+        label,
+        style: const TextStyle(color: CircuitFileSection._text, fontSize: 13),
+      ),
       style: OutlinedButton.styleFrom(
-        side: const BorderSide(color: _border),
+        side: const BorderSide(color: CircuitFileSection._border),
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       ),
     );
@@ -173,23 +264,45 @@ class CircuitFileSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Wrap(
-      spacing: 8,
-      runSpacing: 8,
+    final source = _source;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _button(Icons.save_alt, 'Save file', () => _saveFile(context)),
-        _button(Icons.folder_open, 'Open file', () => _openFile(context)),
-        _button(Icons.copy, 'Copy JSON', () => _copy(context)),
-        _button(Icons.paste, 'Paste JSON', () => _paste(context)),
-        _button(
-          Icons.cloud_upload_outlined,
-          'Save to cloud',
-          () => _saveCloud(context),
-        ),
-        _button(
-          Icons.cloud_download_outlined,
-          'My cloud circuits',
-          () => _openCloud(context),
+        if (source != null) ...[
+          Text(
+            'Editing "${source.name}"',
+            style: const TextStyle(
+              color: CircuitFileSection._textDim,
+              fontSize: 12,
+            ),
+          ),
+          const SizedBox(height: 6),
+          FilledButton.icon(
+            onPressed: _saveChanges,
+            icon: const Icon(Icons.cloud_done_outlined, size: 18),
+            label: const Text('Save changes'),
+          ),
+          const SizedBox(height: 8),
+        ],
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            _button(Icons.save_alt, 'Save file', _saveFile),
+            _button(Icons.folder_open, 'Open file', _openFile),
+            _button(Icons.copy, 'Copy JSON', _copy),
+            _button(Icons.paste, 'Paste JSON', _paste),
+            _button(
+              Icons.cloud_upload_outlined,
+              source != null ? 'Save as new…' : 'Save to cloud',
+              _saveCloud,
+            ),
+            _button(
+              Icons.cloud_download_outlined,
+              'My cloud circuits',
+              _openCloud,
+            ),
+          ],
         ),
       ],
     );
@@ -255,15 +368,16 @@ class _PasteDialogState extends State<_PasteDialog> {
 }
 
 class _NameDialog extends StatefulWidget {
-  const _NameDialog();
+  const _NameDialog({required this.initialName});
+  final String initialName;
 
   @override
   State<_NameDialog> createState() => _NameDialogState();
 }
 
 class _NameDialogState extends State<_NameDialog> {
-  final TextEditingController _controller = TextEditingController(
-    text: 'My circuit',
+  late final TextEditingController _controller = TextEditingController(
+    text: widget.initialName,
   );
 
   @override
@@ -411,7 +525,7 @@ class _CloudListDialogState extends State<_CloudListDialog> {
                     style: const TextStyle(color: CircuitFileSection._text),
                   ),
                   subtitle: Text(_subtitle(c)),
-                  onTap: () => Navigator.pop(context, c.id),
+                  onTap: () => Navigator.pop(context, c),
                   trailing: IconButton(
                     icon: const Icon(Icons.delete_outline),
                     onPressed: () => _delete(c),

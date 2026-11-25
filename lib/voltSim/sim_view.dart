@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'circuit_model.dart';
 import 'voltSim_Engine/circuit_isolate.dart' show SimulationSnapshot;
+import 'voltSim_Engine/scope_trace.dart' show ScopeTrace;
 
 /// What the shared simulator UI (canvas, wire painter, properties panel,
 /// toolbar) needs from a simulation backend.
@@ -40,6 +41,13 @@ abstract class SimView extends ChangeNotifier {
   double? voltageAcrossComponent(PlacedComponent component);
 
   // ---- optional hooks (analog keeps these defaults) ---------------------
+
+  /// Scope channels to mark with a probe on the canvas (analog only).
+  List<ScopeTrace> get probeTraces => const [];
+
+  /// Message about a part that was just destroyed, or null. Cleared by the
+  /// call.
+  String? takeBlowMessage() => null;
 
   /// Short product name shown in the toolbar.
   String get title => 'VoltSim';

@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'circuit_model.dart';
+import 'component_limits.dart';
 
 /// Creates grid-aligned footprints while preserving the engine's terminal order.
 ComponentDef _part(
@@ -130,7 +131,7 @@ ComponentDef _part(
     size: size,
     pins: pins,
     engineType: engineType,
-    defaultParams: params,
+    defaultParams: {...limitDefaults(engineType), ...params},
   );
 }
 

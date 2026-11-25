@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/scheduler.dart';
 
 import '../circuit_model.dart';
+import '../component_limits.dart';
 import 'netlist_builder.dart'; // your unified netlist file; use its real name
 import 'circuit_isolate.dart';
 import 'scope_trace.dart';
@@ -188,6 +189,7 @@ class SimController extends SimView {
         if (buf.length > _scopeLen) buf.removeAt(0);
       }
       _ingestSamples(e);
+      _checkLimits();
       // Data is stored immediately, but listeners are told at most once per
       // display frame so the UI rebuilds in step with vsync.
       _notifyOnNextFrame();
@@ -532,8 +534,64 @@ class SimController extends SimView {
     notifyListeners();
   }
 
+  // ------------------------------------------------------------------
+  // PART LIMITS (see component_limits.dart)
+  // ------------------------------------------------------------------
+
+  /// Consecutive frames each part has been over its limit; a part is only
+  /// destroyed after a few frames so a one-frame numerical spike cannot
+  /// blow it.
+  final Map<String, int> _overstressFrames = {};
+  static const int _framesToBlow = 3;
+  String? _blowMessage;
+
+  void _checkLimits() {
+    final board = _board;
+    if (board == null) return;
+    String? message;
+    final ids = <String>[];
+    for (final c in board.components.values) {
+      if (!canBlow(c.def.engineType) || isBlown(c)) continue;
+      final reason = overstress(
+        c,
+        current: currentThroughComponent(c),
+        voltage: voltageAcrossComponent(c),
+      );
+      if (reason == null) {
+        _overstressFrames.remove(c.id);
+        continue;
+      }
+      final n = (_overstressFrames[c.id] ?? 0) + 1;
+      if (n >= _framesToBlow) {
+        _overstressFrames.remove(c.id);
+        ids.add(c.id);
+        message = '$reason: part destroyed';
+      } else {
+        _overstressFrames[c.id] = n;
+      }
+    }
+    if (ids.isEmpty) return;
+    _blowMessage = message;
+    // Board edits are picked up by the canvas, which reloads the circuit.
+    for (final id in ids) {
+      board.blowComponent(id);
+    }
+  }
+
+  @override
+  String? takeBlowMessage() {
+    final m = _blowMessage;
+    _blowMessage = null;
+    return m;
+  }
+
+  @override
+  List<ScopeTrace> get probeTraces => traces;
+
   @override
   void reset(CircuitBoard board) {
+    _overstressFrames.clear();
+    board.repairAll(); // a reset also replaces destroyed parts
     stop(); // running = false first, so rebuild won't auto-resume
     // Unlike a switch/topology change, an explicit reset clears stored energy.
     rebuild(board, preserveTransientState: false);

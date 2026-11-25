@@ -107,4 +107,23 @@ void main() {
       throwsA(isA<CircuitFormatException>()),
     );
   });
+
+  test('simulator tag: analog files stay untagged, mismatches are rejected', () {
+    final board = _sampleBoard();
+    expect(circuitToJson(board).containsKey('simulator'), isFalse);
+
+    final digital = encodeCircuit(board, simulator: kSimulatorDigital);
+    expect(
+      () => decodeCircuit(digital),
+      throwsA(isA<CircuitFormatException>()),
+    );
+    expect(
+      decodeCircuit(digital, simulator: kSimulatorDigital).simulator,
+      kSimulatorDigital,
+    );
+    expect(
+      () => decodeCircuit(encodeCircuit(board), simulator: kSimulatorDigital),
+      throwsA(isA<CircuitFormatException>()),
+    );
+  });
 }

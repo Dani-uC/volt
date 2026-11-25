@@ -670,6 +670,51 @@ class CircuitBoard extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Sets a parameter many times in a row (dragging a dial). The undo
+  /// history gets ONE entry per drag: pass [recordUndo] true for the first
+  /// call of a drag only.
+  void setComponentParamLive(
+    String id,
+    String key,
+    double value, {
+    required bool recordUndo,
+  }) {
+    final component = components[id];
+    if (component == null || component.params[key] == value) return;
+    if (recordUndo) _recordBeforeMutation();
+    component.params[key] = value;
+    notifyListeners();
+  }
+
+  /// Marks a part as destroyed (it then behaves as an open circuit).
+  void blowComponent(String id) {
+    final component = components[id];
+    if (component == null || component.params['blown'] == true) return;
+    _recordBeforeMutation();
+    component.params['blown'] = true;
+    notifyListeners();
+  }
+
+  /// Replaces a destroyed part with a fresh one.
+  void repairComponent(String id, {bool recordUndo = true}) {
+    final component = components[id];
+    if (component == null || component.params['blown'] != true) return;
+    if (recordUndo) _recordBeforeMutation();
+    component.params.remove('blown');
+    notifyListeners();
+  }
+
+  /// Replaces every destroyed part (used when the simulation is reset).
+  void repairAll() {
+    final blown = [
+      for (final c in components.values)
+        if (c.params['blown'] == true) c.id,
+    ];
+    for (final id in blown) {
+      repairComponent(id, recordUndo: false);
+    }
+  }
+
   /// Renames a placed component's user-facing label (e.g. "R1").
   void renameComponent(String id, String newLabel) {
     final component = components[id];

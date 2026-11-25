@@ -20,6 +20,7 @@ class CircuitSymbolPainter extends CustomPainter {
     this.rotorPhase = 0.0,
     this.switchClosed = false,
     this.switchPosition = 0,
+    this.wiperPosition = 0.5,
     this.pinLevels,
     this.rotationQuarterTurns = 0,
   });
@@ -39,6 +40,9 @@ class CircuitSymbolPainter extends CustomPainter {
 
   /// Throw selected on SPDT / DPDT switches (0 or 1).
   final int switchPosition;
+
+  /// Potentiometer wiper along its track, 0 (terminal A) .. 1 (terminal B).
+  final double wiperPosition;
 
   /// Logic level of every pin (digital parts only): 0, 1, 2 = unknown,
   /// 3 = floating, -1 = unconnected. Null for analog parts.
@@ -486,11 +490,16 @@ class CircuitSymbolPainter extends CustomPainter {
     line(0, 2, 1.2, 2);
     canvas.drawRect(Rect.fromPoints(p(1.2, 1.5), p(4.8, 2.5)), paint);
     line(4.8, 2, 6, 2);
-    line(3, 0, 3, 1.05);
+    // The wiper terminal stays at (3, 0); the arrow slides along the track
+    // to match the wiper position, joined to the terminal by a dog-leg lead.
+    final wx = 1.5 + wiperPosition.clamp(0.0, 1.0).toDouble() * 3.0;
+    line(3, 0, 3, 0.4);
+    if (wx != 3.0) line(3, 0.4, wx, 0.4);
+    line(wx, 0.4, wx, 1.05);
     final arrow = Path()
-      ..moveTo(p(2.68, 0.72).dx, p(2.68, 0.72).dy)
-      ..lineTo(p(3.0, 1.18).dx, p(3.0, 1.18).dy)
-      ..lineTo(p(3.32, 0.72).dx, p(3.32, 0.72).dy);
+      ..moveTo(p(wx - 0.32, 0.72).dx, p(wx - 0.32, 0.72).dy)
+      ..lineTo(p(wx, 1.18).dx, p(wx, 1.18).dy)
+      ..lineTo(p(wx + 0.32, 0.72).dx, p(wx + 0.32, 0.72).dy);
     canvas.drawPath(arrow, paint);
   }
 
@@ -1152,8 +1161,13 @@ class CircuitSymbolPainter extends CustomPainter {
     canvas.drawPath(path, fill);
   }
 
-  /// IEEE-style BJT in a circle on a 4 x 4 footprint:
+  /// Circle-less BJT on a 4 x 4 footprint:
   /// collector (4,0), base (0,2), emitter (4,4).
+  ///
+  /// A base plate with angled collector / emitter legs that run straight to
+  /// the pin column and then drop vertically to the pins (no horizontal
+  /// bend at the end). The emitter arrow points away from the base for NPN
+  /// and toward it for PNP.
   void _drawBjt(
     Canvas canvas,
     void Function(double, double, double, double) line,
@@ -1162,39 +1176,39 @@ class CircuitSymbolPainter extends CustomPainter {
     Paint fillPaint, {
     required bool pnp,
   }) {
-    final r = math.min(
-      1.6 * (p(1, 0).dx - p(0, 0).dx),
-      1.6 * (p(0, 1).dy - p(0, 0).dy),
-    );
-    canvas.drawCircle(p(2.3, 2), r, paint);
+    const plateX = 2.5;
+    // Base lead and plate.
+    line(0, 2, plateX, 2);
+    line(plateX, 1.25, plateX, 2.75);
 
-    // Base lead and base plate.
-    line(0, 2, 1.45, 2);
-    line(1.45, 1.05, 1.45, 2.95);
+    // Collector: plate -> pin column -> up to the pin.
+    line(plateX, 1.68, 4, 1.08);
+    line(4, 1.08, 4, 0);
 
-    // Collector and emitter.
-    line(1.45, 1.6, 4, 0);
-    line(1.45, 2.4, 4, 4);
+    // Emitter: plate -> pin column -> down to the pin.
+    line(plateX, 2.32, 4, 2.92);
+    line(4, 2.92, 4, 4);
 
-    // Emitter arrow lies on the emitter line: NPN points away from the
-    // base, PNP points toward it.
-    const dx = 2.55, dy = 1.6;
-    final dir = Offset(dx, dy);
+    const dir = Offset(4 - plateX, 0.6);
     if (pnp) {
       _arrowHead(
         canvas,
         p,
         fillPaint,
-        Offset(1.45 + dx * .22, 2.4 + dy * .22),
+        const Offset(plateX + 0.12, 2.32 + 0.048),
         -dir,
+        length: .75,
+        halfWidth: .22,
       );
     } else {
       _arrowHead(
         canvas,
         p,
         fillPaint,
-        Offset(1.45 + dx * .78, 2.4 + dy * .78),
+        const Offset(4, 2.92),
         dir,
+        length: .75,
+        halfWidth: .22,
       );
     }
   }
@@ -1227,12 +1241,11 @@ class CircuitSymbolPainter extends CustomPainter {
     required double drainY,
     required double sourceY,
   }) {
-    line(channelX, drainY, 4.2, drainY);
-    line(4.2, drainY, 4.2, 0);
-    line(4.2, 0, 6, 0);
-    line(channelX, sourceY, 4.2, sourceY);
-    line(4.2, sourceY, 4.2, 4);
-    line(4.2, 4, 6, 4);
+    // Straight across to the pin column, then straight to the pin.
+    line(channelX, drainY, 6, drainY);
+    line(6, drainY, 6, 0);
+    line(channelX, sourceY, 6, sourceY);
+    line(6, sourceY, 6, 4);
   }
 
   /// Insulated-gate FET (enhancement = broken channel, depletion = solid).
@@ -1255,11 +1268,11 @@ class CircuitSymbolPainter extends CustomPainter {
       line(2.4, 2.7, 2.4, 3.3);
     }
     _fetLeads(line, channelX: 2.4, drainY: 1.0, sourceY: 3.0);
-    // Body lead to the source, with the polarity arrow.
-    line(2.4, 2, 4.2, 2);
-    line(4.2, 2, 4.2, 3);
+    // Short body stub carrying the polarity arrow (N: pointing at the
+    // channel, P: pointing away from it).
+    line(2.4, 2, 3.1, 2);
     if (pChannel) {
-      _arrowHead(canvas, p, fillPaint, const Offset(3.55, 2), const Offset(1, 0),
+      _arrowHead(canvas, p, fillPaint, const Offset(3.1, 2), const Offset(1, 0),
           length: .4, halfWidth: .16);
     } else {
       _arrowHead(canvas, p, fillPaint, const Offset(2.4, 2), const Offset(-1, 0),
@@ -1299,13 +1312,11 @@ class CircuitSymbolPainter extends CustomPainter {
     line(0, 2, 1.7, 2);
     line(1.7, .8, 1.7, 3.2); // gate plate
     line(2.3, .8, 2.3, 3.2); // collector-emitter plate
-    line(2.3, 1.1, 4.2, 1.1);
-    line(4.2, 1.1, 4.2, 0);
-    line(4.2, 0, 6, 0);
-    line(2.3, 2.9, 4.2, 2.9);
-    line(4.2, 2.9, 4.2, 4);
-    line(4.2, 4, 6, 4);
-    _arrowHead(canvas, p, fillPaint, const Offset(3.6, 2.9), const Offset(1, 0),
+    line(2.3, 1.1, 6, 1.1);
+    line(6, 1.1, 6, 0);
+    line(2.3, 2.9, 6, 2.9);
+    line(6, 2.9, 6, 4);
+    _arrowHead(canvas, p, fillPaint, const Offset(4.4, 2.9), const Offset(1, 0),
         length: .45, halfWidth: .17);
   }
 
@@ -1319,6 +1330,7 @@ class CircuitSymbolPainter extends CustomPainter {
         oldDelegate.rotorPhase != rotorPhase ||
         oldDelegate.switchClosed != switchClosed ||
         oldDelegate.switchPosition != switchPosition ||
+        oldDelegate.wiperPosition != wiperPosition ||
         oldDelegate.rotationQuarterTurns != rotationQuarterTurns ||
         !_sameLevels(oldDelegate.pinLevels, pinLevels);
   }

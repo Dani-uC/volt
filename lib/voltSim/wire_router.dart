@@ -143,6 +143,22 @@ class WirePainter extends CustomPainter {
     }
   }
 
+  /// Point halfway along the routed path of [wireId], in canvas pixels.
+  Offset? wireMidpoint(String wireId) {
+    final wire = board.wires[wireId];
+    if (wire == null) return null;
+    var path = routeCache?[wireId];
+    if (path == null) {
+      path = _routeWire(wire.fromRef, wire.toRef, _Obstacles.build(board));
+      routeCache?[wireId] = path;
+    }
+    for (final metric in path.computeMetrics()) {
+      final tangent = metric.getTangentForOffset(metric.length / 2);
+      if (tangent != null) return tangent.position;
+    }
+    return null;
+  }
+
   /// Returns the ID of the closest wire near [position].
   /// Uses the actual routed paths, including elbows.
   String? hitTestWire(Offset position, {double tolerance = 12.0}) {
