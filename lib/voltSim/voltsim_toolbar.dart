@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'circuit_model.dart';
 import 'sim_view.dart';
+import 'sound_service.dart';
 
 /// Native mobile app bar for VoltSim, wired to the SimController.
 ///
@@ -42,6 +43,7 @@ class VoltSimToolbar extends StatelessWidget implements PreferredSizeWidget {
 
   void _run(BuildContext context) {
     if (sim.errors.isNotEmpty) {
+      SoundService.instance.play(Sfx.error);
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(SnackBar(content: Text(sim.errors.first)));

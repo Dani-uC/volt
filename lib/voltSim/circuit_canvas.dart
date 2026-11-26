@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'sound_service.dart';
 import 'circuit_symbols.dart';
 import 'circuit_grid.dart';
 import 'circuit_model.dart';
@@ -286,6 +287,7 @@ class CircuitCanvasState extends State<CircuitCanvas> {
 
     final blowMessage = widget.sim.takeBlowMessage();
     if (blowMessage != null && mounted) {
+      SoundService.instance.play(Sfx.blown);
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(
@@ -1677,14 +1679,15 @@ class _Probe {
   final String text;
 }
 
-/// A scope-probe marker: a ring on the probed point, a short lead and a
-/// channel tag ("CH1 V") in that channel's colour.
+/// A drawn test probe: a needle tip on the probed point, a collar, a
+/// tapered grip in the channel's colour, a strain relief and a short cord
+/// that ends in a cut, frayed end. A small "CH1 V" tag sits at the cord end.
 class _ProbePainter extends CustomPainter {
   _ProbePainter(this.probes);
   final List<_Probe> probes;
 
-  // Direction of the tag for each channel, so probes on the same part
-  // do not sit on top of each other.
+  // Direction the probe leans away from its tip, per channel, so probes on
+  // the same part do not sit on top of each other.
   static const List<Offset> _dirs = [
     Offset(1, -1),
     Offset(-1, -1),
@@ -1693,57 +1696,167 @@ class _ProbePainter extends CustomPainter {
     Offset(0, -1.5),
   ];
 
+  static Color _shade(Color c, double f) => Color.fromARGB(
+    (c.a * 255).round(),
+    (c.r * 255 * f).round().clamp(0, 255),
+    (c.g * 255 * f).round().clamp(0, 255),
+    (c.b * 255 * f).round().clamp(0, 255),
+  );
+
   @override
   void paint(Canvas canvas, Size size) {
     for (final p in probes) {
       final dir = _dirs[p.slot % _dirs.length];
       final unit = dir / dir.distance;
       final tip = p.point;
+      final angle = atan2(unit.dy, unit.dx);
 
-      final glow = Paint()
-        ..color = p.color.withValues(alpha: 0.35)
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5);
-      canvas.drawCircle(tip, 9, glow);
-
-      final ring = Paint()
-        ..color = p.color
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 2.2;
-      canvas.drawCircle(tip, 7, ring);
-      canvas.drawCircle(tip, 2.2, Paint()..color = p.color);
-
-      final start = tip + unit * 7;
-      final end = tip + unit * 30;
-      canvas.drawLine(
-        start,
-        end,
+      // Contact glow so the probed point is easy to find.
+      canvas.drawCircle(
+        tip,
+        7,
         Paint()
-          ..color = p.color
-          ..strokeWidth = 2
-          ..strokeCap = StrokeCap.round,
+          ..color = p.color.withValues(alpha: 0.4)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4),
       );
 
+      canvas.save();
+      canvas.translate(tip.dx, tip.dy);
+      canvas.rotate(angle);
+
+      // Needle tip (silver, pointed).
+      final needle = Path()
+        ..moveTo(0, 0)
+        ..lineTo(9, -1.4)
+        ..lineTo(9, 1.4)
+        ..close();
+      canvas.drawPath(needle, Paint()..color = const Color(0xFFD5DBE3));
+
+      // Collar.
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          const Rect.fromLTRB(9, -3.2, 14, 3.2),
+          const Radius.circular(1.5),
+        ),
+        Paint()..color = const Color(0xFF4A5362),
+      );
+
+      // Tapered grip in the channel colour.
+      final grip = Path()
+        ..moveTo(14, -3.4)
+        ..lineTo(36, -5.2)
+        ..quadraticBezierTo(39, -5.2, 39, -3)
+        ..lineTo(39, 3)
+        ..quadraticBezierTo(39, 5.2, 36, 5.2)
+        ..lineTo(14, 3.4)
+        ..close();
+      canvas.drawPath(grip, Paint()..color = p.color);
+      canvas.drawPath(
+        grip,
+        Paint()
+          ..color = _shade(p.color, 0.55)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1,
+      );
+      // Highlight and grip rings.
+      canvas.drawLine(
+        const Offset(17, -2),
+        const Offset(35, -3.3),
+        Paint()
+          ..color = Colors.white.withValues(alpha: 0.45)
+          ..strokeWidth = 1.2
+          ..strokeCap = StrokeCap.round,
+      );
+      for (final x in [26.0, 30.0, 34.0]) {
+        canvas.drawLine(
+          Offset(x, -4.2),
+          Offset(x, 4.2),
+          Paint()
+            ..color = _shade(p.color, 0.6)
+            ..strokeWidth = 0.9,
+        );
+      }
+
+      // Strain relief.
+      final relief = Path()
+        ..moveTo(39, -3)
+        ..lineTo(46, -1.8)
+        ..lineTo(46, 1.8)
+        ..lineTo(39, 3)
+        ..close();
+      canvas.drawPath(relief, Paint()..color = const Color(0xFF2B313B));
+
+      // Short cord: one soft S-bend, then cut off.
+      final cord = Path()
+        ..moveTo(46, 0)
+        ..cubicTo(54, 0, 56, 9, 64, 8)
+        ..cubicTo(68, 7.6, 69, 5, 72, 5.5);
+      canvas.drawPath(
+        cord,
+        Paint()
+          ..color = const Color(0xFF1C2028)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 4
+          ..strokeCap = StrokeCap.butt,
+      );
+      canvas.drawPath(
+        cord,
+        Paint()
+          ..color = _shade(p.color, 0.8)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2.4
+          ..strokeCap = StrokeCap.butt,
+      );
+
+      // The cut end: a flat face with copper strands poking out.
+      canvas.save();
+      canvas.translate(72, 5.5);
+      canvas.rotate(0.12);
+      canvas.drawLine(
+        const Offset(0, -2.4),
+        const Offset(0, 2.4),
+        Paint()
+          ..color = const Color(0xFF1C2028)
+          ..strokeWidth = 1.2,
+      );
+      final strand = Paint()
+        ..color = const Color(0xFFD9904F)
+        ..strokeWidth = 0.9
+        ..strokeCap = StrokeCap.round;
+      canvas.drawLine(const Offset(0, -1.2), const Offset(3.6, -2.4), strand);
+      canvas.drawLine(const Offset(0, 0), const Offset(4.2, 0.2), strand);
+      canvas.drawLine(const Offset(0, 1.2), const Offset(3.4, 2.6), strand);
+      canvas.restore();
+
+      canvas.restore();
+
+      // Channel tag beyond the cut end, always upright.
+      final cs = cos(angle), sn = sin(angle);
+      final end = tip + Offset(72 * cs - 5.5 * sn, 72 * sn + 5.5 * cs);
       final tp = TextPainter(
         text: TextSpan(
           text: p.text,
           style: const TextStyle(
             color: Color(0xFF0B0E13),
-            fontSize: 10,
+            fontSize: 9,
             fontWeight: FontWeight.w800,
             fontFamily: 'monospace',
           ),
         ),
         textDirection: TextDirection.ltr,
       )..layout();
-      const padH = 5.0, padV = 2.0;
+      const padH = 4.0, padV = 1.5;
       final w = tp.width + padH * 2, h = tp.height + padV * 2;
-      final left = dir.dx >= 0 ? end.dx : end.dx - w;
-      final top = dir.dy >= 0 ? end.dy : end.dy - h;
-      final rect = RRect.fromRectAndRadius(
-        Rect.fromLTWH(left, top, w, h),
-        const Radius.circular(5),
+      final anchor = end + unit * 7;
+      final left = dir.dx >= 0 ? anchor.dx : anchor.dx - w;
+      final top = dir.dy >= 0 ? anchor.dy : anchor.dy - h;
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(left, top, w, h),
+          const Radius.circular(4),
+        ),
+        Paint()..color = p.color,
       );
-      canvas.drawRRect(rect, Paint()..color = p.color);
       tp.paint(canvas, Offset(left + padH, top + padV));
     }
   }

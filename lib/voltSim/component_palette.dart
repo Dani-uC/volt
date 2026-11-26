@@ -21,8 +21,12 @@ ComponentDef _part(
     'depletionMosfet',
     'enhancementMosfet',
   }.contains(engineType)) {
-    size = const Size(6, 4);
-    pins = const [Offset(6, 0), Offset(0, 2), Offset(6, 4)];
+    size = const Size(4, 4);
+    pins = const [Offset(4, 0), Offset(0, 2), Offset(4, 4)];
+  } else if (const {'bjt', 'phototransistor'}.contains(engineType)) {
+    // Narrow footprint: collector (3,0), base (0,2), emitter (3,4).
+    size = const Size(3, 4);
+    pins = const [Offset(3, 0), Offset(0, 2), Offset(3, 4)];
   } else if (const {
     'transformer',
     'coupledInductors',

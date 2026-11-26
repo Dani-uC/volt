@@ -6,6 +6,10 @@ import 'circuit_canvas.dart';
 import 'circuit_model.dart';
 import 'parts_drawer.dart';
 import 'settings_drawer.dart';
+import 'circuit_file_section.dart' show rememberCircuitSource;
+import 'circuit_serializer.dart';
+import 'sound_service.dart';
+import '../digitalSim/digital_palette.dart' show kDigitalPalette;
 import 'voltsim_toolbar.dart';
 import 'voltSim_Engine/sim_controller.dart';
 import 'sim_output_panel.dart';
@@ -27,7 +31,17 @@ class VoltSimScreen extends StatefulWidget {
     this.mode = SimulatorMode.analog,
     this.isActive = true,
     this.onSwitchSimulator,
+    this.initialCircuitJson,
+    this.initialCloudId,
+    this.initialCircuitName,
   });
+
+  /// A circuit to load as soon as the screen opens (from the lab screen).
+  final String? initialCircuitJson;
+
+  /// If it came from the cloud: its id and name, so edits can be saved back.
+  final String? initialCloudId;
+  final String? initialCircuitName;
 
   final SimulatorMode mode;
 
@@ -71,9 +85,65 @@ class _VoltSimScreenState extends State<VoltSimScreen> {
   void initState() {
     super.initState();
     // Spin up the engine isolate, then load whatever is on the board.
+    SoundService.instance.ensureLoaded();
+    _lastCount = board.components.length;
+    board.addListener(_soundOnBoardChange);
+    _loadInitialCircuit();
     sim.init().then((_) {
       if (mounted) sim.rebuild(board);
     });
+  }
+
+  int _lastCount = 0;
+
+  /// Click when a part is placed, a different one when a part is removed.
+  void _soundOnBoardChange() {
+    final n = board.components.length;
+    if (n > _lastCount) {
+      SoundService.instance.play(Sfx.add);
+    } else if (n < _lastCount) {
+      SoundService.instance.play(Sfx.remove);
+    }
+    _lastCount = n;
+  }
+
+  void _loadInitialCircuit() {
+    final text = widget.initialCircuitJson;
+    if (text == null) return;
+    final digital = widget.mode == SimulatorMode.digital;
+    try {
+      final doc = decodeCircuit(
+        text,
+        catalogue: digital ? kDigitalPalette : null,
+        simulator: digital ? kSimulatorDigital : kSimulatorAnalog,
+      );
+      SoundService.instance.quietly(
+        () => board.loadCircuit(
+          newComponents: doc.components,
+          newWires: doc.wires,
+          nextId: doc.nextId,
+        ),
+      );
+      _lastCount = board.components.length;
+      final id = widget.initialCloudId;
+      if (id != null) {
+        rememberCircuitSource(board, id, widget.initialCircuitName ?? '');
+      }
+      SoundService.instance.play(Sfx.load);
+      final center = doc.center;
+      if (center != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          _canvasKey.currentState?.centerOnGrid(center);
+        });
+      }
+    } catch (_) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text("Couldn't open that circuit.")),
+        );
+      });
+    }
   }
 
   @override
@@ -84,6 +154,7 @@ class _VoltSimScreenState extends State<VoltSimScreen> {
 
   @override
   void dispose() {
+    board.removeListener(_soundOnBoardChange);
     sim.dispose(); // kills the isolate
     super.dispose();
   }

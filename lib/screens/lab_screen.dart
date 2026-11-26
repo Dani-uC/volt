@@ -1,5 +1,11 @@
+import 'dart:convert';
+
 import 'package:material_ui/material_ui.dart';
+import 'package:volt/voltSim/circuit_cloud.dart';
+import 'package:volt/voltSim/circuit_serializer.dart';
+import 'package:volt/voltSim/local_circuits.dart';
 import 'package:volt/voltSim/simulator_shell.dart';
+import 'package:volt/voltSim/voltsim_screen.dart' show SimulatorMode;
 import '../data/volt_repository.dart';
 import '../theme/app_theme.dart';
 import '../widget/volt_mascot.dart';
@@ -14,9 +20,85 @@ class LabScreen extends StatefulWidget {
 class _LabScreenState extends State<LabScreen> {
   late Future<List<SavedCircuit>> _future = VoltRepository.fetchCircuits();
 
+  late Future<List<LocalCircuit>> _localFuture = LocalCircuits.list();
+
   void _reload() {
     if (!mounted) return;
-    setState(() => _future = VoltRepository.fetchCircuits());
+    setState(() {
+      _future = VoltRepository.fetchCircuits();
+      _localFuture = LocalCircuits.list();
+    });
+  }
+
+  void _toast(String text) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  Future<void> _openInSimulator(
+    String json, {
+    String? cloudId,
+    String? name,
+  }) async {
+    var mode = SimulatorMode.analog;
+    try {
+      final tag = (jsonDecode(json) as Map<String, dynamic>)['simulator'];
+      if (tag == kSimulatorDigital) mode = SimulatorMode.digital;
+    } catch (_) {}
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => SimulatorShell(
+          initialMode: mode,
+          initialCircuitJson: json,
+          initialCloudId: cloudId,
+          initialCircuitName: name,
+        ),
+      ),
+    );
+    _reload();
+  }
+
+  Future<void> _openCloud(SavedCircuit c) async {
+    if (DevSession.active.value) {
+      _toast('Sample circuits are placeholders — sign in to open real ones.');
+      return;
+    }
+    try {
+      final json = await CloudCircuits.loadJson(c.id);
+      if (!mounted) return;
+      await _openInSimulator(json, cloudId: c.id, name: c.name);
+    } catch (e) {
+      _toast(CloudCircuits.describeError(e));
+    }
+  }
+
+  Future<void> _deleteLocal(LocalCircuit c) async {
+    final sure = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Remove "${c.name}"?'),
+        content: const Text(
+          'This only removes it from this list. A file you saved stays where '
+          'you put it.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Remove'),
+          ),
+        ],
+      ),
+    );
+    if (sure != true) return;
+    await LocalCircuits.delete(c.name);
+    _reload();
   }
 
   Future<void> _refresh() async {
@@ -28,6 +110,15 @@ class _LabScreenState extends State<LabScreen> {
       // The saved-circuits section shows the error state.
     }
   }
+
+  Widget _emptyNote() => const Padding(
+    padding: EdgeInsets.symmetric(vertical: 8),
+    child: Text(
+      'No saved circuits yet. Build one in the simulator and save it — '
+      'it will show up here.',
+      style: TextStyle(color: AppColors.textSecondary),
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -50,6 +141,29 @@ class _LabScreenState extends State<LabScreen> {
                   style: Theme.of(context).textTheme.labelSmall,
                 ),
                 const SizedBox(height: 12),
+                FutureBuilder<List<LocalCircuit>>(
+                  future: _localFuture,
+                  builder: (context, snapshot) {
+                    final local = snapshot.data ?? const <LocalCircuit>[];
+                    return Column(
+                      children: [
+                        for (final c in local) ...[
+                          _CircuitTile(
+                            name: c.name,
+                            subtitle:
+                                '${c.componentCount} components · '
+                                '${c.simulator == kSimulatorDigital ? 'digital' : 'analog'}',
+                            icon: Icons.save_alt_rounded,
+                            badge: 'LOCAL',
+                            onTap: () => _openInSimulator(c.json),
+                            onDelete: () => _deleteLocal(c),
+                          ),
+                          const SizedBox(height: 10),
+                        ],
+                      ],
+                    );
+                  },
+                ),
                 FutureBuilder<List<SavedCircuit>>(
                   future: _future,
                   builder: (context, snapshot) {
@@ -74,13 +188,12 @@ class _LabScreenState extends State<LabScreen> {
                     }
                     final circuits = snapshot.data!;
                     if (circuits.isEmpty) {
-                      return const Padding(
-                        padding: EdgeInsets.symmetric(vertical: 8),
-                        child: Text(
-                          'No saved circuits yet. Build one in the simulator '
-                          'and it will show up here.',
-                          style: TextStyle(color: AppColors.textSecondary),
-                        ),
+                      return FutureBuilder<List<LocalCircuit>>(
+                        future: _localFuture,
+                        builder: (context, local) =>
+                            (local.data ?? const []).isNotEmpty
+                            ? const SizedBox.shrink()
+                            : _emptyNote(),
                       );
                     }
                     return Column(
@@ -91,6 +204,8 @@ class _LabScreenState extends State<LabScreen> {
                             subtitle:
                                 '${c.nodeCount} nodes · ${c.componentCount} components',
                             icon: Icons.electrical_services_rounded,
+                            badge: 'CLOUD',
+                            onTap: () => _openCloud(c),
                           ),
                           const SizedBox(height: 10),
                         ],
@@ -185,11 +300,17 @@ class _CircuitTile extends StatelessWidget {
   final String name;
   final String subtitle;
   final IconData icon;
+  final String? badge;
+  final VoidCallback? onTap;
+  final VoidCallback? onDelete;
 
   const _CircuitTile({
     required this.name,
     required this.subtitle,
     required this.icon,
+    this.badge,
+    this.onTap,
+    this.onDelete,
   });
 
   @override
@@ -201,7 +322,7 @@ class _CircuitTile extends StatelessWidget {
         color: Colors.transparent,
         child: InkWell(
           borderRadius: BorderRadius.circular(18),
-          onTap: () {},
+          onTap: onTap,
           child: Container(
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
@@ -230,12 +351,41 @@ class _CircuitTile extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        name,
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w700,
-                          fontSize: 14,
-                        ),
+                      Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              name,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w700,
+                                fontSize: 14,
+                              ),
+                            ),
+                          ),
+                          if (badge != null) ...[
+                            const SizedBox(width: 8),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: AppColors.blue.withValues(alpha: 0.15),
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: Text(
+                                badge!,
+                                style: const TextStyle(
+                                  color: AppColors.blue,
+                                  fontSize: 9,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: 0.6,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
                       ),
                       const SizedBox(height: 3),
                       Text(
@@ -248,10 +398,20 @@ class _CircuitTile extends StatelessWidget {
                     ],
                   ),
                 ),
-                const Icon(
-                  Icons.chevron_right_rounded,
-                  color: AppColors.textMuted,
-                ),
+                if (onDelete != null)
+                  IconButton(
+                    tooltip: 'Remove from list',
+                    icon: const Icon(
+                      Icons.delete_outline,
+                      color: AppColors.textMuted,
+                    ),
+                    onPressed: onDelete,
+                  )
+                else
+                  const Icon(
+                    Icons.chevron_right_rounded,
+                    color: AppColors.textMuted,
+                  ),
               ],
             ),
           ),

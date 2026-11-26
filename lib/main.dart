@@ -1,3 +1,6 @@
+import 'package:flutter/foundation.dart'
+    show kIsWeb, defaultTargetPlatform, TargetPlatform;
+import 'package:google_sign_in/google_sign_in.dart';
 import 'package:material_ui/material_ui.dart';
 import 'data/volt_repository.dart';
 import 'screens/auth_gate.dart';
@@ -13,12 +16,24 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 const _supabaseUrl = 'https://pubcsgtmyaechclyybxw.supabase.co';
 const _supabaseAnonKey = 'sb_publishable_wjuZBiHtjNl57wstC6yzNA_jYE3vToA';
 
+// Google OAuth Web Client ID used by native Android sign-in.
+const googleWebClientId =
+    '348244252450-07j6nlcrvrg4s4os7puq3ctfjts682i4.apps.googleusercontent.com';
+
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
+  // Initialize native Google Sign-In once on Android.
+  if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+    await GoogleSignIn.instance.initialize(serverClientId: googleWebClientId);
+  }
+
   // The Supabase session is persisted on the device and restored here, so a
   // user stays logged in across launches until they log out themselves.
-  await Supabase.initialize(url: _supabaseUrl, anonKey: _supabaseAnonKey);
+  await Supabase.initialize(
+  url: _supabaseUrl,
+  publishableKey: _supabaseAnonKey,
+);
   // Same for the offline dev session.
   await DevSession.restore();
   final onboardingSeen = await hasSeenOnboarding();
@@ -58,9 +73,7 @@ class _VoltAppState extends State<VoltApp> {
       darkTheme: AppTheme.dark,
       themeMode: ThemeMode.dark,
       locale: localeController.locale,
-      localizationsDelegates: const [
-        AppLocalizations.delegate,
-      ],
+      localizationsDelegates: const [AppLocalizations.delegate],
       supportedLocales: AppLocalizations.supportedLocales,
       home: AuthGate(onboardingSeen: widget.onboardingSeen),
     );

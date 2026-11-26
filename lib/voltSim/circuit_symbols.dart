@@ -209,7 +209,7 @@ class CircuitSymbolPainter extends CustomPainter {
         break;
       case 'Phototransistor':
         _drawBjt(canvas, line, p, paint, fillPaint, pnp: false);
-        _drawLightArrows(canvas, p, paint, incoming: true, at: const Offset(0.1, 0.0));
+        _drawLightArrows(canvas, p, paint, incoming: true, at: const Offset(0.05, 0.0));
         break;
 
       case 'PNP BJT':
@@ -1162,7 +1162,7 @@ class CircuitSymbolPainter extends CustomPainter {
   }
 
   /// Circle-less BJT on a 4 x 4 footprint:
-  /// collector (4,0), base (0,2), emitter (4,4).
+  /// collector (3,0), base (0,2), emitter (3,4).
   ///
   /// A base plate with angled collector / emitter legs that run straight to
   /// the pin column and then drop vertically to the pins (no horizontal
@@ -1176,20 +1176,21 @@ class CircuitSymbolPainter extends CustomPainter {
     Paint fillPaint, {
     required bool pnp,
   }) {
-    const plateX = 2.5;
+    const plateX = 1.7;
+    const colX = 3.0;
     // Base lead and plate.
     line(0, 2, plateX, 2);
     line(plateX, 1.25, plateX, 2.75);
 
     // Collector: plate -> pin column -> up to the pin.
-    line(plateX, 1.68, 4, 1.08);
-    line(4, 1.08, 4, 0);
+    line(plateX, 1.68, colX, 1.08);
+    line(colX, 1.08, colX, 0);
 
     // Emitter: plate -> pin column -> down to the pin.
-    line(plateX, 2.32, 4, 2.92);
-    line(4, 2.92, 4, 4);
+    line(plateX, 2.32, colX, 2.92);
+    line(colX, 2.92, colX, 4);
 
-    const dir = Offset(4 - plateX, 0.6);
+    const dir = Offset(colX - plateX, 0.6);
     if (pnp) {
       _arrowHead(
         canvas,
@@ -1205,7 +1206,7 @@ class CircuitSymbolPainter extends CustomPainter {
         canvas,
         p,
         fillPaint,
-        const Offset(4, 2.92),
+        const Offset(colX, 2.92),
         dir,
         length: .75,
         halfWidth: .22,
@@ -1233,8 +1234,8 @@ class CircuitSymbolPainter extends CustomPainter {
     line(.78, 3, 1.08, 3);
   }
 
-  /// Common FET leads on a 6 x 4 footprint: gate (0,2), drain (6,0),
-  /// source (6,4).
+  /// Common FET leads on a 4 x 4 footprint: gate (0,2), drain (4,0),
+  /// source (4,4).
   void _fetLeads(
     void Function(double, double, double, double) line, {
     required double channelX,
@@ -1242,10 +1243,10 @@ class CircuitSymbolPainter extends CustomPainter {
     required double sourceY,
   }) {
     // Straight across to the pin column, then straight to the pin.
-    line(channelX, drainY, 6, drainY);
-    line(6, drainY, 6, 0);
-    line(channelX, sourceY, 6, sourceY);
-    line(6, sourceY, 6, 4);
+    line(channelX, drainY, 4, drainY);
+    line(4, drainY, 4, 0);
+    line(channelX, sourceY, 4, sourceY);
+    line(4, sourceY, 4, 4);
   }
 
   /// Insulated-gate FET (enhancement = broken channel, depletion = solid).
@@ -1312,11 +1313,11 @@ class CircuitSymbolPainter extends CustomPainter {
     line(0, 2, 1.7, 2);
     line(1.7, .8, 1.7, 3.2); // gate plate
     line(2.3, .8, 2.3, 3.2); // collector-emitter plate
-    line(2.3, 1.1, 6, 1.1);
-    line(6, 1.1, 6, 0);
-    line(2.3, 2.9, 6, 2.9);
-    line(6, 2.9, 6, 4);
-    _arrowHead(canvas, p, fillPaint, const Offset(4.4, 2.9), const Offset(1, 0),
+    line(2.3, 1.1, 4, 1.1);
+    line(4, 1.1, 4, 0);
+    line(2.3, 2.9, 4, 2.9);
+    line(4, 2.9, 4, 4);
+    _arrowHead(canvas, p, fillPaint, const Offset(3.4, 2.9), const Offset(1, 0),
         length: .45, halfWidth: .17);
   }
 

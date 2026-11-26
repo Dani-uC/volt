@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:async';
 import 'package:flutter/scheduler.dart';
 
@@ -92,8 +93,38 @@ class SimController extends SimView {
   double _loadedDt = 0.0;
 
   /// Integration step actually in force for the next load.
-  double get effectiveDt =>
-      autoTimeStep ? autoTimeStepFor(timeScale) : manualTimeStep;
+  double get effectiveDt {
+    if (!autoTimeStep) return manualTimeStep;
+    final byRate = autoTimeStepFor(timeScale);
+    final hz = _highestSourceHz();
+    if (hz <= 0) return byRate;
+    // Fidelity first: a fast source needs enough steps per period (about
+    // 40) or the wave is drawn wrongly, even if that slows the simulation.
+    return math.min(byRate, stepForFrequency(hz));
+  }
+
+  /// Largest ladder step that gives at least [stepsPerPeriod] steps per
+  /// period of a [hz] signal (never below the smallest step).
+  static double stepForFrequency(double hz, {double stepsPerPeriod = 40}) {
+    final wanted = 1.0 / (hz * stepsPerPeriod);
+    var best = timeStepLadder.first;
+    for (final step in timeStepLadder) {
+      if (step <= wanted * (1 + 1e-9)) best = step;
+    }
+    return best;
+  }
+
+  /// Highest source frequency (Hz) on the board, or 0 when there is none.
+  double _highestSourceHz() {
+    final board = _board;
+    if (board == null) return 0.0;
+    var best = 0.0;
+    for (final c in board.components.values) {
+      final f = c.params['frequencyHz'];
+      if (f is num && f.isFinite && f > best) best = f.toDouble();
+    }
+    return best;
+  }
 
   /// Backwards-compatible alias.
   double get dt => effectiveDt;

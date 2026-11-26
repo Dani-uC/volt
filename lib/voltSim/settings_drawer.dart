@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'circuit_file_section.dart';
 import 'circuit_model.dart';
 import 'circuit_serializer.dart' show kSimulatorDigital;
+import 'sound_service.dart';
 import '../digitalSim/digital_palette.dart' show kDigitalPalette;
 import 'voltSim_Engine/scope_trace.dart';
 import 'voltSim_Engine/sim_controller.dart';
@@ -96,6 +97,8 @@ class SettingsDrawer extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 20),
+        const _SoundSwitch(),
+        const SizedBox(height: 12),
         _SectionLabel('Circuit file'),
         CircuitFileSection(
           board: board,
@@ -128,6 +131,8 @@ class SettingsDrawer extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 20),
+        const _SoundSwitch(),
+        const SizedBox(height: 12),
         _SectionLabel('Circuit file'),
         CircuitFileSection(board: board, onLoaded: onCircuitLoaded),
         const SizedBox(height: 20),
@@ -300,6 +305,35 @@ class _SectionLabel extends StatelessWidget {
           letterSpacing: 0.8,
           color: SettingsDrawer._textDim,
         ),
+      ),
+    );
+  }
+}
+
+
+/// "Sound effects" on/off row.
+class _SoundSwitch extends StatelessWidget {
+  const _SoundSwitch();
+
+  @override
+  Widget build(BuildContext context) {
+    final sound = SoundService.instance;
+    sound.ensureLoaded();
+    return ValueListenableBuilder<bool>(
+      valueListenable: sound.enabled,
+      builder: (context, on, _) => SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        dense: true,
+        title: const Text(
+          'Sound effects',
+          style: TextStyle(color: SettingsDrawer._text, fontSize: 14),
+        ),
+        secondary: Icon(
+          on ? Icons.volume_up_rounded : Icons.volume_off_rounded,
+          color: SettingsDrawer._phosphor,
+        ),
+        value: on,
+        onChanged: sound.setEnabled,
       ),
     );
   }

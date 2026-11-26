@@ -5,6 +5,8 @@ import 'circuit_cloud.dart';
 import 'circuit_file_io.dart';
 import 'circuit_model.dart';
 import 'circuit_serializer.dart';
+import 'local_circuits.dart';
+import 'sound_service.dart';
 
 /// Where the circuit currently on a board was opened from / last saved to,
 /// so "Save changes" can write back to it. Kept per board (not in the
@@ -16,6 +18,12 @@ class _CircuitSource {
 }
 
 final Expando<_CircuitSource> _sources = Expando<_CircuitSource>('source');
+
+/// Remember that [board]'s circuit came from the cloud circuit [cloudId], so
+/// "Save changes" writes back to it (used when the lab screen opens one).
+void rememberCircuitSource(CircuitBoard board, String cloudId, String name) {
+  _sources[board] = _CircuitSource(cloudId: cloudId, name: name);
+}
 
 /// Save / open the circuit as a JSON file, or copy / paste it as JSON text,
 /// or keep it in the cloud. A circuit opened from (or saved to) the cloud is
@@ -88,11 +96,14 @@ class _CircuitFileSectionState extends State<CircuitFileSection> {
         catalogue: widget.catalogue,
         simulator: widget.simulator,
       );
-      board.loadCircuit(
-        newComponents: doc.components,
-        newWires: doc.wires,
-        nextId: doc.nextId,
+      SoundService.instance.quietly(
+        () => board.loadCircuit(
+          newComponents: doc.components,
+          newWires: doc.wires,
+          nextId: doc.nextId,
+        ),
       );
+      SoundService.instance.play(Sfx.load);
       _sources[board] = source;
       widget.onLoaded(doc.center);
       if (mounted) setState(() {});
@@ -116,11 +127,19 @@ class _CircuitFileSectionState extends State<CircuitFileSection> {
       return;
     }
     try {
-      final saved = await saveCircuitFile(
-        encodeCircuit(board, simulator: widget.simulator),
-        fileName: _fileName(),
-      );
-      if (mounted && saved != null) _toast('Saved $saved');
+      final json = encodeCircuit(board, simulator: widget.simulator);
+      final saved = await saveCircuitFile(json, fileName: _fileName());
+      if (saved != null) {
+        SoundService.instance.play(Sfx.save);
+        // Keep a copy on the device so the lab screen can list it.
+        await LocalCircuits.save(
+          name: saved.replaceAll(RegExp(r'\.json$'), ''),
+          json: json,
+          simulator: widget.simulator,
+          componentCount: board.components.length,
+        );
+      }
+      if (mounted && saved != null) _toast('Saved $saved (also listed in the lab)');
     } catch (_) {
       if (mounted) _toast("Couldn't save the file.");
     }
@@ -181,6 +200,7 @@ class _CircuitFileSectionState extends State<CircuitFileSection> {
         simulator: widget.simulator,
       );
       _sources[board] = _CircuitSource(cloudId: result.id, name: name);
+      SoundService.instance.play(Sfx.save);
       if (mounted) {
         setState(() {});
         _toast(
@@ -210,6 +230,7 @@ class _CircuitFileSectionState extends State<CircuitFileSection> {
         board,
         simulator: widget.simulator,
       );
+      if (ok) SoundService.instance.play(Sfx.save);
       if (!mounted) return;
       if (ok) {
         _toast('Saved changes to "${source.name}".');

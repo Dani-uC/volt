@@ -136,5 +136,12 @@ void main() {
       expect(SimController.autoTimeStepFor(10.0), 5e-4);
       expect(SimController.autoTimeStepFor(100.0), 1e-3);
     });
+
+    test('a fast source gets at least 40 steps per period', () {
+      expect(SimController.stepForFrequency(50), 5e-4);
+      expect(SimController.stepForFrequency(1000), 2e-5);
+      expect(SimController.stepForFrequency(10000), 2e-6);
+      expect(SimController.stepForFrequency(1e6), 1e-6); // floor
+    });
   });
 }

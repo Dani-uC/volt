@@ -10,9 +10,20 @@ import 'voltsim_screen.dart';
 /// screen is only built the first time it is needed, and a running
 /// simulation is paused when you switch away from it.
 class SimulatorShell extends StatefulWidget {
-  const SimulatorShell({super.key, this.initialMode = SimulatorMode.analog});
+  const SimulatorShell({
+    super.key,
+    this.initialMode = SimulatorMode.analog,
+    this.initialCircuitJson,
+    this.initialCloudId,
+    this.initialCircuitName,
+  });
 
   final SimulatorMode initialMode;
+
+  /// Circuit to open straight away (in [initialMode]'s simulator).
+  final String? initialCircuitJson;
+  final String? initialCloudId;
+  final String? initialCircuitName;
 
   @override
   State<SimulatorShell> createState() => _SimulatorShellState();
@@ -57,6 +68,13 @@ class _SimulatorShellState extends State<SimulatorShell> {
       mode: mode,
       isActive: _mode == mode,
       onSwitchSimulator: _switch,
+      initialCircuitJson: mode == widget.initialMode
+          ? widget.initialCircuitJson
+          : null,
+      initialCloudId: mode == widget.initialMode ? widget.initialCloudId : null,
+      initialCircuitName: mode == widget.initialMode
+          ? widget.initialCircuitName
+          : null,
     );
   }
 
