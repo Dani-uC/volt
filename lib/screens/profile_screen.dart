@@ -1,28 +1,25 @@
 import 'package:material_ui/material_ui.dart';
 import '../data/volt_repository.dart';
-import '../l10n/app_localizations.dart';
-import '../localization/locale_controller.dart';
 import '../theme/app_theme.dart';
+import '../admin/admin_lessons_screen.dart';
+import '../admin/admin_panel_screen.dart';
+import '../community/community_repository.dart';
+import '../community/instructor_application_screen.dart';
+import '../badges/badge_grid.dart';
+import '../badges/badge_progress.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show SignOutScope;
 
 class _ProfileData {
   final Profile? profile;
   final List<BadgeItem> badges;
   final int circuitCount;
-  const _ProfileData(this.profile, this.badges, this.circuitCount);
-}
-
-IconData _badgeIcon(String key) {
-  switch (key) {
-    case 'bolt':
-      return Icons.bolt_rounded;
-    case 'whatshot':
-      return Icons.whatshot_rounded;
-    case 'memory':
-      return Icons.memory_rounded;
-    default:
-      return Icons.star_rounded;
-  }
+  final int lessonsCompleted;
+  const _ProfileData(
+    this.profile,
+    this.badges,
+    this.circuitCount,
+    this.lessonsCompleted,
+  );
 }
 
 String _formatNumber(int n) {
@@ -49,7 +46,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final profileF = VoltRepository.fetchOwnProfile();
     final badgesF = VoltRepository.fetchBadges();
     final countF = VoltRepository.fetchCircuitCount();
-    return _ProfileData(await profileF, await badgesF, await countF);
+    final doneF = VoltRepository.fetchCompletedLessonIds();
+    return _ProfileData(
+      await profileF,
+      await badgesF,
+      await countF,
+      (await doneF).length,
+    );
   }
 
   void _retry() => setState(() => _future = _load());
@@ -67,12 +70,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
             // Always visible, so Settings (and Log out) work even if loading fails.
             SliverAppBar(
               pinned: true,
-              title: const Text('Profile'),
+              title: Text('Profile'),
               actions: [
                 Padding(
                   padding: const EdgeInsets.only(right: 12),
                   child: IconButton(
-                    tooltip: AppLocalizations.of(context).settingsTooltip,
+                    tooltip: 'Settings',
                     icon: const Icon(Icons.settings_outlined),
                     onPressed: () {
                       Navigator.of(context).push(
@@ -96,7 +99,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       const SizedBox(height: 12),
                       OutlinedButton(
                         onPressed: _retry,
-                        child: const Text('Retry'),
+                        child: Text('Retry'),
                       ),
                     ],
                   ),
@@ -172,33 +175,79 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     Text('BADGES',
                         style: Theme.of(context).textTheme.labelSmall),
                     const SizedBox(height: 12),
-                    LayoutBuilder(
-                      builder: (context, constraints) {
-                        // Three badges per row, same spacing as before.
-                        final w = (constraints.maxWidth - 20) / 3;
-                        return Wrap(
-                          spacing: 10,
-                          runSpacing: 10,
-                          children: [
-                            for (final b in data.badges)
-                              SizedBox(
-                                width: w,
-                                child: _Badge(
-                                  icon: _badgeIcon(b.iconKey),
-                                  label: b.label,
-                                  earned: b.earned,
-                                ),
-                              ),
-                          ],
-                        );
-                      },
+                    BadgeGrid(
+                      stats: BadgeStats(
+                        lessonsCompleted: data.lessonsCompleted,
+                        streak: data.profile?.streak ?? 0,
+                        circuitsSaved: data.circuitCount,
+                      ),
+                      earnedIds: earnedBadgeIds(
+                        BadgeStats(
+                          lessonsCompleted: data.lessonsCompleted,
+                          streak: data.profile?.streak ?? 0,
+                          circuitsSaved: data.circuitCount,
+                        ),
+                        [for (final b in data.badges) if (b.earned) b.key],
+                      ),
                     ),
+                    const _AdminEntry(),
+                    const _OwnerPanelEntry(),
                   ]),
                 ),
               ),
           ],
         );
       },
+    );
+  }
+}
+
+/// "Admin · Lessons" tile. Only rendered for the account whose profile has
+/// is_admin = true (see supabase/lessons_admin.sql); everyone else sees
+/// nothing, and the database refuses their writes regardless.
+class _AdminEntry extends StatelessWidget {
+  const _AdminEntry();
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<bool>(
+      future: VoltRepository.isAdmin(),
+      builder: (context, snapshot) {
+        if (snapshot.data != true) return const SizedBox.shrink();
+        return Padding(
+          padding: const EdgeInsets.only(top: 28),
+          child: _SettingsTile(
+            icon: Icons.admin_panel_settings_outlined,
+            label: 'Admin · Lessons',
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => const AdminLessonsScreen(),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// "Admin Panel" (instructor applications + reports). Rendered only when the
+/// signed-in email is the owner's; the database enforces the same rule.
+class _OwnerPanelEntry extends StatelessWidget {
+  const _OwnerPanelEntry();
+
+  @override
+  Widget build(BuildContext context) {
+    if (!CommunityRepository.isOwner) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 14),
+      child: _SettingsTile(
+        icon: Icons.shield_outlined,
+        label: 'Admin Panel',
+        onTap: () => Navigator.of(context).push(
+          MaterialPageRoute<void>(builder: (_) => const AdminPanelScreen()),
+        ),
+      ),
     );
   }
 }
@@ -239,44 +288,6 @@ class _StatChip extends StatelessWidget {
   }
 }
 
-class _Badge extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final bool earned;
-
-  const _Badge({
-    required this.icon,
-    required this.label,
-    required this.earned,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(vertical: 16),
-      decoration: BoxDecoration(color: earned ? AppColors.surfaceElevated : AppColors.surface, borderRadius: BorderRadius.circular(18), border: Border(bottom: BorderSide(color: earned ? AppColors.accent : AppColors.border, width: 3))),
-      child: Column(
-        children: [
-          Icon(icon,
-              size: 26,
-              color: earned ? AppColors.accent : AppColors.textMuted),
-          const SizedBox(height: 8),
-          Text(
-            label,
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w700,
-              color: earned ? AppColors.textPrimary : AppColors.textMuted,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
 
@@ -284,32 +295,43 @@ class SettingsScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: Text(AppLocalizations.of(context).settings),
+        title: Text('Settings'),
       ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
         children: [
-          _SettingsGroupTitle(AppLocalizations.of(context).preferences),
+          _SettingsGroupTitle('PREFERENCES'),
           SizedBox(height: 10),
           _SettingsTile(
             icon: Icons.notifications_none_rounded,
-            label: AppLocalizations.of(context).notifications,
+            label: 'Notifications',
           ),
           _SettingsTile(
             icon: Icons.bar_chart_rounded,
-            label: AppLocalizations.of(context).progressStats,
+            label: 'Progress stats',
           ),
           _SettingsTile(
             icon: Icons.download_outlined,
-            label: AppLocalizations.of(context).offlineLessons,
+            label: 'Offline lessons',
           ),
-          const _LanguageTile(),
           const SizedBox(height: 22),
-          _SettingsGroupTitle(AppLocalizations.of(context).app),
+          const _SettingsGroupTitle('COMMUNITY'),
+          const SizedBox(height: 10),
+          _SettingsTile(
+            icon: Icons.verified_outlined,
+            label: 'Apply to Become a Verified Instructor',
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => const InstructorApplicationScreen(),
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          _SettingsGroupTitle('APP'),
           SizedBox(height: 10),
           _SettingsTile(
             icon: Icons.info_outline_rounded,
-            label: AppLocalizations.of(context).aboutVolt,
+            label: 'About Volt',
           ),
           const SizedBox(height: 22),
           _SettingsTile(
@@ -323,122 +345,6 @@ class SettingsScreen extends StatelessWidget {
   }
 }
 
-
-class _LanguageTile extends StatelessWidget {
-  const _LanguageTile();
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context);
-    final isFrench = Localizations.localeOf(context).languageCode == 'fr';
-
-    return Container(
-      margin: const EdgeInsets.only(bottom: 10),
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.circular(16),
-        border: const Border(
-          bottom: BorderSide(color: AppColors.border, width: 2),
-        ),
-      ),
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(16),
-          onTap: () {
-            showModalBottomSheet<void>(
-              context: context,
-              showDragHandle: true,
-              backgroundColor: AppColors.surfaceElevated,
-              builder: (sheetContext) {
-                return SafeArea(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
-                        child: Text(
-                          l10n.language,
-                          style: Theme.of(context).textTheme.titleLarge,
-                        ),
-                      ),
-                      ListTile(
-                        leading: Icon(
-                          isFrench
-                              ? Icons.radio_button_off
-                              : Icons.radio_button_checked,
-                          color: isFrench
-                              ? AppColors.textMuted
-                              : AppColors.accent,
-                        ),
-                        title: Text(l10n.english),
-                        onTap: () {
-                          localeController.setLocale(const Locale('en'));
-                          Navigator.pop(sheetContext);
-                        },
-                      ),
-                      ListTile(
-                        leading: Icon(
-                          isFrench
-                              ? Icons.radio_button_checked
-                              : Icons.radio_button_off,
-                          color: isFrench
-                              ? AppColors.accent
-                              : AppColors.textMuted,
-                        ),
-                        title: Text(l10n.french),
-                        onTap: () {
-                          localeController.setLocale(const Locale('fr'));
-                          Navigator.pop(sheetContext);
-                        },
-                      ),
-                      const SizedBox(height: 10),
-                    ],
-                  ),
-                );
-              },
-            );
-          },
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-            child: Row(
-              children: [
-                const Icon(
-                  Icons.language_rounded,
-                  size: 20,
-                  color: AppColors.textSecondary,
-                ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Text(
-                    l10n.language,
-                    style: const TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-                Text(
-                  isFrench ? l10n.french : l10n.english,
-                  style: const TextStyle(
-                    color: AppColors.textMuted,
-                    fontSize: 12,
-                  ),
-                ),
-                const SizedBox(width: 5),
-                const Icon(
-                  Icons.chevron_right_rounded,
-                  size: 20,
-                  color: AppColors.textMuted,
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
 
 class _SettingsGroupTitle extends StatelessWidget {
   final String title;

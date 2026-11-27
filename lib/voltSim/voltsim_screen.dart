@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:google_nav_bar/google_nav_bar.dart';
 import 'package:flutter/services.dart';
@@ -13,6 +15,7 @@ import '../digitalSim/digital_palette.dart' show kDigitalPalette;
 import 'voltsim_toolbar.dart';
 import 'voltSim_Engine/sim_controller.dart';
 import 'sim_output_panel.dart';
+import 'floating_speed_slider.dart';
 import 'sim_view.dart';
 import '../digitalSim/digital_palette.dart' show kDigitalCategories;
 import '../digitalSim/digital_sim_controller.dart';
@@ -34,7 +37,28 @@ class VoltSimScreen extends StatefulWidget {
     this.initialCircuitJson,
     this.initialCloudId,
     this.initialCircuitName,
+    this.initialCircuit,
+    this.lessonTitle,
+    this.lessonHint,
+    this.onSaveToLesson,
+    this.autoRun = false,
   });
+
+  /// Circuit as a JSON map (see [circuitToJson]) to open instead of an empty
+  /// board. Used when a lesson window is expanded to full VoltSim.
+  final Map<String, dynamic>? initialCircuit;
+
+  /// When set, a "Lesson · title" pill is shown over the canvas that returns
+  /// to the lesson.
+  final String? lessonTitle;
+  final String? lessonHint;
+
+  /// Author mode (admin): shows a "Save to lesson" button. It is called with
+  /// the current circuit as JSON.
+  final void Function(Map<String, dynamic> circuit)? onSaveToLesson;
+
+  /// Start the simulation as soon as the circuit has loaded.
+  final bool autoRun;
 
   /// A circuit to load as soon as the screen opens (from the lab screen).
   final String? initialCircuitJson;
@@ -89,12 +113,25 @@ class _VoltSimScreenState extends State<VoltSimScreen> {
     _lastCount = board.components.length;
     board.addListener(_soundOnBoardChange);
     _loadInitialCircuit();
+    if (widget.autoRun) sim.addListener(_autoStartWhenReady);
     sim.init().then((_) {
       if (mounted) sim.rebuild(board);
     });
   }
 
   int _lastCount = 0;
+
+  bool _autoStarted = false;
+
+  /// Lessons open VoltSim already running (analog engine only).
+  void _autoStartWhenReady() {
+    final s = sim;
+    if (_autoStarted || s is! SimController) return;
+    if (!s.circuitLoaded || s.running) return;
+    _autoStarted = true;
+    s.removeListener(_autoStartWhenReady);
+    s.start();
+  }
 
   /// Click when a part is placed, a different one when a part is removed.
   void _soundOnBoardChange() {
@@ -108,7 +145,11 @@ class _VoltSimScreenState extends State<VoltSimScreen> {
   }
 
   void _loadInitialCircuit() {
-    final text = widget.initialCircuitJson;
+    final text =
+        widget.initialCircuitJson ??
+        (widget.initialCircuit == null
+            ? null
+            : jsonEncode(widget.initialCircuit));
     if (text == null) return;
     final digital = widget.mode == SimulatorMode.digital;
     try {
@@ -339,6 +380,8 @@ class _VoltSimScreenState extends State<VoltSimScreen> {
                     onInspect: _inspectOnScope,
                   ),
                 ),
+                if (s is SimController)
+                  Positioned.fill(child: FloatingSpeedSlider(sim: s)),
                 // Analog: floating monitor. It positions itself (draggable)
                 // inside the full-size area; empty space stays click-through.
                 if (s is SimController)
@@ -352,6 +395,57 @@ class _VoltSimScreenState extends State<VoltSimScreen> {
                         .clamp(220.0, 440.0)
                         .toDouble(),
                     child: LogicAnalyzerPanel(sim: s),
+                  ),
+
+                // Lesson context pill (when opened from a lesson window).
+                if (widget.lessonTitle != null)
+                  Positioned(
+                    left: 12,
+                    top: 10,
+                    child: Material(
+                      color: const Color(0xFF35D6B0),
+                      borderRadius: BorderRadius.circular(18),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(18),
+                        onTap: () => Navigator.of(context).maybePop(),
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(8, 7, 14, 7),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(
+                                Icons.chevron_left_rounded,
+                                size: 20,
+                                color: Color(0xFF04201A),
+                              ),
+                              Text(
+                                'Lesson · ${widget.lessonTitle}',
+                                style: const TextStyle(
+                                  color: Color(0xFF04201A),
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 13,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+
+                // Author mode: save the board back into the lesson step.
+                if (widget.onSaveToLesson != null)
+                  Positioned(
+                    right: 12,
+                    top: 10,
+                    child: FilledButton.icon(
+                      onPressed: () {
+                        widget.onSaveToLesson!(circuitToJson(board));
+                        Navigator.of(context).maybePop();
+                      },
+                      icon: const Icon(Icons.check_rounded, size: 18),
+                      label: const Text('Save to lesson'),
+                    ),
                   ),
 
                 // ----------------------------------------------

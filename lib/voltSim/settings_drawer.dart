@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'circuit_file_section.dart';
 import 'circuit_model.dart';
 import 'circuit_serializer.dart' show kSimulatorDigital;
+import 'sim_display_options.dart';
 import 'sound_service.dart';
 import '../digitalSim/digital_palette.dart' show kDigitalPalette;
 import 'voltSim_Engine/scope_trace.dart';
@@ -135,6 +136,9 @@ class SettingsDrawer extends StatelessWidget {
         const SizedBox(height: 12),
         _SectionLabel('Circuit file'),
         CircuitFileSection(board: board, onLoaded: onCircuitLoaded),
+        const SizedBox(height: 20),
+        _SectionLabel('Canvas display'),
+        const _DisplayOptionSwitches(),
         const SizedBox(height: 20),
         _SectionLabel('Simulation speed'),
         Row(
@@ -334,6 +338,71 @@ class _SoundSwitch extends StatelessWidget {
         ),
         value: on,
         onChanged: sound.setEnabled,
+      ),
+    );
+  }
+}
+
+
+/// On/off rows for the optional canvas overlays and the floating slider.
+class _DisplayOptionSwitches extends StatelessWidget {
+  const _DisplayOptionSwitches();
+
+  Widget _row(
+    String title,
+    String subtitle,
+    bool value,
+    ValueChanged<bool> onChanged,
+  ) {
+    return SwitchListTile(
+      contentPadding: EdgeInsets.zero,
+      dense: true,
+      activeThumbColor: SettingsDrawer._phosphor,
+      title: Text(
+        title,
+        style: const TextStyle(color: SettingsDrawer._text, fontSize: 14),
+      ),
+      subtitle: Text(
+        subtitle,
+        style: const TextStyle(color: SettingsDrawer._textDim, fontSize: 11),
+      ),
+      value: value,
+      onChanged: onChanged,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final o = SimDisplayOptions.instance;
+    return ListenableBuilder(
+      listenable: o,
+      builder: (context, _) => Column(
+        children: [
+          _row(
+            'Current values on wires',
+            'Number in the middle of each wire',
+            o.wireCurrentValues,
+            o.setWireCurrentValues,
+          ),
+          _row(
+            'Current flow animation',
+            'Moving dots along the wires',
+            o.wireCurrentDots,
+            o.setWireCurrentDots,
+          ),
+          _row(
+            'Node voltages on canvas',
+            'Voltage label at every node',
+            o.nodeVoltages,
+            o.setNodeVoltages,
+          ),
+          _row(
+            'Floating speed slider',
+            'Draggable speed control over the canvas',
+            o.floatingSpeed,
+            o.setFloatingSpeed,
+          ),
+        ],
       ),
     );
   }

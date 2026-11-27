@@ -5,8 +5,6 @@ import 'package:material_ui/material_ui.dart';
 import 'data/volt_repository.dart';
 import 'screens/auth_gate.dart';
 import 'screens/onboarding_screen.dart';
-import 'l10n/app_localizations.dart';
-import 'localization/locale_controller.dart';
 import 'theme/app_theme.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -41,28 +39,9 @@ void main() async {
   runApp(VoltApp(onboardingSeen: onboardingSeen));
 }
 
-class VoltApp extends StatefulWidget {
+class VoltApp extends StatelessWidget {
   final bool onboardingSeen;
   const VoltApp({super.key, required this.onboardingSeen});
-
-  @override
-  State<VoltApp> createState() => _VoltAppState();
-}
-
-class _VoltAppState extends State<VoltApp> {
-  @override
-  void initState() {
-    super.initState();
-    localeController.addListener(_localeChanged);
-  }
-
-  void _localeChanged() => setState(() {});
-
-  @override
-  void dispose() {
-    localeController.removeListener(_localeChanged);
-    super.dispose();
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -72,10 +51,7 @@ class _VoltAppState extends State<VoltApp> {
       theme: AppTheme.light,
       darkTheme: AppTheme.dark,
       themeMode: ThemeMode.dark,
-      locale: localeController.locale,
-      localizationsDelegates: const [AppLocalizations.delegate],
-      supportedLocales: AppLocalizations.supportedLocales,
-      home: AuthGate(onboardingSeen: widget.onboardingSeen),
+      home: AuthGate(onboardingSeen: onboardingSeen),
     );
   }
 }

@@ -199,7 +199,7 @@ class _LoginScreenState extends State<LoginScreen> {
             ).textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w700),
           ),
           const SizedBox(height: 8),
-          const Text('Sign in to continue your electronics learning journey.'),
+          Text('Sign in to continue your electronics learning journey.'),
           const SizedBox(height: 28),
           _Field(
             controller: email,
@@ -232,7 +232,7 @@ class _LoginScreenState extends State<LoginScreen> {
             alignment: Alignment.centerRight,
             child: TextButton(
               onPressed: () {},
-              child: const Text('Forgot password?'),
+              child: Text('Forgot password?'),
             ),
           ),
           const SizedBox(height: 8),
@@ -241,7 +241,7 @@ class _LoginScreenState extends State<LoginScreen> {
             height: 54,
             child: FilledButton(
               onPressed: loading ? null : login,
-              child: loading ? _buttonSpinner : const Text('Log in'),
+              child: loading ? _buttonSpinner : Text('Log in'),
             ),
           ),
           const SizedBox(height: 22),
@@ -250,7 +250,7 @@ class _LoginScreenState extends State<LoginScreen> {
           OutlinedButton.icon(
             onPressed: () => _signInWithGoogle(context),
             icon: const _GoogleLogo(),
-            label: const Text('Continue with Google'),
+            label: Text('Continue with Google'),
             style: OutlinedButton.styleFrom(
               minimumSize: const Size.fromHeight(52),
             ),
@@ -259,13 +259,13 @@ class _LoginScreenState extends State<LoginScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              const Text("Don't have an account?"),
+              Text("Don't have an account?"),
               TextButton(
                 onPressed: () => Navigator.push(
                   context,
                   MaterialPageRoute(builder: (_) => const SignUpScreen()),
                 ),
-                child: const Text('Sign up'),
+                child: Text('Sign up'),
               ),
             ],
           ),
@@ -358,9 +358,7 @@ class _SignUpScreenState extends State<SignUpScreen> {
                     ),
                   ),
                   const SizedBox(height: 8),
-                  const Text(
-                    'Create your profile and keep your learning progress synced.',
-                  ),
+                  Text('Create your profile and keep your learning progress synced.'),
                   const SizedBox(height: 26),
                   _Field(
                     controller: name,
@@ -437,7 +435,7 @@ class _SignUpScreenState extends State<SignUpScreen> {
                       onPressed: loading ? null : signUp,
                       child: loading
                           ? _buttonSpinner
-                          : const Text('Create account'),
+                          : Text('Create account'),
                     ),
                   ),
                   const SizedBox(height: 20),
@@ -446,7 +444,7 @@ class _SignUpScreenState extends State<SignUpScreen> {
                   OutlinedButton.icon(
                     onPressed: () => _signInWithGoogle(context),
                     icon: const _GoogleLogo(),
-                    label: const Text('Sign up with Google'),
+                    label: Text('Sign up with Google'),
                     style: OutlinedButton.styleFrom(
                       minimumSize: const Size.fromHeight(52),
                     ),
@@ -455,10 +453,10 @@ class _SignUpScreenState extends State<SignUpScreen> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      const Text('Already have an account?'),
+                      Text('Already have an account?'),
                       TextButton(
                         onPressed: () => Navigator.pop(context),
-                        child: const Text('Log in'),
+                        child: Text('Log in'),
                       ),
                     ],
                   ),

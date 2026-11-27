@@ -87,11 +87,11 @@ class _LabScreenState extends State<LabScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
+            child: Text('Cancel'),
           ),
           TextButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Remove'),
+            child: Text('Remove'),
           ),
         ],
       ),
@@ -127,7 +127,7 @@ class _LabScreenState extends State<LabScreen> {
       child: CustomScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
-          const SliverAppBar(pinned: true, title: Text('Circuit lab')),
+          SliverAppBar(pinned: true, title: Text('Circuit lab')),
           SliverPadding(
             padding: const EdgeInsets.fromLTRB(20, 6, 20, 32),
             sliver: SliverList(
@@ -175,7 +175,7 @@ class _LabScreenState extends State<LabScreen> {
                           ),
                           TextButton(
                             onPressed: _reload,
-                            child: const Text('Retry'),
+                            child: Text('Retry'),
                           ),
                         ],
                       );

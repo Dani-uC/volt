@@ -46,6 +46,12 @@ dependencies:
   audioplayers: ^6.1.0
   google_sign_in: ^7.2.0
 
+  # Community / instructor verification
+  cached_network_image: ^3.4.1   # feed image gallery
+  image_picker: ^1.1.2           # pick photos (posts + credentials)
+  image: ^4.5.4                  # client-side compression (resize + JPEG)
+  url_launcher: ^6.3.1           # admin: open links / signed credential URL
+
 dev_dependencies:
   flutter_test:
     sdk: flutter
@@ -61,7 +67,6 @@ dev_dependencies:
 # following page: https://dart.dev/tools/pub/pubspec
 
 # The following section is specific to Flutter packages.
-  my_app: any
   flutter_launcher_icons: ^0.14.4
 flutter:
 

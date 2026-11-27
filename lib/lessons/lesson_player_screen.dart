@@ -1,0 +1,1203 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../community/course_space_screen.dart';
+import '../data/volt_repository.dart';
+import '../theme/app_theme.dart';
+import '../widget/volt_mascot.dart';
+import 'lesson_complete_screen.dart';
+import 'lesson_models.dart';
+import 'lesson_ui.dart';
+import 'live_sim_window.dart';
+import '../voltSim/voltsim_screen.dart';
+
+enum _Phase { answering, correct, wrong }
+
+const int kStartingHearts = 5;
+
+/// Plays a [Lesson] step by step: hearts, progress bar, live VoltSim windows,
+/// the four question types, mascot feedback sheets, recap and completion.
+class LessonPlayerScreen extends StatefulWidget {
+  const LessonPlayerScreen({
+    super.key,
+    required this.lesson,
+    this.preview = false,
+    this.startAt = 0,
+    this.previewOutcome,
+    this.embedded = false,
+  });
+
+  final Lesson lesson;
+
+  /// Admin preview: nothing is saved and no XP is awarded.
+  final bool preview;
+  final int startAt;
+
+  /// Preview only: jump straight to the correct (true) / incorrect (false)
+  /// feedback sheet for the starting step.
+  final bool? previewOutcome;
+
+  /// Admin step editor: the player is shown inside another screen, so the
+  /// close button and the final CONTINUE must not pop or replace routes.
+  final bool embedded;
+
+  @override
+  State<LessonPlayerScreen> createState() => _LessonPlayerScreenState();
+}
+
+class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
+  late int _idx = widget.startAt.clamp(0, widget.lesson.steps.length - 1);
+  int _hearts = kStartingHearts;
+  int _answered = 0;
+  int _correctCount = 0;
+  int _streak = 0;
+  int _bestStreak = 0;
+  _Phase _phase = _Phase.answering;
+  DateTime _startedAt = DateTime.now();
+
+  // Per-step answer state.
+  int? _choice;
+  final Set<int> _multi = {};
+  String? _placed;
+
+  LessonStep get _step => widget.lesson.steps[_idx];
+  int get _total => widget.lesson.steps.length;
+
+  @override
+  void initState() {
+    super.initState();
+    final outcome = widget.previewOutcome;
+    if (outcome != null && _step.type.isQuestion) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _fillAnswer(correct: outcome);
+        _check();
+      });
+    }
+  }
+
+  void _resetStepState() {
+    _choice = null;
+    _multi.clear();
+    _placed = null;
+    _phase = _Phase.answering;
+  }
+
+  void _fillAnswer({required bool correct}) {
+    final s = _step;
+    setState(() {
+      switch (s.type) {
+        case StepType.multipleChoice:
+          if (correct) {
+            _choice = s.correct.isEmpty ? 0 : s.correct.first;
+          } else {
+            _choice = List.generate(s.options.length, (i) => i)
+                .firstWhere((i) => !s.correct.contains(i), orElse: () => 0);
+          }
+        case StepType.multiSelect:
+          _multi.clear();
+          if (correct) {
+            _multi.addAll(s.correct);
+          } else {
+            final wrong = List.generate(s.options.length, (i) => i)
+                .where((i) => !s.correct.contains(i));
+            _multi.addAll(wrong.isEmpty ? <int>[] : [wrong.first]);
+          }
+        case StepType.fillBlank:
+          _placed = correct
+              ? s.answer
+              : s.tokens.firstWhere((t) => t != s.answer, orElse: () => '');
+        default:
+          break;
+      }
+    });
+  }
+
+  bool get _canCheck {
+    switch (_step.type) {
+      case StepType.multipleChoice:
+        return _choice != null;
+      case StepType.multiSelect:
+        return _multi.isNotEmpty;
+      case StepType.fillBlank:
+        return _placed != null && _placed!.isNotEmpty;
+      default:
+        return true;
+    }
+  }
+
+  bool _isCorrect() {
+    final s = _step;
+    switch (s.type) {
+      case StepType.multipleChoice:
+        return s.correct.isNotEmpty && _choice == s.correct.first;
+      case StepType.multiSelect:
+        return _multi.length == s.correct.toSet().length &&
+            _multi.containsAll(s.correct);
+      case StepType.fillBlank:
+        return (_placed ?? '').trim() == s.answer.trim();
+      default:
+        return true;
+    }
+  }
+
+  void _check() {
+    if (!_canCheck || _phase != _Phase.answering) return;
+    final ok = _isCorrect();
+    setState(() {
+      _answered++;
+      if (ok) {
+        _correctCount++;
+        _streak++;
+        if (_streak > _bestStreak) _bestStreak = _streak;
+        _phase = _Phase.correct;
+      } else {
+        _streak = 0;
+        if (_hearts > 0) _hearts--;
+        _phase = _Phase.wrong;
+      }
+    });
+  }
+
+  Future<void> _continue() async {
+    if (_phase == _Phase.wrong && _hearts == 0 && !widget.preview) {
+      await _outOfHearts();
+      return;
+    }
+    if (_step.type == StepType.recap || _idx + 1 >= _total) {
+      await _finish();
+      return;
+    }
+    setState(() {
+      _idx++;
+      _resetStepState();
+    });
+  }
+
+  Future<void> _outOfHearts() async {
+    final retry = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: LessonColors.panel,
+        title: const Text('Out of hearts'),
+        content: const Text(
+          'You ran out of hearts. Start the lesson again?',
+          style: TextStyle(color: AppColors.textSecondary),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Leave'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Try again'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted) return;
+    if (retry == true) {
+      setState(() {
+        _idx = 0;
+        _hearts = kStartingHearts;
+        _answered = 0;
+        _correctCount = 0;
+        _streak = 0;
+        _bestStreak = 0;
+        _startedAt = DateTime.now();
+        _resetStepState();
+      });
+    } else {
+      Navigator.of(context).pop();
+    }
+  }
+
+  Future<void> _finish() async {
+    if (widget.embedded) return;
+    final lesson = widget.lesson;
+    if (!widget.preview && lesson.id != null) {
+      try {
+        await VoltRepository.completeLesson(lesson.id!);
+      } catch (_) {
+        // Progress is retried the next time; don't block the celebration.
+      }
+    }
+    if (!mounted) return;
+    await Navigator.of(context).pushReplacement(
+      MaterialPageRoute<void>(
+        builder: (_) => LessonCompleteScreen(
+          lesson: lesson,
+          correct: _correctCount,
+          total: _answered,
+          duration: DateTime.now().difference(_startedAt),
+          bestStreak: _bestStreak,
+          preview: widget.preview,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _confirmQuit() async {
+    if (widget.embedded) return;
+    final quit = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: LessonColors.panel,
+        title: const Text('Quit lesson?'),
+        content: const Text(
+          'Your progress in this lesson will be lost.',
+          style: TextStyle(color: AppColors.textSecondary),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Keep going'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text(
+              'Quit',
+              style: TextStyle(color: LessonColors.wrong),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (quit == true && mounted) Navigator.of(context).pop();
+  }
+
+  void _showHint() {
+    final hint = _step.hint.trim();
+    if (hint.isEmpty) return;
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: LessonColors.deep,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 20, 20, 24),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const VoltMascot(size: 56, emotion: VoltEmotion.curious),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: LessonColors.card,
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: RichLessonText(hint, fontSize: 15),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _showExplanation() {
+    final text = _step.explanation.trim();
+    if (text.isEmpty) return;
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: LessonColors.deep,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 20, 20, 24),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const VoltMascot(size: 56, emotion: VoltEmotion.thinking),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: LessonColors.card,
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: RichLessonText(text, fontSize: 15),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  // ===================================================================
+  // BUILD
+  // ===================================================================
+
+  @override
+  Widget build(BuildContext context) {
+    final recap = _step.type == StepType.recap;
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _confirmQuit();
+      },
+      child: Scaffold(
+        backgroundColor: LessonColors.screen,
+        body: SafeArea(
+          child: Column(
+            children: [
+              _header(),
+              Expanded(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.only(top: 24, bottom: 16),
+                  child: recap ? _recapBody() : _stepBody(),
+                ),
+              ),
+              _bottom(),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  // ---- header ------------------------------------------------------
+
+  Widget _header() {
+    final done = _idx + (_phase == _Phase.correct ? 1 : 0);
+    final fraction = _total == 0 ? 0.0 : (done / _total).clamp(0.0, 1.0);
+    final onStreak = _streak >= 3;
+    final showHint =
+        _step.hint.trim().isNotEmpty && _phase == _Phase.answering;
+    // Real learners only: not the admin preview / step-editor player.
+    final showAsk =
+        !widget.preview && !widget.embedded && widget.lesson.id != null;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 18, 20, 0),
+      child: Column(
+        children: [
+          SizedBox(
+            height: 44,
+            child: Row(
+              children: [
+                IconButton(
+                  tooltip: 'Close lesson',
+                  padding: const EdgeInsets.all(6),
+                  constraints: const BoxConstraints(),
+                  icon: const Icon(
+                    Icons.close_rounded,
+                    size: 26,
+                    color: AppColors.textSecondary,
+                  ),
+                  onPressed: _confirmQuit,
+                ),
+                const Spacer(),
+                if (showAsk)
+                  GestureDetector(
+                    onTap: () => openLessonDiscussion(
+                      context,
+                      lessonId: widget.lesson.id!,
+                    ),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 6,
+                      ),
+                      margin: const EdgeInsets.only(right: 10),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(
+                          color: LessonColors.line,
+                          width: 1.5,
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            Icons.forum_outlined,
+                            size: 18,
+                            color: AppColors.textSecondary,
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            showHint ? 'Ask' : 'Ask in Community',
+                            style: const TextStyle(
+                              color: AppColors.textSecondary,
+                              fontSize: 14,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                if (showHint)
+                  GestureDetector(
+                    onTap: _showHint,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 6,
+                      ),
+                      margin: const EdgeInsets.only(right: 14),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(
+                          color: LessonColors.line,
+                          width: 1.5,
+                        ),
+                      ),
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.lightbulb_outline_rounded,
+                            size: 18,
+                            color: AppColors.textSecondary,
+                          ),
+                          SizedBox(width: 6),
+                          Text(
+                            'Hint',
+                            style: TextStyle(
+                              color: AppColors.textSecondary,
+                              fontSize: 14,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                const Icon(
+                  Icons.favorite_rounded,
+                  size: 24,
+                  color: LessonColors.heart,
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  '$_hearts',
+                  style: const TextStyle(
+                    color: LessonColors.heart,
+                    fontWeight: FontWeight.w800,
+                    fontSize: 18,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+          LayoutBuilder(
+            builder: (context, c) {
+              final w = c.maxWidth * fraction;
+              return Container(
+                height: 16,
+                decoration: BoxDecoration(
+                  color: LessonColors.deep,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Stack(
+                  children: [
+                    AnimatedContainer(
+                      duration: const Duration(milliseconds: 300),
+                      width: w,
+                      height: 16,
+                      decoration: BoxDecoration(
+                        color: onStreak
+                            ? LessonColors.streak
+                            : AppColors.accent,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                    ),
+                    if (w > 20)
+                      Positioned(
+                        top: 3,
+                        left: w - 14,
+                        child: Container(
+                          width: 10,
+                          height: 10,
+                          decoration: BoxDecoration(
+                            color: LessonColors.deep.withValues(alpha: 0.55),
+                            borderRadius: BorderRadius.circular(5),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ---- body --------------------------------------------------------
+
+  Widget _stepBody() {
+    final s = _step;
+    final children = <Widget>[];
+
+    if (s.window != null) {
+      children.add(
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 20),
+          child: LiveSimWindow(
+            key: ValueKey('window-${widget.lesson.hashCode}-$_idx'),
+            spec: s.window!,
+            lessonTitle: widget.lesson.title,
+          ),
+        ),
+      );
+    }
+
+    switch (s.type) {
+      case StepType.intro:
+        for (final p in s.body) {
+          children.add(_pad(RichLessonText(p)));
+        }
+      case StepType.voltsim:
+        if (s.prompt.isNotEmpty) children.add(_pad(RichLessonText(s.prompt)));
+        for (final p in s.body) {
+          children.add(_pad(RichLessonText(p)));
+        }
+      case StepType.multipleChoice:
+        children.add(_pad(RichLessonText(s.prompt)));
+        children.add(
+          _pad(
+            Column(
+              children: [
+                for (var i = 0; i < s.options.length; i++) ...[
+                  ChoiceTile(
+                    label: s.options[i],
+                    state: _optionState(i, single: true),
+                    onTap: _phase == _Phase.answering
+                        ? () => setState(() => _choice = i)
+                        : null,
+                  ),
+                  if (i != s.options.length - 1) const SizedBox(height: 14),
+                ],
+              ],
+            ),
+          ),
+        );
+      case StepType.multiSelect:
+        children.add(_pad(RichLessonText(s.prompt)));
+        if ((s.formula ?? '').isNotEmpty) {
+          children.add(_formulaCard(s.formula!));
+        }
+        children.add(
+          _pad(RichLessonText(s.instruction ?? 'Select all correct answers.')),
+        );
+        children.add(
+          _pad(
+            Column(
+              children: [
+                for (var i = 0; i < s.options.length; i++) ...[
+                  ChoiceTile(
+                    checkbox: true,
+                    label: s.options[i],
+                    state: _optionState(i, single: false),
+                    onTap: _phase == _Phase.answering
+                        ? () => setState(() {
+                            if (!_multi.add(i)) _multi.remove(i);
+                          })
+                        : null,
+                  ),
+                  if (i != s.options.length - 1) const SizedBox(height: 14),
+                ],
+              ],
+            ),
+          ),
+        );
+      case StepType.fillBlank:
+        children.add(_pad(RichLessonText(s.prompt)));
+        children.add(_workingCard(s));
+      case StepType.recap:
+        break;
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (var i = 0; i < children.length; i++) ...[
+          children[i],
+          if (i != children.length - 1) const SizedBox(height: 20),
+        ],
+      ],
+    );
+  }
+
+  Widget _pad(Widget child) =>
+      Padding(padding: const EdgeInsets.symmetric(horizontal: 20), child: child);
+
+  ChoiceState _optionState(int i, {required bool single}) {
+    final s = _step;
+    final selected = single ? _choice == i : _multi.contains(i);
+    if (_phase == _Phase.answering) {
+      return selected ? ChoiceState.selected : ChoiceState.idle;
+    }
+    final isCorrect = s.correct.contains(i);
+    if (isCorrect) return ChoiceState.correct;
+    if (selected) return ChoiceState.wrong;
+    return ChoiceState.idle;
+  }
+
+  Widget _formulaCard(String formula) {
+    return Container(
+      margin: const EdgeInsets.symmetric(horizontal: 20),
+      padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
+      decoration: BoxDecoration(
+        color: LessonColors.deep,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text(
+            'FORMULA',
+            textAlign: TextAlign.right,
+            style: TextStyle(
+              fontSize: 13,
+              color: Color(0xFF8FA3B8),
+              letterSpacing: 1,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            formula,
+            style: const TextStyle(
+              fontFamily: kMono,
+              fontSize: 19,
+              height: 1.7,
+              color: Colors.white,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// The fill-in-the-blank working: lines of mono text, {{blank}} is a box.
+  Widget _workingCard(LessonStep s) {
+    final done = _phase != _Phase.answering;
+    final ok = _isCorrect();
+    final boxBorder = !done
+        ? LessonColors.line
+        : ok
+        ? AppColors.accent
+        : LessonColors.wrong;
+    Widget blank() => GestureDetector(
+      onTap: _phase == _Phase.answering
+          ? () => setState(() => _placed = null)
+          : null,
+      child: Container(
+        constraints: const BoxConstraints(minWidth: 52),
+        height: 34,
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: LessonColors.card,
+          borderRadius: BorderRadius.circular(9),
+          border: Border.all(color: boxBorder, width: 2),
+        ),
+        child: Text(
+          _placed ?? '',
+          style: const TextStyle(
+            fontFamily: kMono,
+            fontSize: 19,
+            fontWeight: FontWeight.w700,
+            color: Colors.white,
+          ),
+        ),
+      ),
+    );
+
+    return Container(
+      width: double.infinity,
+      color: LessonColors.deep,
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (final line in s.lines)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Text.rich(
+                TextSpan(
+                  children: [
+                    for (final (i, part) in line.split('{{blank}}').indexed) ...[
+                      if (i > 0)
+                        WidgetSpan(
+                          alignment: PlaceholderAlignment.middle,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 4),
+                            child: blank(),
+                          ),
+                        ),
+                      TextSpan(text: part),
+                    ],
+                  ],
+                ),
+                style: const TextStyle(
+                  fontFamily: kMono,
+                  fontSize: 19,
+                  height: 1.6,
+                  color: Colors.white,
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _recapBody() {
+    final s = _step;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      s.title.isEmpty ? 'Your toolkit so far' : s.title,
+                      style: const TextStyle(
+                        fontSize: 30,
+                        fontWeight: FontWeight.w800,
+                        color: Colors.white,
+                        height: 1.15,
+                      ),
+                    ),
+                    if (s.subtitle.isNotEmpty) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        s.subtitle,
+                        style: const TextStyle(
+                          fontSize: 15,
+                          color: AppColors.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const VoltMascot(size: 76, emotion: VoltEmotion.thinking),
+            ],
+          ),
+          if ((s.formula ?? '').isNotEmpty) ...[
+            const SizedBox(height: 14),
+            LessonCard(
+              padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 18),
+              child: Center(
+                child: Text(
+                  s.formula!,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontFamily: kMono,
+                    fontSize: 30,
+                    fontWeight: FontWeight.w700,
+                    color: Colors.white,
+                    letterSpacing: 2,
+                  ),
+                ),
+              ),
+            ),
+          ],
+          for (final item in s.items) ...[
+            const SizedBox(height: 14),
+            LessonCard(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              child: Row(
+                children: [
+                  Container(
+                    width: 44,
+                    height: 44,
+                    decoration: BoxDecoration(
+                      color: LessonColors.raised,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: const Icon(
+                      Icons.bolt_rounded,
+                      color: AppColors.accent,
+                    ),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          item.title,
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.white,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          item.body,
+                          style: const TextStyle(
+                            fontSize: 13.5,
+                            color: AppColors.textSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (item.action != null)
+                    OutlinedButton(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppColors.accent,
+                        side: const BorderSide(
+                          color: AppColors.accent,
+                          width: 1.5,
+                        ),
+                        minimumSize: const Size(0, 34),
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        shape: const StadiumBorder(),
+                      ),
+                      onPressed: _openLessonCircuit,
+                      child: Text(
+                        item.action!,
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+          if (s.upNext.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            LessonCard(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.arrow_circle_right_outlined,
+                    color: AppColors.textMuted,
+                    size: 28,
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'UP NEXT',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 1,
+                            color: AppColors.textMuted,
+                          ),
+                        ),
+                        Text(
+                          s.upNext,
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  void _openLessonCircuit() {
+    final circuit = widget.lesson.firstCircuit;
+    if (circuit == null) return;
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => VoltSimScreen(
+          initialCircuit: circuit,
+          lessonTitle: widget.lesson.title,
+          autoRun: true,
+        ),
+      ),
+    );
+  }
+
+  // ---- bottom area -------------------------------------------------
+
+  Widget _bottom() {
+    final s = _step;
+
+    if (_phase != _Phase.answering) return _feedbackSheet();
+
+    if (!s.type.isQuestion) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
+        child: LessonButton(label: 'CONTINUE', onPressed: _continue),
+      );
+    }
+
+    if (s.type == StepType.fillBlank) {
+      return Container(
+        color: LessonColors.deep,
+        padding: const EdgeInsets.fromLTRB(20, 22, 20, 28),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Wrap(
+              alignment: WrapAlignment.center,
+              spacing: 14,
+              runSpacing: 12,
+              children: [
+                for (final t in s.tokens)
+                  GestureDetector(
+                    onTap: () => setState(() => _placed = t),
+                    child: Container(
+                      constraints: const BoxConstraints(minWidth: 58),
+                      height: 50,
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: LessonColors.card,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: _placed == t
+                              ? AppColors.accent
+                              : LessonColors.chipLine,
+                          width: 2,
+                        ),
+                      ),
+                      child: Text(
+                        t,
+                        style: const TextStyle(
+                          fontFamily: kMono,
+                          fontSize: 20,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 26),
+            Row(
+              children: [
+                IconButton(
+                  tooltip: 'Reset answer',
+                  icon: const Icon(
+                    Icons.refresh_rounded,
+                    color: AppColors.textSecondary,
+                  ),
+                  onPressed: () => setState(() => _placed = null),
+                ),
+                IconButton(
+                  tooltip: 'Delete last',
+                  icon: const Icon(
+                    Icons.backspace_outlined,
+                    color: AppColors.textSecondary,
+                  ),
+                  onPressed: () => setState(() => _placed = null),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: LessonButton(
+                    label: 'CHECK',
+                    onPressed: _canCheck ? _check : null,
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
+      child: LessonButton(
+        label: 'CHECK',
+        onPressed: _canCheck ? _check : null,
+      ),
+    );
+  }
+
+  Widget _feedbackSheet() {
+    final s = _step;
+    final ok = _phase == _Phase.correct;
+    const praise = ['Great work!', 'Nice one!', 'Correct!', 'Spot on!'];
+    final hasWhy = s.explanation.trim().isNotEmpty;
+
+    String correctAnswerText() {
+      switch (s.type) {
+        case StepType.multipleChoice:
+          return s.correct.isNotEmpty && s.correct.first < s.options.length
+              ? s.options[s.correct.first]
+              : '';
+        case StepType.multiSelect:
+          return [
+            for (final i in s.correct)
+              if (i >= 0 && i < s.options.length) s.options[i],
+          ].join(', ');
+        case StepType.fillBlank:
+          return s.answer;
+        default:
+          return '';
+      }
+    }
+
+    final mascot = VoltMascot(
+      size: 56,
+      emotion: ok
+          ? (_streak >= 3 ? VoltEmotion.excited : VoltEmotion.happy)
+          : VoltEmotion.sad,
+    );
+
+    return Container(
+      width: double.infinity,
+      color: LessonColors.deep,
+      padding: const EdgeInsets.fromLTRB(20, 20, 20, 28),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (ok && _streak >= 3) ...[
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                for (var i = 0; i < 3; i++)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 9),
+                    child: Icon(
+                      Icons.local_fire_department_rounded,
+                      size: 34,
+                      color: LessonColors.streak,
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            Text(
+              '$_streak in a row!',
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontSize: 23,
+                fontWeight: FontWeight.w800,
+                color: AppColors.textSecondary,
+              ),
+            ),
+          ] else if (ok)
+            Text(
+              praise[_idx % praise.length],
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontSize: 23,
+                fontWeight: FontWeight.w800,
+                color: AppColors.textSecondary,
+              ),
+            )
+          else ...[
+            const Row(
+              children: [
+                Icon(Icons.cancel_rounded, color: LessonColors.wrong, size: 28),
+                SizedBox(width: 10),
+                Text(
+                  'Not quite',
+                  style: TextStyle(
+                    color: LessonColors.wrong,
+                    fontSize: 23,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Text.rich(
+              TextSpan(
+                text: 'Correct answer: ',
+                children: [
+                  TextSpan(
+                    text: correctAnswerText(),
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  if (hasWhy) TextSpan(text: '. ${s.explanation}'),
+                ],
+              ),
+              style: const TextStyle(
+                fontSize: 15,
+                height: 1.5,
+                color: AppColors.textSecondary,
+              ),
+            ),
+          ],
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              mascot,
+              const SizedBox(width: 10),
+              Expanded(
+                child: hasWhy
+                    ? GestureDetector(
+                        onTap: _showExplanation,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 13,
+                          ),
+                          decoration: BoxDecoration(
+                            color: LessonColors.card,
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: const Text.rich(
+                            TextSpan(
+                              text: 'Want to know why? ',
+                              children: [
+                                TextSpan(
+                                  text: 'Check with AI',
+                                  style: TextStyle(
+                                    color: LessonColors.ai,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            style: TextStyle(
+                              fontSize: 15,
+                              color: AppColors.textSecondary,
+                            ),
+                          ),
+                        ),
+                      )
+                    : const SizedBox.shrink(),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          LessonButton(
+            label: 'CONTINUE',
+            color: ok ? AppColors.accent : LessonColors.wrong,
+            textColor: ok
+                ? const Color(0xFF04201A)
+                : const Color(0xFF3B0A12),
+            onPressed: _continue,
+          ),
+        ],
+      ),
+    );
+  }
+}

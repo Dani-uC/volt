@@ -4,7 +4,9 @@ import '../theme/app_theme.dart';
 import '../widget/async_states.dart';
 
 class LeaderboardScreen extends StatefulWidget {
-  const LeaderboardScreen({super.key});
+  /// The Community hub draws its own header, so it turns this one off.
+  final bool showTitle;
+  const LeaderboardScreen({super.key, this.showTitle = true});
 
   @override
   State<LeaderboardScreen> createState() => _LeaderboardScreenState();
@@ -44,10 +46,11 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
           child: CustomScrollView(
             physics: const AlwaysScrollableScrollPhysics(),
             slivers: [
-              const SliverAppBar(
-                pinned: true,
-                title: Text('Leaderboard'),
-              ),
+              if (widget.showTitle)
+                SliverAppBar(
+                  pinned: true,
+                  title: Text('Leaderboard'),
+                ),
               if (showPodium)
                 SliverToBoxAdapter(
                   child: Padding(

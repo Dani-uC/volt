@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 import 'voltSim_Engine/scope_trace.dart';
 import 'voltSim_Engine/sim_controller.dart';
+import 'transistor_readout.dart';
 
 /// Colours for the (up to five) scope channels, indexed by
 /// [ScopeTrace.colorSlot].
@@ -49,7 +50,13 @@ class SimOutputPanelState extends State<SimOutputPanel> {
 
   bool _collapsed = false;
   bool _showReadouts = true;
+  bool _nodesOpen = true;
+  bool _currentsOpen = true;
+  bool _transistorsOpen = true;
   Offset _offset = const Offset(_margin, _margin);
+
+  bool get _allSectionsClosed =>
+      !_nodesOpen && !_currentsOpen && !_transistorsOpen;
 
   int? _selectedTraceId;
   double? _timePerDiv; // null = Auto
@@ -213,6 +220,19 @@ class SimOutputPanelState extends State<SimOutputPanel> {
               active: !_showReadouts,
               onPressed: () => setState(() => _showReadouts = !_showReadouts),
             ),
+          if (!_collapsed && _showReadouts)
+            _TinyIconButton(
+              icon: _allSectionsClosed ? Icons.unfold_more : Icons.unfold_less,
+              tooltip: _allSectionsClosed
+                  ? 'Show node, current & transistor sections'
+                  : 'Fold node, current & transistor sections',
+              onPressed: () => setState(() {
+                final open = _allSectionsClosed;
+                _nodesOpen = open;
+                _currentsOpen = open;
+                _transistorsOpen = open;
+              }),
+            ),
           _TinyIconButton(
             icon: _collapsed ? Icons.expand_more : Icons.expand_less,
             tooltip: _collapsed ? 'Unfold monitor' : 'Fold monitor',
@@ -297,15 +317,17 @@ class SimOutputPanelState extends State<SimOutputPanel> {
 
         if (snap != null) ...[
           const SizedBox(height: 8),
-          const Text(
+          _sectionHeader(
             'Node voltages',
-            style: TextStyle(color: _dim, fontSize: 11),
+            _nodesOpen,
+            () => setState(() => _nodesOpen = !_nodesOpen),
           ),
-          if (nets.isEmpty)
+          if (_nodesOpen && nets.isEmpty)
             const Text(
               'No measurable nodes.',
               style: TextStyle(color: _dim, fontSize: 12),
             ),
+          if (_nodesOpen)
           for (final net in nets)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 1),
@@ -344,7 +366,12 @@ class SimOutputPanelState extends State<SimOutputPanel> {
               ),
             ),
           const SizedBox(height: 6),
-          const Text('Currents', style: TextStyle(color: _dim, fontSize: 11)),
+          _sectionHeader(
+            'Currents',
+            _currentsOpen,
+            () => setState(() => _currentsOpen = !_currentsOpen),
+          ),
+          if (_currentsOpen)
           for (final e in sim.componentCurrentEntries)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 1),
@@ -373,9 +400,88 @@ class SimOutputPanelState extends State<SimOutputPanel> {
                 ],
               ),
             ),
+          ..._buildTransistors(sim),
         ],
       ],
     );
+  }
+
+  Widget _sectionHeader(String title, bool open, VoidCallback onTap) {
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 2),
+        child: Row(
+          children: [
+            Icon(
+              open ? Icons.expand_more : Icons.chevron_right,
+              size: 16,
+              color: _dim,
+            ),
+            const SizedBox(width: 2),
+            Text(title, style: const TextStyle(color: _dim, fontSize: 11)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  List<Widget> _buildTransistors(SimController sim) {
+    final board = sim.board;
+    if (board == null) return const [];
+    final parts = transistorReadouts(sim, board);
+    if (parts.isEmpty) return const [];
+    return [
+      const SizedBox(height: 6),
+      _sectionHeader(
+        'Transistors',
+        _transistorsOpen,
+        () => setState(() => _transistorsOpen = !_transistorsOpen),
+      ),
+      if (_transistorsOpen)
+        for (final t in parts)
+          Padding(
+            padding: const EdgeInsets.only(top: 4, bottom: 2),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${t.label} · ${t.kind} · ${t.region}',
+                  style: const TextStyle(
+                    color: _phosphor,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                for (final v in t.values)
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          v.name,
+                          style: const TextStyle(
+                            color: _text,
+                            fontSize: 12,
+                            fontFamily: 'monospace',
+                          ),
+                        ),
+                      ),
+                      Text(
+                        v.unit.isEmpty
+                            ? v.value.toStringAsFixed(1)
+                            : formatEngineering(v.value, v.unit),
+                        style: const TextStyle(
+                          color: _text,
+                          fontSize: 12,
+                          fontFamily: 'monospace',
+                        ),
+                      ),
+                    ],
+                  ),
+              ],
+            ),
+          ),
+    ];
   }
 
   // ------------------------------------------------------------------

@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'path_screen.dart';
 import 'lab_screen.dart';
-import 'leaderboard_screen.dart';
+import '../community/community_hub_screen.dart';
 import 'profile_screen.dart';
 
 class HomeShell extends StatefulWidget {
@@ -17,11 +17,11 @@ class _HomeShellState extends State<HomeShell> {
   static const _screens = [
     PathScreen(),
     LabScreen(),
-    LeaderboardScreen(),
+    CommunityHubScreen(),
     ProfileScreen(),
   ];
 
-  static const _destinations = [
+  static const List<NavigationDestination> _destinations = [
     NavigationDestination(
       icon: Icon(Icons.route_outlined),
       selectedIcon: Icon(Icons.route_rounded),
@@ -33,9 +33,9 @@ class _HomeShellState extends State<HomeShell> {
       label: 'Lab',
     ),
     NavigationDestination(
-      icon: Icon(Icons.emoji_events_outlined),
-      selectedIcon: Icon(Icons.emoji_events_rounded),
-      label: 'Ranks',
+      icon: Icon(Icons.forum_outlined),
+      selectedIcon: Icon(Icons.forum_rounded),
+      label: 'Community',
     ),
     NavigationDestination(
       icon: Icon(Icons.person_outline_rounded),

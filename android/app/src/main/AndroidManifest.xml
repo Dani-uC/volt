@@ -1,4 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Required for Supabase (login, lessons, community). Without it a RELEASE
+         build cannot reach the network; only debug/profile get it automatically. -->
+    <uses-permission android:name="android.permission.INTERNET"/>
     <application
         android:label="Volt"
         android:name="${applicationName}"

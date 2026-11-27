@@ -66,6 +66,8 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
+        <key>NSPhotoLibraryUsageDescription</key>
+        <string>Volt needs access to your photos so you can attach images to community posts and upload instructor credentials.</string>
         <key>CFBundleURLTypes</key>
         <array>
                 <dict>

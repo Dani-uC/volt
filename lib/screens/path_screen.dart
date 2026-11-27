@@ -3,6 +3,7 @@ import '../data/volt_repository.dart';
 import '../theme/app_theme.dart';
 import '../widget/async_states.dart';
 import '../widget/volt_mascot.dart';
+import '../lessons/lesson_player_screen.dart';
 
 enum NodeState { done, current, locked }
 
@@ -59,6 +60,30 @@ class _PathScreenState extends State<PathScreen> {
     return _PathData(lessons, profile?.streak ?? 0);
   }
 
+  Future<void> _openLesson(_Lesson tapped) async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final lesson = await VoltRepository.fetchLesson(tapped.id);
+      if (!mounted) return;
+      if (lesson == null || lesson.steps.isEmpty) {
+        messenger.showSnackBar(
+          SnackBar(content: Text('${tapped.title} is coming soon')),
+        );
+        return;
+      }
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => LessonPlayerScreen(lesson: lesson),
+        ),
+      );
+      if (mounted) _refresh(); // progress / XP may have changed
+    } catch (_) {
+      messenger.showSnackBar(
+        const SnackBar(content: Text("Couldn't open the lesson. Try again.")),
+      );
+    }
+  }
+
   Future<void> _refresh() async {
     final f = _load();
     setState(() => _future = f);
@@ -85,7 +110,7 @@ class _PathScreenState extends State<PathScreen> {
             slivers: [
               SliverAppBar(
                 pinned: true,
-                title: const Text('Learning path'),
+                title: Text('Learning path'),
                 actions: [
                   Padding(
                     padding: const EdgeInsets.only(right: 16),
@@ -138,15 +163,7 @@ class _PathScreenState extends State<PathScreen> {
                   itemBuilder: (context, i) => _LessonCard(
                     lesson: data.lessons[i],
                     index: i,
-                    onTap: () {
-                      // TODO: open the lesson screen once lessons exist, and call
-                      // VoltRepository.completeLesson(lesson.id) when it's finished.
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text('${data.lessons[i].title} coming soon'),
-                        ),
-                      );
-                    },
+                    onTap: () => _openLesson(data.lessons[i]),
                   ),
                 ),
               ),

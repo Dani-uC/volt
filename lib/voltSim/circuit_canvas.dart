@@ -41,6 +41,14 @@ class CircuitCanvas extends StatefulWidget {
   /// the oscilloscope.
   final void Function({String? componentId, String? wireId})? onInspect;
 
+  /// Lesson-window mode: the circuit can be panned and zoomed and animates
+  /// with the simulation, but parts cannot be selected, moved, wired or
+  /// edited, and no properties panel is shown.
+  final bool readOnly;
+
+  /// Frame the placed components in the viewport after the first layout.
+  final bool fitOnLoad;
+
   const CircuitCanvas({
     super.key,
     this.gridType = true,
@@ -51,6 +59,8 @@ class CircuitCanvas extends StatefulWidget {
     this.onTopologyChanged, // SIM:
     this.onSelectionChanged,
     this.onInspect,
+    this.readOnly = false,
+    this.fitOnLoad = false,
   });
 
   @override
@@ -107,6 +117,48 @@ class CircuitCanvasState extends State<CircuitCanvas> {
       _selectedWirePin = null;
       _panelFor = null;
     });
+  }
+
+  /// Pans/zooms so every placed component is visible and centred.
+  void fitToContent({double padding = 28}) {
+    final box = _viewportKey.currentContext?.findRenderObject();
+    if (box is! RenderBox || !box.hasSize) return;
+    Rect? bounds;
+    for (final c in widget.board.components.values) {
+      final odd = c.rotationQuarterTurns.isOdd;
+      final w = odd ? c.def.size.height : c.def.size.width;
+      final h = odd ? c.def.size.width : c.def.size.height;
+      final center = Offset(
+        c.gridPosition.dx + c.def.size.width / 2,
+        c.gridPosition.dy + c.def.size.height / 2,
+      );
+      final r = Rect.fromCenter(center: center, width: w, height: h);
+      bounds = bounds == null ? r : bounds.expandToInclude(r);
+    }
+    if (bounds == null) return;
+    final content = Rect.fromLTRB(
+      bounds.left * cellSize,
+      bounds.top * cellSize,
+      bounds.right * cellSize,
+      bounds.bottom * cellSize,
+    );
+    final vw = box.size.width;
+    final vh = box.size.height;
+    if (vw <= 0 || vh <= 0 || content.width <= 0 || content.height <= 0) {
+      return;
+    }
+    final scale = [
+      (vw - 2 * padding) / content.width,
+      (vh - 2 * padding) / content.height,
+      2.0,
+    ].reduce((a, b) => a < b ? a : b).clamp(0.2, 5.0).toDouble();
+    final tx = vw / 2 - content.center.dx * scale;
+    final ty = vh / 2 - content.center.dy * scale;
+    _transformationController.value = Matrix4.identity()
+      ..setEntry(0, 0, scale)
+      ..setEntry(1, 1, scale)
+      ..setEntry(0, 3, tx)
+      ..setEntry(1, 3, ty);
   }
 
   // ------------------------------------------------------------
@@ -245,6 +297,11 @@ class CircuitCanvasState extends State<CircuitCanvas> {
 
     _seedParamTracking(); // SIM:
     widget.board.addListener(_onBoardChanged);
+    if (widget.fitOnLoad) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) fitToContent();
+      });
+    }
   }
 
   @override
@@ -418,6 +475,7 @@ class CircuitCanvasState extends State<CircuitCanvas> {
   /// The parameter being turned with the on-canvas dial, if any.
   ({String id, String key, String unit, double start})? _dial;
   bool _dialUndoRecorded = false;
+  Offset _dialShift = Offset.zero; // drag offset of the floating dial
 
   void _openDial(String key, String unit) {
     final id = _selectedComponentId;
@@ -428,6 +486,7 @@ class CircuitCanvasState extends State<CircuitCanvas> {
       _panelFor = null; // hide the panel; the part stays selected
       _dial = (id: c.id, key: key, unit: unit, start: v.toDouble());
       _dialUndoRecorded = false;
+      _dialShift = Offset.zero;
     });
   }
 
@@ -585,10 +644,15 @@ class CircuitCanvasState extends State<CircuitCanvas> {
         ? null
         : widget.board.wires[_selectedWireId];
     final panelComponent =
-        selectedComponent != null && _panelFor == 'c:${selectedComponent.id}'
+        !widget.readOnly &&
+            selectedComponent != null &&
+            _panelFor == 'c:${selectedComponent.id}'
         ? selectedComponent
         : null;
-    final panelWire = selectedWire != null && _panelFor == 'w:${selectedWire.id}'
+    final panelWire =
+        !widget.readOnly &&
+            selectedWire != null &&
+            _panelFor == 'w:${selectedWire.id}'
         ? selectedWire
         : null;
 
@@ -613,7 +677,9 @@ class CircuitCanvasState extends State<CircuitCanvas> {
             maxScale: 5.0,
             constrained: false,
             boundaryMargin: const EdgeInsets.all(500),
-            child: SizedBox(
+            child: IgnorePointer(
+              ignoring: widget.readOnly,
+              child: SizedBox(
               width: canvasSize,
               height: canvasSize,
               child: Stack(
@@ -746,6 +812,7 @@ class CircuitCanvasState extends State<CircuitCanvas> {
                 ],
               ),
             ),
+            ),
           ),
         ),
 
@@ -792,8 +859,11 @@ class CircuitCanvasState extends State<CircuitCanvas> {
             right: 0,
             bottom: 16,
             child: Center(
-              child: ParamDial(
+              child: Transform.translate(
+                offset: _dialShift,
+                child: ParamDial(
                 key: ValueKey('dial:${dial.id}:${dial.key}'),
+                onMove: (d) => setState(() => _dialShift += d),
                 title: dialComponent.label,
                 paramName: dial.key,
                 unit: dial.unit,
@@ -814,6 +884,7 @@ class CircuitCanvasState extends State<CircuitCanvas> {
                   _dialUndoRecorded = true;
                 },
                 onDone: _closeDial,
+              ),
               ),
             ),
           ),

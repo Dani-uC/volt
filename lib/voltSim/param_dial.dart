@@ -27,6 +27,7 @@ class ParamDial extends StatefulWidget {
     required this.onChanged,
     required this.onDone,
     this.onDragStart,
+    this.onMove,
     this.linear = false,
   });
 
@@ -41,6 +42,10 @@ class ParamDial extends StatefulWidget {
 
   final ValueChanged<double> onChanged;
   final VoidCallback? onDragStart;
+
+  /// Called with the drag delta when the title bar is dragged, so the host
+  /// can move the floating dial.
+  final ValueChanged<Offset>? onMove;
   final VoidCallback onDone;
 
   @override
@@ -131,9 +136,17 @@ class _ParamDialState extends State<ParamDial> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Row(
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onPanUpdate: (d) => widget.onMove?.call(d.delta),
+              child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
+                const Icon(
+                  Icons.drag_indicator,
+                  size: 16,
+                  color: Color(0xFF7C8798),
+                ),
                 Text(
                   '${widget.title} · ${widget.paramName}',
                   style: const TextStyle(
@@ -155,6 +168,7 @@ class _ParamDialState extends State<ParamDial> {
                   ),
                 ),
               ],
+            ),
             ),
             const SizedBox(height: 6),
             SizedBox(

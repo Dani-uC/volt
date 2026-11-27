@@ -43,6 +43,13 @@ class SimController extends SimView {
   bool _circuitLoaded = false;
   bool _resumeAfterLoad = false;
 
+  /// True once the current circuit has been loaded into the engine and is
+  /// ready to run. The lesson window uses this to auto-start.
+  bool get circuitLoaded => _circuitLoaded && !_loadingCircuit;
+
+  /// The board last given to the engine (read-only use by the monitor).
+  CircuitBoard? get board => _board;
+
   @override
   SimulationSnapshot? snapshot;
   @override
