@@ -2,11 +2,11 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// The simulator's sound effects.
-enum Sfx { add, remove, load, save, error, blown }
+/// The app's sound effects (simulator + lesson/badge celebrations).
+enum Sfx { add, remove, load, save, error, blown, complete, badge }
 
 /// Plays short effects (assets/sounds/*.wav). Every failure is swallowed:
-/// a platform without audio support must never break the simulator.
+/// a platform without audio support must never break the app.
 class SoundService {
   SoundService._();
   static final SoundService instance = SoundService._();
@@ -16,14 +16,15 @@ class SoundService {
   /// Listen to this for the settings switch.
   final ValueNotifier<bool> enabled = ValueNotifier<bool>(true);
 
-  bool _loaded = false;
+  Future<void>? _loading;
   int _mutes = 0;
   final Map<Sfx, AudioPlayer> _players = {};
 
-  /// Reads the saved on/off choice (once).
-  Future<void> ensureLoaded() async {
-    if (_loaded) return;
-    _loaded = true;
+  /// Reads the saved on/off choice (once). Safe to call from anywhere; every
+  /// caller waits for the same read, so [play] never races the saved setting.
+  Future<void> ensureLoaded() => _loading ??= _load();
+
+  Future<void> _load() async {
     try {
       final prefs = await SharedPreferences.getInstance();
       enabled.value = prefs.getBool(_prefsKey) ?? true;
@@ -49,7 +50,11 @@ class SoundService {
   }
 
   Future<void> play(Sfx sfx) async {
-    if (!enabled.value || _mutes > 0) return;
+    // quietly() mutes by wrapping a synchronous block, so this must be checked
+    // before the first await, while that block is still running.
+    if (_mutes > 0) return;
+    await ensureLoaded();
+    if (!enabled.value) return;
     try {
       final player = _players.putIfAbsent(sfx, () {
         final p = AudioPlayer();

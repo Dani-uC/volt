@@ -7,6 +7,7 @@ import '../badges/badge_earned_screen.dart';
 import '../data/volt_repository.dart';
 import '../theme/app_theme.dart';
 import '../volt_badges.dart';
+import '../voltSim/sound_service.dart';
 import '../voltSim/voltsim_screen.dart';
 import '../widget/confetti_burst.dart';
 import '../widget/volt_mascot.dart';
@@ -65,7 +66,11 @@ class _LessonCompleteScreenState extends State<LessonCompleteScreen>
     super.initState();
     _enter.forward();
     Future<void>.delayed(const Duration(milliseconds: 500), () {
-      if (mounted) HapticFeedback.mediumImpact();
+      if (!mounted) return;
+      HapticFeedback.mediumImpact();
+      // Only celebrate with sound when the lesson really counted (not a
+      // preview, a failed save, or a replay of a finished lesson).
+      if (_celebrates) SoundService.instance.play(Sfx.complete);
     });
     if (widget.newBadges.isNotEmpty && !widget.preview) {
       // Let the XP celebration finish, then show the badge(s).
@@ -82,6 +87,11 @@ class _LessonCompleteScreenState extends State<LessonCompleteScreen>
     _enter.dispose();
     super.dispose();
   }
+
+  bool get _celebrates =>
+      !widget.preview &&
+      widget.saveError == null &&
+      widget.reward?.alreadyCompleted != true;
 
   /// Eased 0..1 progress of the entrance between [a] and [b].
   double _seg(double a, double b, [Curve curve = Curves.easeOutCubic]) =>
@@ -111,10 +121,7 @@ class _LessonCompleteScreenState extends State<LessonCompleteScreen>
   @override
   Widget build(BuildContext context) {
     final circuit = widget.lesson.firstCircuit;
-    final celebrate =
-        !widget.preview &&
-        widget.saveError == null &&
-        widget.reward?.alreadyCompleted != true;
+    final celebrate = _celebrates;
     return Scaffold(
       body: Container(
         decoration: const BoxDecoration(

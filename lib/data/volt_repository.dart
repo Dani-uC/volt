@@ -72,10 +72,27 @@ class Profile {
             'Learner',
         username: (m['username'] as String?) ?? '',
         xp: (m['xp'] as num?)?.toInt() ?? 0,
-        streak: (m['streak'] as num?)?.toInt() ?? 0,
+        streak: _liveStreak(m),
         level: (m['level'] as num?)?.toInt() ?? 1,
         avatarUrl: m['avatar_url'] as String?,
       );
+
+  /// The server only updates the streak when a lesson is completed, so a
+  /// stored value is "alive" only while the learner was active today or
+  /// yesterday (UTC days, the same boundary complete_lesson uses). Older
+  /// than that, the streak is broken and shows as 0 until the next lesson.
+  static int _liveStreak(Map<String, dynamic> m) {
+    final stored = (m['streak'] as num?)?.toInt() ?? 0;
+    if (!m.containsKey('last_active_date')) return stored; // column not migrated
+    final raw = m['last_active_date'] as String?;
+    if (stored <= 0 || raw == null) return 0;
+    final last = DateTime.tryParse(raw);
+    if (last == null) return stored;
+    final now = DateTime.now().toUtc();
+    final today = DateTime.utc(now.year, now.month, now.day);
+    final lastDay = DateTime.utc(last.year, last.month, last.day);
+    return today.difference(lastDay).inDays <= 1 ? stored : 0;
+  }
 }
 
 class LessonRow {
