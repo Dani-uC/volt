@@ -25,20 +25,17 @@ class _Slide {
 const _slides = [
   _Slide(
     'Learn electronics, one spark at a time',
-    'Short, hands-on lessons take you from voltage and current all the way '
-        'to logic gates.',
+    'Short, hands-on lessons take you from voltage and current all the way to logic gates.',
     VoltEmotion.curious,
   ),
   _Slide(
     'Build and test in the circuit lab',
-    'Wire up circuits in the simulator, see how they behave, and save them '
-        'to come back to later.',
+    'Wire up circuits in the simulator, see how they behave, and save them for later.',
     VoltEmotion.engineering,
   ),
   _Slide(
     'Earn XP and climb the ranks',
-    'Keep your streak alive, unlock badges, and see how you stack up on the '
-        'leaderboard.',
+    'Keep your streak alive, unlock badges, and see how you stack up on the leaderboard.',
     VoltEmotion.happy,
   ),
 ];
@@ -98,7 +95,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                       opacity: _isLast ? 0 : 1,
                       child: TextButton(
                         onPressed: _isLast ? null : _finish,
-                        child: const Text('Skip'),
+                        child: Text('Skip'),
                       ),
                     ),
                   ),
@@ -134,7 +131,11 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                     width: double.infinity,
                     child: FilledButton(
                       onPressed: _next,
-                      child: Text(_isLast ? 'Get started' : 'Next'),
+                      child: Text(
+                        _isLast
+                            ? 'Get started'
+                            : 'Next',
+                      ),
                     ),
                   ),
                 ),

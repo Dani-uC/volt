@@ -184,6 +184,61 @@ void main() {
     }
     expect(checked, greaterThan(300));
   });
+
+  group('Trapezoidal integration and floating DC nodes', () {
+    test('LC tank keeps its amplitude (no backward-Euler damping)', () {
+      const l = 1e-3, cap = 1e-6;
+      final period = 2 * math.pi * math.sqrt(l * cap);
+      final dt = period / 50;
+      final c = Circuit(1)
+        ..add(Capacitor(1, 0, cap, initialVoltage: 1.0))
+        ..add(Inductor(1, 0, l));
+      var peak = 0.0;
+      for (var i = 0; i < 50 * 20; i++) {
+        final s = c.step(dt);
+        if (i >= 50 * 19) peak = math.max(peak, s.voltage(1).abs());
+      }
+      // Backward Euler would have decayed to ~0.2 by now.
+      expect(peak, greaterThan(0.95));
+      expect(peak, lessThan(1.05));
+    });
+
+    Circuit colpitts() {
+      // Nodes: 1 VCC, 2 base, 3 collector, 4 emitter, 5 tank-left, 6 out.
+      return Circuit(6)
+        ..add(VoltageSource(1, 0, 9.0))
+        ..add(Resistor(1, 2, 100e3))
+        ..add(Resistor(2, 0, 22e3))
+        ..add(Resistor(1, 3, 2.2e3))
+        ..add(Resistor(4, 0, 10e3))
+        ..add(Capacitor(2, 5, 10e-9)) // C3
+        ..add(Capacitor(3, 6, 10e-9)) // C5
+        ..add(Capacitor(5, 0, 10e-9)) // C1
+        ..add(Capacitor(6, 0, 10e-9)) // C2
+        ..add(Capacitor(4, 0, 100e-9)) // C4
+        ..add(Inductor(5, 6, 10e-3)) // L1
+        ..add(BJT(3, 2, 4));
+    }
+
+    test('Colpitts DC operating point solves (floating tank nodes)', () {
+      final s = colpitts().solveDC();
+      expect(s.voltage(1), closeTo(9.0, 1e-6));
+      expect(s.voltage(2), closeTo(1.6, 0.3)); // biased on
+    });
+
+    test('Colpitts oscillator starts and sustains oscillation', () {
+      final c = colpitts();
+      var lo = double.infinity, hi = -double.infinity;
+      for (var i = 0; i < 5000; i++) {
+        final s = c.step(2e-6);
+        if (i >= 2500) {
+          lo = math.min(lo, s.voltage(6));
+          hi = math.max(hi, s.voltage(6));
+        }
+      }
+      expect(hi - lo, greaterThan(1.0));
+    });
+  });
 }
 
 Circuit _randomCircuit(int seed) {
@@ -250,4 +305,5 @@ Circuit _randomCircuit(int seed) {
     }
   }
   return c;
+
 }

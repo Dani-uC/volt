@@ -66,5 +66,20 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
+        <key>NSMicrophoneUsageDescription</key>
+        <string>Volt uses the microphone so you can dictate questions to the VoltSim AI assistant.</string>
+        <key>NSSpeechRecognitionUsageDescription</key>
+        <string>Volt turns your voice into text for the VoltSim AI assistant while you speak.</string>
+        <key>NSPhotoLibraryUsageDescription</key>
+        <string>Volt needs access to your photos so you can attach images to community posts and upload instructor credentials.</string>
+        <key>CFBundleURLTypes</key>
+        <array>
+                <dict>
+                        <key>CFBundleURLSchemes</key>
+                        <array>
+                                <string>com.troonics.volt</string>
+                        </array>
+                </dict>
+        </array>
 </dict>
 </plist>

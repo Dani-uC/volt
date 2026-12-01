@@ -2,6 +2,10 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../community/community_constants.dart' show kOwnerEmail;
+import '../lessons/demo_lesson.dart';
+import '../lessons/lesson_models.dart';
+
 /// Shortcut to the Supabase client (initialised in main.dart).
 SupabaseClient get supabase => Supabase.instance.client;
 
@@ -14,6 +18,9 @@ class DevSession {
   static const email = 'dev@volt.test';
   static const password = 'volt-dev-123';
   static const userId = 'dev-user';
+
+  /// Profile picture chosen during the offline dev session (not persisted).
+  static String? avatarUrl;
 
   /// True while the dev session is active. AuthGate and VoltRepository watch it.
   static final ValueNotifier<bool> active = ValueNotifier<bool>(false);
@@ -46,6 +53,7 @@ class Profile {
   final int xp;
   final int streak;
   final int level;
+  final String? avatarUrl;
 
   const Profile({
     required this.id,
@@ -54,6 +62,7 @@ class Profile {
     required this.xp,
     required this.streak,
     required this.level,
+    this.avatarUrl,
   });
 
   factory Profile.fromMap(Map<String, dynamic> m) => Profile(
@@ -65,6 +74,7 @@ class Profile {
         xp: (m['xp'] as num?)?.toInt() ?? 0,
         streak: (m['streak'] as num?)?.toInt() ?? 0,
         level: (m['level'] as num?)?.toInt() ?? 1,
+        avatarUrl: m['avatar_url'] as String?,
       );
 }
 
@@ -73,20 +83,39 @@ class LessonRow {
   final int position;
   final String title;
   final int minutes;
+  final String? courseId;
+  final String? moduleId;
+  final String courseTitle;
+  final String moduleTitle;
+  final bool courseIsDefault;
 
   const LessonRow({
     required this.id,
     required this.position,
     required this.title,
     required this.minutes,
+    this.courseId,
+    this.moduleId,
+    this.courseTitle = '',
+    this.moduleTitle = '',
+    this.courseIsDefault = false,
   });
 
-  factory LessonRow.fromMap(Map<String, dynamic> m) => LessonRow(
-        id: (m['id'] as num).toInt(),
-        position: (m['position'] as num).toInt(),
-        title: m['title'] as String,
-        minutes: (m['minutes'] as num).toInt(),
-      );
+  factory LessonRow.fromMap(Map<String, dynamic> m) {
+    final course = m['courses'] is Map ? m['courses'] as Map : const {};
+    final module = m['modules'] is Map ? m['modules'] as Map : const {};
+    return LessonRow(
+      id: (m['id'] as num).toInt(),
+      position: (m['position'] as num).toInt(),
+      title: m['title'] as String,
+      minutes: (m['minutes'] as num?)?.toInt() ?? 5,
+      courseId: m['course_id'] as String?,
+      moduleId: m['module_id'] as String?,
+      courseTitle: (course['title'] as String?) ?? '',
+      moduleTitle: (module['title'] as String?) ?? '',
+      courseIsDefault: course['is_default'] == true,
+    );
+  }
 }
 
 class Ranker {
@@ -142,6 +171,113 @@ class SavedCircuit {
 }
 
 /// All Supabase reads/writes the UI needs, in one place.
+/// What the signed-in account may do. Mirrors the server rules
+/// (supabase/volt_structure_roles_xp.sql); the database enforces them, this
+/// only decides what the app shows.
+///
+///  * OWNER         the app owner (confirmed [kOwnerEmail]). Everything.
+///  * ADMIN         profiles.is_admin: owner-level lesson rights, no Admin Panel.
+///  * PROFESSIONAL  approved + verified instructor: creates courses, modules
+///                  and lessons, and manages only their own.
+///  * STUDENT       everyone else.
+class Access {
+  final bool isOwner;
+  final bool isAdminFlag;
+  final String role;
+  final bool isVerifiedPro;
+
+  const Access({
+    this.isOwner = false,
+    this.isAdminFlag = false,
+    this.role = 'student',
+    this.isVerifiedPro = false,
+  });
+
+  bool get isProfessional => role == 'instructor' && isVerifiedPro;
+
+  /// Sees and edits every lesson (not just their own).
+  bool get seesAllLessons => isOwner || isAdminFlag;
+
+  bool get canAuthorLessons => seesAllLessons || isProfessional;
+
+  String get label => isOwner
+      ? 'OWNER'
+      : isAdminFlag
+          ? 'ADMIN'
+          : isProfessional
+              ? 'PROFESSIONAL'
+              : 'STUDENT';
+
+  static bool get _emailIsOwner {
+    final u = supabase.auth.currentUser;
+    final email = u?.email;
+    return email != null &&
+        email.toLowerCase() == kOwnerEmail.toLowerCase() &&
+        u?.emailConfirmedAt != null;
+  }
+
+  static Future<Access> fetch() async {
+    if (DevSession.active.value) return const Access(isAdminFlag: true);
+    final uid = VoltRepository.currentUserId;
+    if (uid == null) return const Access();
+    final owner = _emailIsOwner;
+    try {
+      final row = await supabase
+          .from('profiles')
+          .select('is_admin, role, is_verified_pro')
+          .eq('id', uid)
+          .maybeSingle();
+      return Access(
+        isOwner: owner,
+        isAdminFlag: row?['is_admin'] == true,
+        role: (row?['role'] as String?) ?? 'student',
+        isVerifiedPro: row?['is_verified_pro'] == true,
+      );
+    } catch (_) {
+      return Access(isOwner: owner); // columns not migrated yet, or offline
+    }
+  }
+}
+
+/// What the server did when a lesson was completed.
+class LessonReward {
+  final int awarded;
+  final bool alreadyCompleted;
+  final int totalXp;
+  final int level;
+
+  const LessonReward({
+    required this.awarded,
+    required this.alreadyCompleted,
+    required this.totalXp,
+    required this.level,
+  });
+
+  factory LessonReward.fromMap(Map<String, dynamic> m) => LessonReward(
+        awarded: (m['awarded'] as num?)?.toInt() ?? 0,
+        alreadyCompleted: m['already_completed'] == true,
+        totalXp: (m['total_xp'] as num?)?.toInt() ?? 0,
+        level: (m['level'] as num?)?.toInt() ?? 1,
+      );
+}
+
+/// A finished lesson, for the "Lessons" tab on the profile.
+class CompletedLesson {
+  final int id;
+  final String title;
+  final String courseTitle;
+  final int xp;
+  final DateTime? completedAt;
+
+  const CompletedLesson({
+    required this.id,
+    required this.title,
+    required this.courseTitle,
+    required this.xp,
+    required this.completedAt,
+  });
+}
+
 class VoltRepository {
   const VoltRepository._();
 
@@ -149,16 +285,22 @@ class VoltRepository {
       ? DevSession.userId
       : supabase.auth.currentUser?.id;
 
+  /// Bumped after something changes the learner's progress (a lesson was
+  /// completed). The Learn and Profile tabs listen and reload, because the
+  /// tabs stay alive in the bottom navigation.
+  static final ValueNotifier<int> progressRevision = ValueNotifier<int>(0);
+
   // ---- profile -----------------------------------------------------
   static Future<Profile?> fetchOwnProfile() async {
     if (DevSession.active.value) {
-      return const Profile(
+      return Profile(
         id: DevSession.userId,
         displayName: 'Daniel',
         username: 'you',
         xp: 4290,
         streak: 12,
         level: 6,
+        avatarUrl: DevSession.avatarUrl,
       );
     }
     final uid = currentUserId;
@@ -190,20 +332,209 @@ class VoltRepository {
   }
 
   // ---- learning path -----------------------------------------------
+
+  /// Offline dev-session lessons. Lesson 2 carries the full demo content so
+  /// the player and the admin screens can be tried without Supabase.
+  static final List<Lesson> _devLessons = _seedDevLessons();
+  static int _devNextId = 100;
+
+  static List<Lesson> _seedDevLessons() {
+    const rows = [
+      ('Voltage & Current', 6),
+      ("Ohm's Law", 8),
+      ('Series Circuits', 7),
+      ('Parallel Circuits', 8),
+      ('Capacitors', 10),
+      ('Diodes & Rectifiers', 9),
+      ('Logic Gates', 12),
+    ];
+    return [
+      for (final (i, r) in rows.indexed)
+        Lesson(
+          id: i + 1,
+          title: r.$1,
+          order: i + 1,
+          published: true,
+          steps: i == 1 ? buildDemoLesson().steps : [],
+        )
+          ..courseId = 'dev-course'
+          ..moduleId = 'dev-module'
+          ..courseTitle = 'Volt Fundamentals'
+          ..moduleTitle = 'Getting started',
+    ];
+  }
+
   static Future<List<LessonRow>> fetchLessons() async {
     if (DevSession.active.value) {
-      return const [
-        LessonRow(id: 1, position: 1, title: 'Voltage & Current', minutes: 6),
-        LessonRow(id: 2, position: 2, title: "Ohm's Law", minutes: 8),
-        LessonRow(id: 3, position: 3, title: 'Series Circuits', minutes: 7),
-        LessonRow(id: 4, position: 4, title: 'Parallel Circuits', minutes: 8),
-        LessonRow(id: 5, position: 5, title: 'Capacitors', minutes: 10),
-        LessonRow(id: 6, position: 6, title: 'Diodes & Rectifiers', minutes: 9),
-        LessonRow(id: 7, position: 7, title: 'Logic Gates', minutes: 12),
+      final published = _devLessons.where((l) => l.published).toList()
+        ..sort((a, b) => a.order.compareTo(b.order));
+      return [
+        for (final l in published)
+          LessonRow(
+            id: l.id!,
+            position: l.order,
+            title: l.title,
+            minutes: l.steps.isEmpty ? 6 : l.minutes,
+            courseId: l.courseId ?? 'dev-course',
+            moduleId: l.moduleId ?? 'dev-module',
+            courseTitle: l.courseTitle ?? 'Volt Fundamentals',
+            moduleTitle: l.moduleTitle ?? 'Getting started',
+            courseIsDefault: (l.courseId ?? 'dev-course') == 'dev-course',
+          ),
       ];
     }
-    final rows = await supabase.from('lessons').select().order('position');
+    final rows = await supabase
+        .from('lessons')
+        .select('*, courses(title, is_default), modules(title)')
+        .eq('published', true)
+        .order('position');
     return rows.map(LessonRow.fromMap).toList();
+  }
+
+  /// Full lesson (with steps) for the player.
+  static Future<Lesson?> fetchLesson(int id) async {
+    if (DevSession.active.value) {
+      for (final l in _devLessons) {
+        if (l.id == id) return l;
+      }
+      return null;
+    }
+    final row = await supabase
+        .from('lessons')
+        .select()
+        .eq('id', id)
+        .maybeSingle();
+    return row == null ? null : _lessonFromRow(row);
+  }
+
+  static Lesson _lessonFromRow(Map<String, dynamic> r) {
+    final raw = r['content'];
+    final content = raw is Map ? Map<String, dynamic>.from(raw) : <String, dynamic>{};
+    final lesson = Lesson.fromContentJson(
+      content,
+      id: (r['id'] as num).toInt(),
+      published: r['published'] == true,
+      fallbackTitle: r['title'] as String?,
+    );
+    // The columns are the source of truth for these.
+    lesson.title = (r['title'] as String?) ?? lesson.title;
+    lesson.order = (r['position'] as num?)?.toInt() ?? lesson.order;
+    lesson.courseId = r['course_id'] as String?;
+    lesson.moduleId = r['module_id'] as String?;
+    lesson.ownerId = r['owner_id'] as String?;
+    final course = r['courses'];
+    final module = r['modules'];
+    if (course is Map) lesson.courseTitle = course['title'] as String?;
+    if (module is Map) lesson.moduleTitle = module['title'] as String?;
+    return lesson;
+  }
+
+  // ---- admin -------------------------------------------------------
+
+  /// True only for the account whose profile has is_admin = true (set by you
+  /// in the Supabase SQL editor; see supabase/lessons_admin.sql). Row-level
+  /// security enforces the same rule on the server, so this only decides
+  /// whether the Admin entry is shown.
+  static Future<bool> isAdmin() async {
+    if (DevSession.active.value) return true;
+    final uid = currentUserId;
+    if (uid == null) return false;
+    try {
+      final row = await supabase
+          .from('profiles')
+          .select('is_admin')
+          .eq('id', uid)
+          .maybeSingle();
+      return row?['is_admin'] == true;
+    } catch (_) {
+      return false; // column not migrated yet, or offline
+    }
+  }
+
+  /// The lessons the signed-in author can manage, drafts included: every
+  /// lesson for the owner / admins, only their own for a professional.
+  static Future<List<Lesson>> fetchAllLessons() async {
+    if (DevSession.active.value) {
+      return List<Lesson>.of(_devLessons)
+        ..sort((a, b) => a.order.compareTo(b.order));
+    }
+    final access = await Access.fetch();
+    final uid = currentUserId;
+    final base =
+        supabase.from('lessons').select('*, courses(title), modules(title)');
+    final rows = await (access.seesAllLessons || uid == null
+            ? base
+            : base.eq('owner_id', uid))
+        .order('position');
+    return rows.map(_lessonFromRow).toList();
+  }
+
+  /// Inserts or updates [lesson] (including its published flag). A lesson
+  /// must belong to a course and a module: the database refuses it otherwise.
+  static Future<Lesson> saveLesson(Lesson lesson) async {
+    if (!lesson.hasPlace) {
+      throw StateError(
+        'Choose the course and the module this lesson belongs to first.',
+      );
+    }
+    if (DevSession.active.value) {
+      if (lesson.id == null) {
+        lesson.id = _devNextId++;
+        _devLessons.add(lesson);
+      } else {
+        final i = _devLessons.indexWhere((l) => l.id == lesson.id);
+        if (i >= 0) {
+          _devLessons[i] = lesson;
+        } else {
+          _devLessons.add(lesson);
+        }
+      }
+      return lesson;
+    }
+    final row = {
+      'title': lesson.title,
+      'position': lesson.order,
+      'minutes': lesson.minutes,
+      'content': lesson.toContentJson(),
+      'published': lesson.published,
+      'course_id': lesson.courseId,
+      'module_id': lesson.moduleId,
+      'updated_at': DateTime.now().toUtc().toIso8601String(),
+    };
+    try {
+      if (lesson.id == null) {
+        final res =
+            await supabase.from('lessons').insert(row).select('id').single();
+        lesson.id = (res['id'] as num).toInt();
+      } else {
+        await supabase.from('lessons').update(row).eq('id', lesson.id!);
+      }
+    } on PostgrestException catch (e) {
+      if (e.code == '23505') {
+        throw StateError(
+          'Another lesson in this course already uses order ${lesson.order}. '
+          'Pick a different Order number.',
+        );
+      }
+      if (e.code == '42501') {
+        throw StateError(
+          'You can only create and edit lessons in your own courses.',
+        );
+      }
+      if (e.code == '23502' || e.code == '23514') {
+        throw StateError(e.message);
+      }
+      rethrow;
+    }
+    return lesson;
+  }
+
+  static Future<void> deleteLesson(int id) async {
+    if (DevSession.active.value) {
+      _devLessons.removeWhere((l) => l.id == id);
+      return;
+    }
+    await supabase.from('lessons').delete().eq('id', id);
   }
 
   static Future<Set<int>> fetchCompletedLessonIds() async {
@@ -217,11 +548,56 @@ class VoltRepository {
     return rows.map((r) => (r['lesson_id'] as num).toInt()).toSet();
   }
 
-  /// Marks a lesson complete and awards XP (enforced server-side).
-  /// Not called from the UI yet because lesson screens don't exist.
-  static Future<void> completeLesson(int lessonId) async {
-    if (DevSession.active.value) return; // dev session: nothing is saved
-    await supabase.rpc('complete_lesson', params: {'p_lesson_id': lessonId});
+  /// Marks a lesson complete. The server awards the lesson's own XP (capped
+  /// at 100) and returns what happened; null in the offline dev session, or
+  /// if the database still has the old `complete_lesson` that returns nothing.
+  static Future<LessonReward?> completeLesson(int lessonId) async {
+    if (DevSession.active.value) return null; // dev session: nothing is saved
+    final res =
+        await supabase.rpc('complete_lesson', params: {'p_lesson_id': lessonId});
+    progressRevision.value++;
+    if (res is Map) return LessonReward.fromMap(Map<String, dynamic>.from(res));
+    return null;
+  }
+
+  /// Finished lessons, newest first (profile > Lessons tab).
+  static Future<List<CompletedLesson>> fetchCompletedLessons() async {
+    if (DevSession.active.value) {
+      return [
+        for (final l in _devLessons.where((l) => const {1, 2, 3}.contains(l.id)))
+          CompletedLesson(
+            id: l.id!,
+            title: l.title,
+            courseTitle: 'Volt Fundamentals',
+            xp: l.xp,
+            completedAt: DateTime.now().subtract(Duration(days: l.id!)),
+          ),
+      ];
+    }
+    final uid = currentUserId;
+    if (uid == null) return const [];
+    final rows = await supabase
+        .from('lesson_progress')
+        .select('lesson_id, completed_at, lessons(id, title, xp:content->>xp, courses(title))')
+        .eq('user_id', uid)
+        .order('completed_at', ascending: false);
+    final out = <CompletedLesson>[];
+    for (final r in rows) {
+      final l = r['lessons'];
+      if (l is! Map) continue; // lesson was deleted or is hidden now
+      final course = l['courses'];
+      final rawXp = int.tryParse('${l['xp']}') ?? 10;
+      out.add(
+        CompletedLesson(
+          id: (l['id'] as num).toInt(),
+          title: (l['title'] as String?) ?? 'Lesson',
+          courseTitle: course is Map ? (course['title'] as String? ?? '') : '',
+          xp: rawXp.clamp(0, 100),
+          completedAt: DateTime.tryParse('${r['completed_at']}')?.toLocal(),
+        ),
+      );
+    }
+    return out;
   }
 
   // ---- badges ------------------------------------------------------

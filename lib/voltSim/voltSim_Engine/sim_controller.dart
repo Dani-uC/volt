@@ -1,11 +1,13 @@
+import 'dart:math' as math;
 import 'dart:async';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
 
 import '../circuit_model.dart';
+import '../component_limits.dart';
 import 'netlist_builder.dart'; // your unified netlist file; use its real name
 import 'circuit_isolate.dart';
 import 'scope_trace.dart';
+import '../sim_view.dart';
 
 /// Result of asking the scope to plot something.
 enum AddTraceResult { added, alreadyPresent, full, invalid }
@@ -29,7 +31,7 @@ class MonitorNet {
   final List<String> pinNames;
 }
 
-class SimController extends ChangeNotifier {
+class SimController extends SimView {
   final _engine = CircuitEngineHandle();
   StreamSubscription<EngineEvent>? _sub;
   Netlist? _net;
@@ -41,9 +43,20 @@ class SimController extends ChangeNotifier {
   bool _circuitLoaded = false;
   bool _resumeAfterLoad = false;
 
+  /// True once the current circuit has been loaded into the engine and is
+  /// ready to run. The lesson window uses this to auto-start.
+  bool get circuitLoaded => _circuitLoaded && !_loadingCircuit;
+
+  /// The board last given to the engine (read-only use by the monitor).
+  CircuitBoard? get board => _board;
+
+  @override
   SimulationSnapshot? snapshot;
+  @override
   List<String> errors = const [];
+  @override
   String? engineError;
+  @override
   bool running = false;
 
   // ------------------------------------------------------------------
@@ -87,8 +100,38 @@ class SimController extends ChangeNotifier {
   double _loadedDt = 0.0;
 
   /// Integration step actually in force for the next load.
-  double get effectiveDt =>
-      autoTimeStep ? autoTimeStepFor(timeScale) : manualTimeStep;
+  double get effectiveDt {
+    if (!autoTimeStep) return manualTimeStep;
+    final byRate = autoTimeStepFor(timeScale);
+    final hz = _highestSourceHz();
+    if (hz <= 0) return byRate;
+    // Fidelity first: a fast source needs enough steps per period (about
+    // 40) or the wave is drawn wrongly, even if that slows the simulation.
+    return math.min(byRate, stepForFrequency(hz));
+  }
+
+  /// Largest ladder step that gives at least [stepsPerPeriod] steps per
+  /// period of a [hz] signal (never below the smallest step).
+  static double stepForFrequency(double hz, {double stepsPerPeriod = 40}) {
+    final wanted = 1.0 / (hz * stepsPerPeriod);
+    var best = timeStepLadder.first;
+    for (final step in timeStepLadder) {
+      if (step <= wanted * (1 + 1e-9)) best = step;
+    }
+    return best;
+  }
+
+  /// Highest source frequency (Hz) on the board, or 0 when there is none.
+  double _highestSourceHz() {
+    final board = _board;
+    if (board == null) return 0.0;
+    var best = 0.0;
+    for (final c in board.components.values) {
+      final f = c.params['frequencyHz'];
+      if (f is num && f.isFinite && f > best) best = f.toDouble();
+    }
+    return best;
+  }
 
   /// Backwards-compatible alias.
   double get dt => effectiveDt;
@@ -164,6 +207,7 @@ class SimController extends ChangeNotifier {
 
   bool get scopeFull => traces.length >= kMaxScopeTraces;
 
+  @override
   Future<void> init() async {
     await _engine.start();
     await _engine.ready;
@@ -183,6 +227,7 @@ class SimController extends ChangeNotifier {
         if (buf.length > _scopeLen) buf.removeAt(0);
       }
       _ingestSamples(e);
+      _checkLimits();
       // Data is stored immediately, but listeners are told at most once per
       // display frame so the UI rebuilds in step with vsync.
       _notifyOnNextFrame();
@@ -413,6 +458,7 @@ class SimController extends ChangeNotifier {
 
   /// Call when connectivity or the component set changes (add/delete
   /// part or wire). NOT on drags or value edits.
+  @override
   void rebuild(CircuitBoard board, {bool preserveTransientState = true}) {
     _board = board;
     _rebuildDebounce?.cancel();
@@ -504,6 +550,7 @@ class SimController extends ChangeNotifier {
     });
   }
 
+  @override
   void start() {
     if (_loadingCircuit) {
       _resumeAfterLoad = true;
@@ -516,6 +563,7 @@ class SimController extends ChangeNotifier {
     notifyListeners();
   }
 
+  @override
   void stop() {
     // Stop also cancels an automatic resume waiting for a circuit load.
     _resumeAfterLoad = false;
@@ -524,7 +572,64 @@ class SimController extends ChangeNotifier {
     notifyListeners();
   }
 
+  // ------------------------------------------------------------------
+  // PART LIMITS (see component_limits.dart)
+  // ------------------------------------------------------------------
+
+  /// Consecutive frames each part has been over its limit; a part is only
+  /// destroyed after a few frames so a one-frame numerical spike cannot
+  /// blow it.
+  final Map<String, int> _overstressFrames = {};
+  static const int _framesToBlow = 3;
+  String? _blowMessage;
+
+  void _checkLimits() {
+    final board = _board;
+    if (board == null) return;
+    String? message;
+    final ids = <String>[];
+    for (final c in board.components.values) {
+      if (!canBlow(c.def.engineType) || isBlown(c)) continue;
+      final reason = overstress(
+        c,
+        current: currentThroughComponent(c),
+        voltage: voltageAcrossComponent(c),
+      );
+      if (reason == null) {
+        _overstressFrames.remove(c.id);
+        continue;
+      }
+      final n = (_overstressFrames[c.id] ?? 0) + 1;
+      if (n >= _framesToBlow) {
+        _overstressFrames.remove(c.id);
+        ids.add(c.id);
+        message = '$reason: part destroyed';
+      } else {
+        _overstressFrames[c.id] = n;
+      }
+    }
+    if (ids.isEmpty) return;
+    _blowMessage = message;
+    // Board edits are picked up by the canvas, which reloads the circuit.
+    for (final id in ids) {
+      board.blowComponent(id);
+    }
+  }
+
+  @override
+  String? takeBlowMessage() {
+    final m = _blowMessage;
+    _blowMessage = null;
+    return m;
+  }
+
+  @override
+  List<ScopeTrace> get probeTraces => traces;
+
+  @override
   void reset(CircuitBoard board) {
+    _overstressFrames.clear();
+    board.repairAll(); // a reset also replaces destroyed parts
     stop(); // running = false first, so rebuild won't auto-resume
     // Unlike a switch/topology change, an explicit reset clears stored energy.
     rebuild(board, preserveTransientState: false);
@@ -533,6 +638,7 @@ class SimController extends ChangeNotifier {
   /// Dial drag. Live for R / V / I; everything else needs a reload.
   /// Update the component's params on the board BEFORE calling this, so a
   /// rebuild picks up the new value.
+  @override
   void setValue(String label, String engineType, double v, CircuitBoard board) {
     const liveTypes = {'resistor', 'voltageSource', 'currentSource'};
     if (liveTypes.contains(engineType)) {
@@ -544,6 +650,7 @@ class SimController extends ChangeNotifier {
 
   // --- Read helpers for painters/panels ---
 
+  @override
   double? voltageAtPin(PinRef p) {
     final n = _net?.pinNode[p];
     final s = snapshot;
@@ -588,6 +695,7 @@ class SimController extends ChangeNotifier {
   /// The engine's primary component current follows the component's defined
   /// terminal/branch orientation. For multi-terminal parts, use
   /// [currentAtPin] when a specific terminal current is required.
+  @override
   double? currentThroughComponent(PlacedComponent component) {
     if (component.def.isGround || component.def.engineType == null) {
       return null;
@@ -605,6 +713,7 @@ class SimController extends ChangeNotifier {
   ///
   /// The solver's branch-current sign follows the wire element's node order,
   /// which is the same order used when the wire branch is built.
+  @override
   double? currentThroughWire(String wireId) {
     final label = _net?.wireLabelById[wireId] ?? '__WIRE_$wireId';
     return snapshot?.componentCurrents[label];
@@ -615,6 +724,7 @@ class SimController extends ChangeNotifier {
   /// This is the conventional two-terminal voltage V(pin 0) - V(pin 1).
   /// Components with fewer than two pins (such as ground) have no voltage
   /// across them and return null.
+  @override
   double? voltageAcrossComponent(PlacedComponent component) {
     if (component.def.pins.length < 2) return null;
 

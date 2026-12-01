@@ -1444,9 +1444,12 @@ void main() {
 
       expect(errors, isEmpty);
 
-      // Attempt to replace it with a circuit containing a floating node.
-      engine.loadCircuit(2, [
-        ComponentSpec('resistor', 'R2', [1, 0], {'ohms': 1000.0}),
+      // Attempt to replace it with an invalid circuit: two ideal voltage
+      // sources in parallel (a voltage-source loop is singular). A merely
+      // floating node is no longer an error: GMIN cures it, as in SPICE.
+      engine.loadCircuit(1, [
+        ComponentSpec('voltageSource', 'V2', [1, 0], {'volts': 5.0}),
+        ComponentSpec('voltageSource', 'V3', [1, 0], {'volts': 3.0}),
       ]);
 
       await Future<void>.delayed(const Duration(milliseconds: 200));
@@ -1871,9 +1874,11 @@ void main() {
 
           expect(first.nodeVoltages[0], closeTo(5.0, 1e-6));
 
-          // Attempt to replace the running circuit with an invalid one.
-          engine.loadCircuit(2, [
-            ComponentSpec('resistor', 'R2', [1, 0], {'ohms': 1000.0}),
+          // Attempt to replace the running circuit with an invalid one:
+          // a voltage-source loop (a floating node is cured by GMIN now).
+          engine.loadCircuit(1, [
+            ComponentSpec('voltageSource', 'V2', [1, 0], {'volts': 5.0}),
+            ComponentSpec('voltageSource', 'V3', [1, 0], {'volts': 3.0}),
           ]);
 
           final loadError = await engine.events
@@ -1953,12 +1958,13 @@ void main() {
 
           final third = await thirdSnapshot.timeout(const Duration(seconds: 3));
 
-          // Backward Euler:
-          // I(n) = (5 + 10 * I(n-1)) / 11
-          // I(1) = 0.454545 A
-          // I(2) = 0.867769 A
-          // I(3) = 1.243426 A
-          expect(third.componentCurrents['L1'], closeTo(1.243426, 1e-5));
+          // Step 1 is backward Euler (first step after a start), steps 2-3
+          // use the trapezoidal rule (SPICE default):
+          //   BE:   I(1) = (5 + 10 * 0) / 11            = 0.454545 A
+          //   trap: (R + 2L/dt) I(n) = 5 + (2L/dt) I(n-1) + vL(n-1)
+          // I(2) = 0.887446 A
+          // I(3) = 1.279118 A
+          expect(third.componentCurrents['L1'], closeTo(1.279118, 1e-5));
         } finally {
           engine.dispose();
         }
@@ -2082,11 +2088,11 @@ void main() {
 
           final third = await thirdSnapshot.timeout(const Duration(seconds: 3));
 
-          // Backward Euler:
-          // V1 = 5 / 11 = 0.454545...
-          // V2 = (5 + 10 * V1) / 11 = 0.867768...
-          // V3 = (5 + 10 * V2) / 11 = 1.243426...
-          expect(third.nodeVoltages[1], closeTo(1.243426, 1e-5));
+          // Step 1 is backward Euler, steps 2-3 use the trapezoidal rule:
+          // V1 = 5 / 11 = 0.454545...   (i1 = 10 * V1 = 4.545455)
+          // V2 = (5 + 20 * V1 + i1) / 21 = 0.887446...
+          // V3 = (5 + 20 * V2 + i2) / 21 = 1.279118...  (i2 = 5 - V2)
+          expect(third.nodeVoltages[1], closeTo(1.279118, 1e-5));
         } finally {
           engine.dispose();
         }
@@ -2332,7 +2338,14 @@ void main() {
           (s) => s.simTime > beforeUpdate.simTime,
         );
 
-        final expectedVoltage = (5.0 + 20.0 * previousVoltage) / 21.0;
+        // The capacitor keeps its trapezoidal history (voltage AND current)
+        // across the stop/restart, so the next step is trapezoidal:
+        //   (1/R + 2C/dt) V = 5/R + (2C/dt) V_prev + i_prev,  R = 2, C/dt = 10
+        // i_prev is the capacitor current after step 1 = (5 - V_prev) / 1.
+        final previousCurrent = (5.0 - previousVoltage) / 1.0;
+        final expectedVoltage =
+            (5.0 / 2.0 + 20.0 * previousVoltage + previousCurrent) /
+            (20.0 + 0.5);
 
         expect(after.nodeVoltages[1], closeTo(expectedVoltage, 1e-6));
 

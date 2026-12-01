@@ -43,6 +43,15 @@ dependencies:
   supabase_flutter: ^2.18.3
   shared_preferences: ^2.5.6
   file_picker: ^13.4.1
+  audioplayers: ^6.1.0
+  google_sign_in: ^7.2.0
+
+  # Community / instructor verification
+  cached_network_image: ^3.4.1   # feed image gallery
+  image_picker: ^1.1.2           # pick photos (posts + credentials)
+  image: ^4.5.4                  # client-side compression (resize + JPEG)
+  url_launcher: ^6.3.1           # admin: open links / signed credential URL
+  speech_to_text: ^7.0.0         # live voice dictation in the VoltSim AI assistant
 
 dev_dependencies:
   flutter_test:
@@ -59,7 +68,7 @@ dev_dependencies:
 # following page: https://dart.dev/tools/pub/pubspec
 
 # The following section is specific to Flutter packages.
-  my_app: any
+  flutter_launcher_icons: ^0.14.4
 flutter:
 
   # The following line ensures that the Material Icons font is
@@ -67,7 +76,15 @@ flutter:
   # the material Icons class.
   uses-material-design: true
 
+  assets:
+    - assets/sounds/
 
+flutter_launcher_icons:
+  android: true
+  ios: true
+  image_path: "assets/images/volt_logo.png"
+  min_sdk_android: 21
+  remove_alpha_ios: true
   # To add assets to your application, add an assets section, like this:
   # assets:
   #   - images/a_dot_burr.jpeg
@@ -98,3 +115,7 @@ flutter:
   #
   # For details regarding fonts from package dependencies,
   # see https://flutter.dev/to/font-from-package
+
+analyzer:
+  exclude:
+    - supabase/**

@@ -1,0 +1,93 @@
+import 'dart:math' as math;
+
+import 'package:flutter/foundation.dart';
+import 'package:image/image.dart' as img;
+import 'package:image_picker/image_picker.dart';
+
+import 'community_constants.dart';
+
+/// Detects the real type from the first bytes (don't trust file names).
+/// Returns 'image/jpeg', 'image/png', 'image/webp', 'application/pdf' or null.
+String? sniffMime(Uint8List b) {
+  if (b.length >= 3 && b[0] == 0xFF && b[1] == 0xD8 && b[2] == 0xFF) {
+    return 'image/jpeg';
+  }
+  if (b.length >= 8 && b[0] == 0x89 && b[1] == 0x50 && b[2] == 0x4E &&
+      b[3] == 0x47) {
+    return 'image/png';
+  }
+  if (b.length >= 12 &&
+      b[0] == 0x52 && b[1] == 0x49 && b[2] == 0x46 && b[3] == 0x46 &&
+      b[8] == 0x57 && b[9] == 0x45 && b[10] == 0x42 && b[11] == 0x50) {
+    return 'image/webp';
+  }
+  if (b.length >= 4 && b[0] == 0x25 && b[1] == 0x50 && b[2] == 0x44 &&
+      b[3] == 0x46) {
+    return 'application/pdf';
+  }
+  return null;
+}
+
+class _CompressArgs {
+  final Uint8List bytes;
+  final int maxWidth;
+  final int targetBytes;
+  const _CompressArgs(this.bytes, this.maxWidth, this.targetBytes);
+}
+
+/// Resizes to at most [maxWidth] px wide and re-encodes as JPEG, lowering the
+/// quality (then the size) until the result is under [targetBytes].
+/// Runs in a background isolate. Throws [FormatException] for non-images.
+Future<Uint8List> compressImage(
+  Uint8List input, {
+  int maxWidth = kMaxImageWidth,
+  int targetBytes = kTargetImageBytes,
+}) {
+  return compute(_compress, _CompressArgs(input, maxWidth, targetBytes));
+}
+
+Uint8List _compress(_CompressArgs a) {
+  final mime = sniffMime(a.bytes);
+  if (mime == null || mime == 'application/pdf') {
+    throw const FormatException('Only JPEG, PNG or WebP images are allowed.');
+  }
+  var image = img.decodeImage(a.bytes);
+  if (image == null) {
+    throw const FormatException('Could not read this image.');
+  }
+  image = img.bakeOrientation(image);
+
+  // JPEG has no alpha: flatten transparent PNG/WebP onto white.
+  if (image.hasAlpha) {
+    final bg = img.Image(width: image.width, height: image.height);
+    img.fill(bg, color: img.ColorRgb8(255, 255, 255));
+    img.compositeImage(bg, image);
+    image = bg;
+  }
+
+  var width = math.min(image.width, a.maxWidth);
+  Uint8List out = Uint8List(0);
+  for (var round = 0; round < 6; round++) {
+    final resized = image.width > width
+        ? img.copyResize(
+            image,
+            width: width,
+            interpolation: img.Interpolation.average,
+          )
+        : image;
+    for (final q in const [85, 75, 65, 55, 45, 35]) {
+      out = Uint8List.fromList(img.encodeJpg(resized, quality: q));
+      if (out.length <= a.targetBytes) return out;
+    }
+    // Still too big at the lowest quality: shrink the picture and retry.
+    width = math.max(320, (width * 0.8).round());
+  }
+  return out;
+}
+
+/// Asks the user for one photo from the gallery. Null if they cancel.
+Future<Uint8List?> pickRawImage() async {
+  final file = await ImagePicker().pickImage(source: ImageSource.gallery);
+  if (file == null) return null;
+  return file.readAsBytes();
+}

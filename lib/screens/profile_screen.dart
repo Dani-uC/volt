@@ -1,28 +1,34 @@
 import 'package:material_ui/material_ui.dart';
+import '../data/media_repository.dart';
 import '../data/volt_repository.dart';
-import '../l10n/app_localizations.dart';
-import '../localization/locale_controller.dart';
 import '../theme/app_theme.dart';
+import '../widget/volt_item_card.dart';
+import '../widget/volt_mascot.dart' show VoltEmotion;
+import '../admin/admin_lessons_screen.dart';
+import '../admin/admin_panel_screen.dart';
+import '../community/community_widgets.dart'
+    show UserAvatar, friendlyError, showSnack;
+import '../community/image_tools.dart';
+import '../community/instructor_application_screen.dart';
+import '../badges/badge_grid.dart';
+import '../badges/badge_progress.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show SignOutScope;
 
 class _ProfileData {
   final Profile? profile;
   final List<BadgeItem> badges;
   final int circuitCount;
-  const _ProfileData(this.profile, this.badges, this.circuitCount);
-}
-
-IconData _badgeIcon(String key) {
-  switch (key) {
-    case 'bolt':
-      return Icons.bolt_rounded;
-    case 'whatshot':
-      return Icons.whatshot_rounded;
-    case 'memory':
-      return Icons.memory_rounded;
-    default:
-      return Icons.star_rounded;
-  }
+  final int lessonsCompleted;
+  final List<CompletedLesson> completed;
+  final Access access;
+  const _ProfileData(
+    this.profile,
+    this.badges,
+    this.circuitCount,
+    this.lessonsCompleted,
+    this.completed,
+    this.access,
+  );
 }
 
 String _formatNumber(int n) {
@@ -35,6 +41,15 @@ String _formatNumber(int n) {
   return buf.toString();
 }
 
+String _shortDate(DateTime? d) {
+  if (d == null) return '';
+  const m = [
+    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+  ];
+  return '${m[d.month - 1]} ${d.day}';
+}
+
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
 
@@ -44,15 +59,200 @@ class ProfileScreen extends StatefulWidget {
 
 class _ProfileScreenState extends State<ProfileScreen> {
   late Future<_ProfileData> _future = _load();
+  bool _uploadingAvatar = false;
+
+  @override
+  void initState() {
+    super.initState();
+    // The tabs stay alive in the bottom navigation, so refresh the XP, level
+    // and completed lessons whenever a lesson is finished.
+    VoltRepository.progressRevision.addListener(_onProgress);
+  }
+
+  @override
+  void dispose() {
+    VoltRepository.progressRevision.removeListener(_onProgress);
+    super.dispose();
+  }
+
+  void _onProgress() {
+    if (mounted) setState(() => _future = _load());
+  }
 
   Future<_ProfileData> _load() async {
-    final profileF = VoltRepository.fetchOwnProfile();
-    final badgesF = VoltRepository.fetchBadges();
-    final countF = VoltRepository.fetchCircuitCount();
-    return _ProfileData(await profileF, await badgesF, await countF);
+    final (profile, badges, circuits, doneIds, completed, access) = await (
+      VoltRepository.fetchOwnProfile(),
+      VoltRepository.fetchBadges(),
+      VoltRepository.fetchCircuitCount(),
+      VoltRepository.fetchCompletedLessonIds(),
+      // The lesson list is a nicety: if it fails, the rest still loads.
+      VoltRepository.fetchCompletedLessons().catchError(
+        (_) => <CompletedLesson>[],
+      ),
+      Access.fetch(),
+    ).wait;
+    return _ProfileData(
+      profile,
+      badges,
+      circuits,
+      doneIds.length,
+      completed,
+      access,
+    );
+  }
+
+  Future<void> _reload() async {
+    final f = _load();
+    setState(() => _future = f);
+    try {
+      await f;
+    } catch (_) {
+      // FutureBuilder shows the error state.
+    }
   }
 
   void _retry() => setState(() => _future = _load());
+
+  // ---- profile picture -------------------------------------------------
+
+  Future<void> _changeAvatar(bool hasAvatar) async {
+    if (_uploadingAvatar) return;
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: AppColors.surface,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(20, 16, 20, 6),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  'Profile picture',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                ),
+              ),
+            ),
+            ListTile(
+              leading: const Icon(Icons.photo_library_outlined),
+              title: const Text('Choose from gallery'),
+              onTap: () => Navigator.pop(ctx, 'pick'),
+            ),
+            if (hasAvatar)
+              ListTile(
+                leading: const Icon(Icons.delete_outline_rounded,
+                    color: AppColors.danger),
+                title: const Text('Remove picture'),
+                onTap: () => Navigator.pop(ctx, 'remove'),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (choice == null || !mounted) return;
+
+    setState(() => _uploadingAvatar = true);
+    try {
+      if (choice == 'remove') {
+        await MediaRepository.removeAvatar();
+      } else {
+        final raw = await pickRawImage();
+        if (raw == null) {
+          if (mounted) setState(() => _uploadingAvatar = false);
+          return;
+        }
+        final small = await compressImage(
+          raw,
+          maxWidth: 512,
+          targetBytes: 150 * 1024,
+        );
+        await MediaRepository.setAvatar(small);
+      }
+      if (!mounted) return;
+      setState(() {
+        _uploadingAvatar = false;
+        _future = _load();
+      });
+    } on FormatException catch (e) {
+      if (!mounted) return;
+      setState(() => _uploadingAvatar = false);
+      showSnack(context, e.message);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _uploadingAvatar = false);
+      final s = e.toString();
+      showSnack(
+        context,
+        s.contains('permission denied') || s.contains('42501')
+            ? 'Profile pictures need the latest database update '
+                '(run supabase/volt_structure_roles_xp.sql).'
+            : friendlyError(e),
+      );
+    }
+  }
+
+  // ---- owner / professional shortcuts ---------------------------------
+
+  void _openTools(Access access) {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: AppColors.surface,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                access.label,
+                style: const TextStyle(
+                  color: AppColors.amber,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 1.2,
+                ),
+              ),
+              const SizedBox(height: 12),
+              if (access.canAuthorLessons)
+                _SettingsTile(
+                  icon: Icons.edit_note_rounded,
+                  label: access.seesAllLessons
+                      ? 'Admin · Lessons'
+                      : 'Professional · My lessons',
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const AdminLessonsScreen(),
+                      ),
+                    );
+                  },
+                ),
+              if (access.isOwner) ...[
+                const SizedBox(height: 10),
+                _SettingsTile(
+                  icon: Icons.shield_outlined,
+                  label: 'Owner · Admin Panel',
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const AdminPanelScreen(),
+                      ),
+                    );
+                  },
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  // ---- build -----------------------------------------------------------
 
   @override
   Widget build(BuildContext context) {
@@ -61,214 +261,261 @@ class _ProfileScreenState extends State<ProfileScreen> {
       builder: (context, snapshot) {
         final data = snapshot.data;
         final p = data?.profile;
+        final access = data?.access;
+        final showTools = access != null &&
+            (access.canAuthorLessons || access.isOwner || access.seesAllLessons);
+        final toolsAccess = showTools ? access : null; // non-null when shown
 
-        return CustomScrollView(
-          slivers: [
-            // Always visible, so Settings (and Log out) work even if loading fails.
-            SliverAppBar(
-              pinned: true,
-              title: const Text('Profile'),
-              actions: [
-                Padding(
-                  padding: const EdgeInsets.only(right: 12),
-                  child: IconButton(
-                    tooltip: AppLocalizations.of(context).settingsTooltip,
-                    icon: const Icon(Icons.settings_outlined),
-                    onPressed: () {
-                      Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) => const SettingsScreen(),
-                        ),
-                      );
-                    },
-                  ),
-                ),
-              ],
-            ),
-            if (snapshot.hasError)
-              SliverFillRemaining(
-                hasScrollBody: false,
-                child: Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Text("Couldn't load your profile."),
-                      const SizedBox(height: 12),
-                      OutlinedButton(
-                        onPressed: _retry,
-                        child: const Text('Retry'),
-                      ),
-                    ],
-                  ),
-                ),
-              )
-            else if (data == null)
-              const SliverFillRemaining(
-                hasScrollBody: false,
-                child: Center(child: CircularProgressIndicator()),
-              )
-            else
-              SliverPadding(
-                padding: const EdgeInsets.fromLTRB(20, 6, 20, 32),
-                sliver: SliverList(
-                  delegate: SliverChildListDelegate([
-                    Container(
-                      padding: const EdgeInsets.all(20),
-                      decoration: panelDecoration(
-                        color: AppColors.surfaceElevated,
-                        radius: 24,
-                      ),
-                      child: Column(
-                        children: [
-                          Container(
-                            width: 78,
-                            height: 78,
-                            decoration: const BoxDecoration(
-                              color: AppColors.accentTint,
-                              shape: BoxShape.circle,
-                            ),
-                            child: const Icon(Icons.person_rounded,
-                                color: AppColors.accent, size: 39),
-                          ),
-                          const SizedBox(height: 14),
-                          Text(p?.displayName ?? 'Learner',
-                              style: const TextStyle(
-                                  fontSize: 20, fontWeight: FontWeight.w800)),
-                          const SizedBox(height: 4),
-                          Text(
-                            'Level ${p?.level ?? 1}',
-                            style: const TextStyle(
-                                color: AppColors.textSecondary, fontSize: 13),
-                          ),
-                          const SizedBox(height: 18),
-                          Row(
-                            children: [
-                              Expanded(
-                                child: _StatChip(
-                                    label: 'XP',
-                                    value: _formatNumber(p?.xp ?? 0),
-                                    color: AppColors.accent),
-                              ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: _StatChip(
-                                    label: 'Streak',
-                                    value: '${p?.streak ?? 0}d',
-                                    color: AppColors.amber),
-                              ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: _StatChip(
-                                    label: 'Circuits',
-                                    value: '${data.circuitCount}',
-                                    color: AppColors.blue),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
+        return DefaultTabController(
+          length: 2,
+          child: Column(
+            children: [
+              // Always visible, so Settings (and Log out) work even if loading fails.
+              AppBar(
+                automaticallyImplyLeading: false,
+                title: const Text('Profile'),
+                actions: [
+                  if (toolsAccess != null)
+                    IconButton(
+                      tooltip: toolsAccess.label == 'PROFESSIONAL'
+                          ? 'Professional tools'
+                          : 'Admin tools',
+                      icon: const Icon(Icons.admin_panel_settings_outlined),
+                      onPressed: () => _openTools(toolsAccess),
                     ),
-                    const SizedBox(height: 28),
-                    Text('BADGES',
-                        style: Theme.of(context).textTheme.labelSmall),
-                    const SizedBox(height: 12),
-                    LayoutBuilder(
-                      builder: (context, constraints) {
-                        // Three badges per row, same spacing as before.
-                        final w = (constraints.maxWidth - 20) / 3;
-                        return Wrap(
-                          spacing: 10,
-                          runSpacing: 10,
-                          children: [
-                            for (final b in data.badges)
-                              SizedBox(
-                                width: w,
-                                child: _Badge(
-                                  icon: _badgeIcon(b.iconKey),
-                                  label: b.label,
-                                  earned: b.earned,
-                                ),
-                              ),
-                          ],
+                  Padding(
+                    padding: const EdgeInsets.only(right: 12),
+                    child: IconButton(
+                      tooltip: 'Settings',
+                      icon: const Icon(Icons.settings_outlined),
+                      onPressed: () {
+                        Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => const SettingsScreen(),
+                          ),
                         );
                       },
                     ),
-                  ]),
+                  ),
+                ],
+              ),
+
+              // The profile card is always on screen, whichever tab is open.
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
+                child: _ProfileCard(
+                  profile: p,
+                  loading: data == null && !snapshot.hasError,
+                  circuitCount: data?.circuitCount,
+                  roleLabel: (access != null && access.label != 'STUDENT')
+                      ? access.label
+                      : null,
+                  uploading: _uploadingAvatar,
+                  onAvatarTap: () => _changeAvatar(
+                    (p?.avatarUrl ?? '').isNotEmpty,
+                  ),
                 ),
               ),
-          ],
+
+              const TabBar(
+                indicatorColor: AppColors.accent,
+                labelColor: AppColors.accent,
+                unselectedLabelColor: AppColors.textMuted,
+                labelStyle: TextStyle(fontWeight: FontWeight.w800),
+                tabs: [
+                  Tab(text: 'Badges'),
+                  Tab(text: 'Lessons'),
+                ],
+              ),
+
+              Expanded(
+                child: snapshot.hasError
+                    ? Center(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Text("Couldn't load your profile."),
+                            const SizedBox(height: 12),
+                            OutlinedButton(
+                              onPressed: _retry,
+                              child: const Text('Retry'),
+                            ),
+                          ],
+                        ),
+                      )
+                    : data == null
+                    ? const Center(child: CircularProgressIndicator())
+                    : TabBarView(
+                        children: [
+                          _BadgesTab(data: data, onRefresh: _reload),
+                          _LessonsTab(data: data, onRefresh: _reload),
+                        ],
+                      ),
+              ),
+            ],
+          ),
         );
       },
     );
   }
 }
 
-class _StatChip extends StatelessWidget {
-  final String label;
-  final String value;
-  final Color color;
-
-  const _StatChip({
-    required this.label,
-    required this.value,
-    required this.color,
+/// Avatar + name + level + XP / streak / circuits. Stays visible on every tab.
+class _ProfileCard extends StatelessWidget {
+  const _ProfileCard({
+    required this.profile,
+    required this.loading,
+    required this.circuitCount,
+    required this.roleLabel,
+    required this.uploading,
+    required this.onAvatarTap,
   });
+
+  final Profile? profile;
+  final bool loading;
+  final int? circuitCount;
+  final String? roleLabel;
+  final bool uploading;
+  final VoidCallback onAvatarTap;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(vertical: 12),
-      decoration: BoxDecoration(
-        color: AppColors.background,
-        borderRadius: BorderRadius.circular(16),
-      ),
+    final p = profile;
+    final name = p?.displayName ?? 'Learner';
+    String stat(String? v) => loading ? '–' : (v ?? '0');
+
+    // No card: avatar and name sit straight on the screen background.
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 2),
       child: Column(
         children: [
-          Text(value,
-              style: TextStyle(
-                  fontWeight: FontWeight.w800,
-                  fontSize: 16,
-                  color: color)),
-          const SizedBox(height: 3),
-          Text(label,
-              style: const TextStyle(
-                  fontSize: 10, color: AppColors.textMuted)),
-        ],
-      ),
-    );
-  }
-}
-
-class _Badge extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final bool earned;
-
-  const _Badge({
-    required this.icon,
-    required this.label,
-    required this.earned,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(vertical: 16),
-      decoration: BoxDecoration(color: earned ? AppColors.surfaceElevated : AppColors.surface, borderRadius: BorderRadius.circular(18), border: Border(bottom: BorderSide(color: earned ? AppColors.accent : AppColors.border, width: 3))),
-      child: Column(
-        children: [
-          Icon(icon,
-              size: 26,
-              color: earned ? AppColors.accent : AppColors.textMuted),
-          const SizedBox(height: 8),
-          Text(
-            label,
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w700,
-              color: earned ? AppColors.textPrimary : AppColors.textMuted,
-            ),
+          Row(
+            children: [
+              GestureDetector(
+                onTap: onAvatarTap,
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    UserAvatar(name: name, url: p?.avatarUrl, radius: 34),
+                    if (uploading)
+                      Positioned.fill(
+                        child: DecoratedBox(
+                          decoration: const BoxDecoration(
+                            color: Colors.black54,
+                            shape: BoxShape.circle,
+                          ),
+                          child: const Padding(
+                            padding: EdgeInsets.all(20),
+                            child: CircularProgressIndicator(strokeWidth: 3),
+                          ),
+                        ),
+                      ),
+                    Positioned(
+                      right: -2,
+                      bottom: -2,
+                      child: Container(
+                        padding: const EdgeInsets.all(5),
+                        decoration: BoxDecoration(
+                          color: AppColors.accent,
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: AppColors.background,
+                            width: 2,
+                          ),
+                        ),
+                        child: const Icon(
+                          Icons.photo_camera_rounded,
+                          size: 13,
+                          color: Color(0xFF04201A),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 19,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Row(
+                      children: [
+                        Text(
+                          loading ? 'Level –' : 'Level ${p?.level ?? 1}',
+                          style: const TextStyle(
+                            color: AppColors.textSecondary,
+                            fontSize: 13,
+                          ),
+                        ),
+                        if (roleLabel != null) ...[
+                          const SizedBox(width: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppColors.amber.withValues(alpha: 0.16),
+                              borderRadius: BorderRadius.circular(20),
+                            ),
+                            child: Text(
+                              roleLabel!,
+                              style: const TextStyle(
+                                color: AppColors.amber,
+                                fontSize: 9.5,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: 0.8,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              Expanded(
+                child: _StatChip(
+                  label: 'XP',
+                  icon: Icons.bolt_rounded,
+                  value: loading ? '–' : _formatNumber(p?.xp ?? 0),
+                  color: AppColors.accent,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _StatChip(
+                  label: 'Streak',
+                  icon: Icons.local_fire_department_rounded,
+                  value: loading ? '–' : '${p?.streak ?? 0}d',
+                  color: AppColors.amber,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _StatChip(
+                  label: 'Circuits',
+                  icon: Icons.memory_rounded,
+                  value: stat(circuitCount?.toString()),
+                  color: AppColors.blue,
+                ),
+              ),
+            ],
           ),
         ],
       ),
@@ -276,6 +523,159 @@ class _Badge extends StatelessWidget {
   }
 }
 
+class _BadgesTab extends StatelessWidget {
+  const _BadgesTab({required this.data, required this.onRefresh});
+
+  final _ProfileData data;
+  final Future<void> Function() onRefresh;
+
+  @override
+  Widget build(BuildContext context) {
+    final stats = BadgeStats(
+      lessonsCompleted: data.lessonsCompleted,
+      streak: data.profile?.streak ?? 0,
+      circuitsSaved: data.circuitCount,
+    );
+    return RefreshIndicator(
+      onRefresh: onRefresh,
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(20, 16, 20, 32),
+        children: [
+          BadgeGrid(
+            stats: stats,
+            earnedIds: earnedBadgeIds(stats, [
+              for (final b in data.badges)
+                if (b.earned) b.key,
+            ]),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _LessonsTab extends StatelessWidget {
+  const _LessonsTab({required this.data, required this.onRefresh});
+
+  final _ProfileData data;
+  final Future<void> Function() onRefresh;
+
+  @override
+  Widget build(BuildContext context) {
+    final lessons = data.completed;
+    final totalXp = lessons.fold<int>(0, (sum, l) => sum + l.xp);
+    return RefreshIndicator(
+      onRefresh: onRefresh,
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(20, 16, 20, 32),
+        children: [
+          if (lessons.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 40),
+              child: Center(
+                child: Text(
+                  'No lessons completed yet.\nFinish a lesson and it shows up here.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: AppColors.textSecondary, height: 1.5),
+                ),
+              ),
+            )
+          else ...[
+            Text(
+              '${lessons.length} lesson${lessons.length == 1 ? '' : 's'} completed'
+              ' · $totalXp XP',
+              style: Theme.of(context).textTheme.labelSmall,
+            ),
+            const SizedBox(height: 12),
+            for (final l in lessons) ...[
+              VoltItemCard(
+                leading: const VoltDisc(
+                  color: AppColors.accent,
+                  child: Icon(
+                    Icons.check_rounded,
+                    size: 20,
+                    color: AppColors.background,
+                  ),
+                ),
+                title: l.title,
+                subtitle: [
+                  if (l.courseTitle.isNotEmpty) l.courseTitle,
+                  _shortDate(l.completedAt),
+                ].where((s) => s.isNotEmpty).join(' · '),
+                caption: Text(
+                  '+${l.xp} XP',
+                  style: const TextStyle(
+                    color: AppColors.amber,
+                    fontWeight: FontWeight.w800,
+                    fontSize: 12.5,
+                  ),
+                ),
+                mascot: VoltEmotion.happy,
+              ),
+              const SizedBox(height: 10),
+            ],
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Inverted stat: the colour fills the chip and the icon / text are dark, so
+/// XP, streak and circuits stand out from the background.
+class _StatChip extends StatelessWidget {
+  final String label;
+  final String value;
+  final IconData icon;
+  final Color color;
+
+  const _StatChip({
+    required this.label,
+    required this.value,
+    required this.icon,
+    required this.color,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    const ink = AppColors.background;
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 6),
+      decoration: BoxDecoration(
+        color: color,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Column(
+        children: [
+          Icon(icon, size: 22, color: ink),
+          const SizedBox(height: 4),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              value,
+              style: const TextStyle(
+                fontWeight: FontWeight.w800,
+                fontSize: 17,
+                color: ink,
+              ),
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 10.5,
+              fontWeight: FontWeight.w700,
+              color: ink.withValues(alpha: 0.72),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
@@ -284,32 +684,43 @@ class SettingsScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: Text(AppLocalizations.of(context).settings),
+        title: Text('Settings'),
       ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
         children: [
-          _SettingsGroupTitle(AppLocalizations.of(context).preferences),
+          _SettingsGroupTitle('PREFERENCES'),
           SizedBox(height: 10),
           _SettingsTile(
             icon: Icons.notifications_none_rounded,
-            label: AppLocalizations.of(context).notifications,
+            label: 'Notifications',
           ),
           _SettingsTile(
             icon: Icons.bar_chart_rounded,
-            label: AppLocalizations.of(context).progressStats,
+            label: 'Progress stats',
           ),
           _SettingsTile(
             icon: Icons.download_outlined,
-            label: AppLocalizations.of(context).offlineLessons,
+            label: 'Offline lessons',
           ),
-          const _LanguageTile(),
           const SizedBox(height: 22),
-          _SettingsGroupTitle(AppLocalizations.of(context).app),
+          const _SettingsGroupTitle('COMMUNITY'),
+          const SizedBox(height: 10),
+          _SettingsTile(
+            icon: Icons.verified_outlined,
+            label: 'Apply to Become a Verified Instructor',
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => const InstructorApplicationScreen(),
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          _SettingsGroupTitle('APP'),
           SizedBox(height: 10),
           _SettingsTile(
             icon: Icons.info_outline_rounded,
-            label: AppLocalizations.of(context).aboutVolt,
+            label: 'About Volt',
           ),
           const SizedBox(height: 22),
           _SettingsTile(
@@ -323,122 +734,6 @@ class SettingsScreen extends StatelessWidget {
   }
 }
 
-
-class _LanguageTile extends StatelessWidget {
-  const _LanguageTile();
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context);
-    final isFrench = Localizations.localeOf(context).languageCode == 'fr';
-
-    return Container(
-      margin: const EdgeInsets.only(bottom: 10),
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.circular(16),
-        border: const Border(
-          bottom: BorderSide(color: AppColors.border, width: 2),
-        ),
-      ),
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(16),
-          onTap: () {
-            showModalBottomSheet<void>(
-              context: context,
-              showDragHandle: true,
-              backgroundColor: AppColors.surfaceElevated,
-              builder: (sheetContext) {
-                return SafeArea(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
-                        child: Text(
-                          l10n.language,
-                          style: Theme.of(context).textTheme.titleLarge,
-                        ),
-                      ),
-                      ListTile(
-                        leading: Icon(
-                          isFrench
-                              ? Icons.radio_button_off
-                              : Icons.radio_button_checked,
-                          color: isFrench
-                              ? AppColors.textMuted
-                              : AppColors.accent,
-                        ),
-                        title: Text(l10n.english),
-                        onTap: () {
-                          localeController.setLocale(const Locale('en'));
-                          Navigator.pop(sheetContext);
-                        },
-                      ),
-                      ListTile(
-                        leading: Icon(
-                          isFrench
-                              ? Icons.radio_button_checked
-                              : Icons.radio_button_off,
-                          color: isFrench
-                              ? AppColors.accent
-                              : AppColors.textMuted,
-                        ),
-                        title: Text(l10n.french),
-                        onTap: () {
-                          localeController.setLocale(const Locale('fr'));
-                          Navigator.pop(sheetContext);
-                        },
-                      ),
-                      const SizedBox(height: 10),
-                    ],
-                  ),
-                );
-              },
-            );
-          },
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-            child: Row(
-              children: [
-                const Icon(
-                  Icons.language_rounded,
-                  size: 20,
-                  color: AppColors.textSecondary,
-                ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Text(
-                    l10n.language,
-                    style: const TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-                Text(
-                  isFrench ? l10n.french : l10n.english,
-                  style: const TextStyle(
-                    color: AppColors.textMuted,
-                    fontSize: 12,
-                  ),
-                ),
-                const SizedBox(width: 5),
-                const Icon(
-                  Icons.chevron_right_rounded,
-                  size: 20,
-                  color: AppColors.textMuted,
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
 
 class _SettingsGroupTitle extends StatelessWidget {
   final String title;

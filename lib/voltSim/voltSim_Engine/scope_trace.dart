@@ -16,10 +16,13 @@ const int kMaxScopeTraces = 5;
 
 /// Bounded history of (time, value) samples for a single channel.
 ///
-/// Times must be added in non-decreasing order. When the buffer exceeds
-/// [capacity] the oldest samples are discarded in amortised O(1) batches.
+/// Times must be added in non-decreasing order. When the buffer is full the
+/// OLDEST half is thinned (keeping each block's minimum and maximum, so
+/// peaks survive) instead of being discarded. The recorded timeline
+/// therefore never gets a hole at the left edge of the scope: older data just
+/// becomes coarser.
 class TraceBuffer {
-  TraceBuffer({this.capacity = 24000}) : assert(capacity > 1);
+  TraceBuffer({this.capacity = 24000}) : assert(capacity > 3);
 
   final int capacity;
   final List<double> _t = <double>[];
@@ -40,12 +43,35 @@ class TraceBuffer {
     if (_t.isNotEmpty && t < _t.last) return; // out-of-order: ignore
     _t.add(t);
     _v.add(v);
-    final slack = capacity ~/ 4;
-    if (_t.length > capacity + slack) {
-      final drop = _t.length - capacity;
-      _t.removeRange(0, drop);
-      _v.removeRange(0, drop);
+    if (_t.length > capacity) _thinOldestHalf();
+  }
+
+  /// Replaces the oldest half of the samples by a min/max summary with half
+  /// as many points (each block of four samples becomes its min and max, in
+  /// time order). Newer samples are untouched.
+  void _thinOldestHalf() {
+    final oldCount = (_t.length ~/ 2) & ~3; // whole blocks of four
+    if (oldCount < 4) return;
+    var write = 0;
+    for (var i = 0; i < oldCount; i += 4) {
+      var lo = i, hi = i;
+      for (var k = i + 1; k < i + 4; k++) {
+        if (_v[k] < _v[lo]) lo = k;
+        if (_v[k] > _v[hi]) hi = k;
+      }
+      final first = lo < hi ? lo : hi;
+      final second = lo < hi ? hi : lo;
+      _t[write] = _t[first];
+      _v[write] = _v[first];
+      write++;
+      if (second != first) {
+        _t[write] = _t[second];
+        _v[write] = _v[second];
+        write++;
+      }
     }
+    _t.removeRange(write, oldCount);
+    _v.removeRange(write, oldCount);
   }
 
   void clear() {

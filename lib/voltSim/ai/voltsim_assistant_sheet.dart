@@ -1,0 +1,1457 @@
+import 'dart:typed_data';
+
+import 'package:image_picker/image_picker.dart';
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
+import 'package:material_ui/material_ui.dart';
+import 'package:speech_to_text/speech_to_text.dart' as stt;
+
+import '../../community/image_tools.dart' show compressImage;
+import '../../data/volt_repository.dart' show supabase;
+import '../../widget/volt_mascot.dart';
+import '../circuit_model.dart';
+import '../circuit_serializer.dart' show CircuitFormatException;
+import '../sim_view.dart';
+import 'ai_circuit_builder.dart';
+import 'ai_context.dart';
+import 'voltsim_ai_service.dart';
+
+/// Opens the VoltSim AI assistant over the simulator.
+///
+/// [onApply] must load [AiBuildResult] into the live board + engine and return
+/// the engine's complaint (or null when it loaded cleanly). [onUndo] undoes the
+/// last board edit (the apply is exactly one undo step).
+Future<void> showVoltSimAssistant(
+  BuildContext context, {
+  required CircuitBoard board,
+  required SimView sim,
+  required Future<String?> Function(AiBuildResult result) onApply,
+  required VoidCallback onUndo,
+  String? circuitId,
+}) {
+  return showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    backgroundColor: const Color(0xFF1A1F29),
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+    ),
+    builder: (_) => VoltSimAssistantSheet(
+      board: board,
+      sim: sim,
+      onApply: onApply,
+      onUndo: onUndo,
+      circuitId: circuitId,
+    ),
+  );
+}
+
+enum _ProposalState { proposed, applying, applied, undone, dismissed }
+
+class _Message {
+  _Message.user(this.text, {this.imageCount = 0})
+    : isUser = true,
+      isError = false,
+      reply = null,
+      build = null,
+      buildError = null;
+  _Message.assistant(this.text, {this.reply, this.build, this.buildError})
+    : isUser = false,
+      imageCount = 0,
+      isError = false;
+  _Message.error(this.text)
+    : isUser = false,
+      isError = true,
+      imageCount = 0,
+      reply = null,
+      build = null,
+      buildError = null;
+
+  final bool isUser;
+  final bool isError;
+  final String text;
+  final int imageCount;
+  final AiAssistantReply? reply;
+  final AiBuildResult? build;
+
+  /// Why a circuit the AI proposed could not be used (shown instead of Apply).
+  final String? buildError;
+
+  _ProposalState state = _ProposalState.proposed;
+  String? engineMessage;
+}
+
+class VoltSimAssistantSheet extends StatefulWidget {
+  const VoltSimAssistantSheet({
+    super.key,
+    required this.board,
+    required this.sim,
+    required this.onApply,
+    required this.onUndo,
+    this.circuitId,
+  });
+
+  /// Saved circuit this chat belongs to, if the screen knows one. A NEW
+  /// thread started from here is linked to it.
+  final String? circuitId;
+
+  final CircuitBoard board;
+  final SimView sim;
+  final Future<String?> Function(AiBuildResult result) onApply;
+  final VoidCallback onUndo;
+
+  @override
+  State<VoltSimAssistantSheet> createState() => _VoltSimAssistantSheetState();
+}
+
+class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
+  static const _panel = Color(0xFF1A1F29);
+  static const _card = Color(0xFF232A35);
+  static const _text = Color(0xFFE7ECF2);
+  static const _dim = Color(0xFF7C8798);
+  static const _phosphor = Color(0xFF46F0A0);
+  static const _danger = Color(0xFFFF6B6B);
+  static const _warn = Color(0xFFFFC857);
+
+  final _controller = TextEditingController();
+  final _scroll = ScrollController();
+  final _messages = <_Message>[];
+  final _images = <Uint8List>[];
+  bool _busy = false; // waiting for Gemini
+  bool _compressing = false;
+  bool _buildFromImage = true;
+
+  /// Active saved thread; null = the next message starts a new one.
+  String? _sessionId;
+  bool _loadingSession = false;
+
+  /// The thread last used in this app run, so closing and reopening the
+  /// assistant picks the conversation back up. Tagged with the user id so a
+  /// different account never inherits it.
+  static ({String user, String session})? _resume;
+
+  // ---- voice dictation (live speech-to-text) ----
+  final stt.SpeechToText _speech = stt.SpeechToText();
+  bool _speechReady = false;
+  bool _listening = false;
+  String _textBeforeMic = '';
+
+  // Rolling microphone levels (0..1, newest last) drawn as the waveform.
+  static const int _waveBars = 64;
+  final List<double> _waves = List<double>.filled(_waveBars, 0);
+  double _lvlFloor = -2;
+  double _lvlCeil = 10;
+
+  /// Bumped for every request; a reply whose number is out of date was
+  /// stopped by the user and is ignored when it arrives.
+  int _reqSeq = 0;
+  List<Uint8List> _pendingImages = const [];
+
+  bool get _digital => widget.sim.isDigital;
+
+  String? get _uid => supabase.auth.currentUser?.id;
+
+  @override
+  void initState() {
+    super.initState();
+    final r = _resume;
+    if (r != null && r.user == _uid) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _openSession(r.session);
+      });
+    }
+  }
+
+  void _remember() {
+    final uid = _uid;
+    final id = _sessionId;
+    _resume = (uid != null && id != null) ? (user: uid, session: id) : null;
+  }
+
+  /// Turns an assistant reply into a chat bubble, preparing its proposed
+  /// circuit (if any) against the board as it is right now.
+  _Message _assistantMessage(AiAssistantReply reply) {
+    AiBuildResult? build;
+    String? buildError;
+    if (reply.action != AiAction.none && reply.circuit != null) {
+      try {
+        build = AiCircuitBuilder.prepare(
+          circuitJson: reply.circuit!,
+          board: widget.board,
+          digital: _digital,
+          action: reply.action,
+        );
+      } on CircuitFormatException catch (e) {
+        buildError = e.message;
+      }
+    }
+    return _Message.assistant(
+      reply.reply.isEmpty ? '(no reply)' : reply.reply,
+      reply: reply,
+      build: build,
+      buildError: buildError,
+    );
+  }
+
+  /// Loads a saved thread into the panel.
+  Future<void> _openSession(String id) async {
+    setState(() {
+      _loadingSession = true;
+      _sessionId = id;
+      _messages.clear();
+      _images.clear();
+    });
+    try {
+      final stored = await VoltSimAiService.loadMessages(id);
+      if (!mounted || _sessionId != id) return;
+      setState(() {
+        for (final m in stored) {
+          _messages.add(
+            m.isUser
+                ? _Message.user(m.content, imageCount: m.imageCount)
+                : _assistantMessage(m.toReply(id)),
+          );
+        }
+        _loadingSession = false;
+      });
+      _remember();
+      _scrollToEnd();
+    } on AiAssistantException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loadingSession = false;
+        _sessionId = null;
+        _messages.add(_Message.error(e.message));
+      });
+      _remember();
+    }
+  }
+
+  void _newChat() {
+    if (_busy) return;
+    setState(() {
+      _sessionId = null;
+      _messages.clear();
+      _images.clear();
+      _controller.clear();
+    });
+    _remember();
+  }
+
+  Future<void> _openHistory() async {
+    if (_busy) return;
+    final picked = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: _panel,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (_) => _HistorySheet(
+        currentId: _sessionId,
+        onDeletedCurrent: () {
+          if (mounted) _newChat();
+        },
+      ),
+    );
+    if (picked != null && picked != _sessionId && mounted) {
+      _openSession(picked);
+    }
+  }
+
+  @override
+  void dispose() {
+    _speech.cancel();
+    _controller.dispose();
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _scrollToEnd() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!_scroll.hasClients) return;
+      _scroll.animateTo(
+        _scroll.position.maxScrollExtent,
+        duration: const Duration(milliseconds: 200),
+        curve: Curves.easeOut,
+      );
+    });
+  }
+
+  // ---------------------------------------------------------------- images
+
+  Future<void> _pickImage(ImageSource source) async {
+    if (_images.length >= VoltSimAiService.maxImages) return;
+    try {
+      final file = await ImagePicker().pickImage(source: source);
+      if (file == null) return;
+      setState(() => _compressing = true);
+      final raw = await file.readAsBytes();
+      // Schematics need more resolution than community photos.
+      final small = await compressImage(
+        raw,
+        maxWidth: 1600,
+        targetBytes: 900 * 1024,
+      );
+      if (!mounted) return;
+      setState(() {
+        _images.add(small);
+        _compressing = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _compressing = false);
+      _showSnack(
+        e is FormatException ? e.message : "Couldn't use that picture.",
+      );
+    }
+  }
+
+  void _showSnack(String message) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  void _chooseImageSource() {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: _panel,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.photo_library_outlined, color: _text),
+              title: const Text('Choose from gallery', style: TextStyle(color: _text)),
+              onTap: () {
+                Navigator.pop(ctx);
+                _pickImage(ImageSource.gallery);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.photo_camera_outlined, color: _text),
+              title: const Text('Take a photo', style: TextStyle(color: _text)),
+              onTap: () {
+                Navigator.pop(ctx);
+                _pickImage(ImageSource.camera);
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ----------------------------------------------------------------- voice
+
+  /// Starts dictating: the words appear in the card as you speak (dimmed
+  /// until you stop, when they are saved into the text box). Whatever was
+  /// already typed is kept and the speech is added after it.
+  Future<void> _startMic() async {
+    if (_busy || _listening) return;
+    if (!_speechReady) {
+      try {
+        _speechReady = await _speech.initialize(
+          onStatus: (status) {
+            if (!mounted) return;
+            if (status == 'done' || status == 'notListening') _setListening(false);
+          },
+          onError: (e) {
+            if (!mounted) return;
+            _setListening(false);
+            final perm = e.errorMsg.contains('permission');
+            _showSnack(
+              perm
+                  ? 'Allow microphone access to talk to the assistant.'
+                  : "Couldn't hear that. Please try again.",
+            );
+          },
+        );
+      } catch (_) {
+        _speechReady = false;
+      }
+      if (!mounted) return;
+      if (!_speechReady) {
+        _showSnack(
+          "Voice input isn't available. Check microphone and speech "
+          'recognition permissions.',
+        );
+        return;
+      }
+    }
+
+    // Sound levels are roughly -2..10 on Android and -50..0 on iOS.
+    final ios = defaultTargetPlatform == TargetPlatform.iOS;
+    _lvlFloor = ios ? -50 : -2;
+    _lvlCeil = ios ? 0 : 10;
+    for (var i = 0; i < _waves.length; i++) {
+      _waves[i] = 0;
+    }
+    _textBeforeMic = _controller.text.trimRight();
+    _setListening(true);
+    await _speech.listen(
+      onResult: (r) {
+        // A late result must not refill the box after the message was sent.
+        if (!mounted || _busy || !_listening) return;
+        final said = r.recognizedWords.trim();
+        final joined = _textBeforeMic.isEmpty
+            ? said
+            : (said.isEmpty ? _textBeforeMic : '$_textBeforeMic $said');
+        final clipped = joined.length > 2000 ? joined.substring(0, 2000) : joined;
+        _controller.value = TextEditingValue(
+          text: clipped,
+          selection: TextSelection.collapsed(offset: clipped.length),
+        );
+      },
+      onSoundLevelChange: _onLevel,
+      listenFor: const Duration(seconds: 90),
+      pauseFor: const Duration(seconds: 5),
+      listenOptions: stt.SpeechListenOptions(
+        partialResults: true,
+        cancelOnError: true,
+        listenMode: stt.ListenMode.dictation,
+      ),
+    );
+  }
+
+  void _onLevel(double level) {
+    if (!mounted || !_listening) return;
+    // Follow the loudness range of this device / room.
+    if (level < _lvlFloor) _lvlFloor = level;
+    final span = (_lvlCeil - _lvlFloor).clamp(1.0, 400.0);
+    _lvlCeil = level > _lvlCeil ? level : _lvlCeil - span * 0.01;
+    final n = ((level - _lvlFloor) / (_lvlCeil - _lvlFloor).clamp(1.0, 400.0))
+        .clamp(0.0, 1.0);
+    setState(() {
+      _waves.removeAt(0);
+      _waves.add(n);
+    });
+  }
+
+  /// Stop and keep what was heard (it stays in the box to edit or send).
+  Future<void> _stopMic() async {
+    await _speech.stop();
+    if (mounted) _setListening(false);
+  }
+
+  /// Stop and throw away what was heard this time.
+  Future<void> _cancelMic() async {
+    await _speech.cancel();
+    if (!mounted) return;
+    _controller.value = TextEditingValue(
+      text: _textBeforeMic,
+      selection: TextSelection.collapsed(offset: _textBeforeMic.length),
+    );
+    _setListening(false);
+  }
+
+  void _setListening(bool on) {
+    if (_listening == on) return;
+    setState(() => _listening = on);
+  }
+
+  // ------------------------------------------------------------------ send
+
+  Future<void> _send([String? preset]) async {
+    if (_busy || _compressing) return;
+    if (_listening) await _stopMic();
+    var text = (preset ?? _controller.text).trim();
+    final images = List<Uint8List>.of(_images);
+    final convert = images.isNotEmpty && _buildFromImage;
+    if (text.isEmpty && images.isEmpty) return;
+    if (text.isEmpty) {
+      text = 'Convert this image into a circuit in VoltSim.';
+    }
+
+    final seq = ++_reqSeq;
+    _pendingImages = images;
+    setState(() {
+      _messages.add(_Message.user(text, imageCount: images.length));
+      _controller.clear();
+      _images.clear();
+      _busy = true;
+    });
+    _scrollToEnd();
+
+    try {
+      final reply = await VoltSimAiService.ask(
+        digital: _digital,
+        prompt: text,
+        sessionId: _sessionId,
+        circuitId: widget.circuitId,
+        circuit: circuitContext(widget.board, digital: _digital),
+        simState: buildSimulationState(widget.board, widget.sim),
+        images: images,
+        imageToCircuit: convert,
+      );
+      // Remember the thread even if the panel was closed while waiting: the
+      // server has already saved this exchange.
+      _sessionId = reply.sessionId ?? _sessionId;
+      _remember();
+      if (!mounted || seq != _reqSeq) return; // closed, or stopped by the user
+
+      setState(() {
+        _messages.add(_assistantMessage(reply));
+        _busy = false;
+      });
+    } on AiAssistantException catch (e) {
+      if (!mounted || seq != _reqSeq) return;
+      setState(() {
+        // Drop the failed turn and give the text back so it can be re-sent.
+        _messages.removeLast();
+        _controller.text = text;
+        _images.addAll(images);
+        _messages.add(_Message.error(e.message));
+        _busy = false;
+        // The thread was deleted elsewhere: carry on in a fresh one.
+        if (e.code == 'session_not_found') {
+          _sessionId = null;
+          _remember();
+        }
+      });
+    }
+    _scrollToEnd();
+  }
+
+  /// Stop button: abandon the request in flight. The unanswered message goes
+  /// back into the box (with its pictures) so it can be edited or re-sent.
+  /// The server may already have saved that exchange; it then appears if the
+  /// chat is reopened from Past chats.
+  void _stopGenerating() {
+    if (!_busy) return;
+    _reqSeq++;
+    setState(() {
+      if (_messages.isNotEmpty && _messages.last.isUser) {
+        final m = _messages.removeLast();
+        _controller.text = m.text;
+        _images.addAll(_pendingImages);
+      }
+      _pendingImages = const [];
+      _busy = false;
+    });
+  }
+
+  // ----------------------------------------------------------------- apply
+
+  Future<void> _apply(_Message m) async {
+    final build = m.build;
+    if (build == null || m.state != _ProposalState.proposed) return;
+    setState(() => m.state = _ProposalState.applying);
+    String? engineMessage;
+    try {
+      engineMessage = await widget.onApply(build);
+    } catch (_) {
+      engineMessage = 'Something went wrong while loading the circuit.';
+    }
+    if (!mounted) return;
+    setState(() {
+      m.state = _ProposalState.applied;
+      m.engineMessage = engineMessage;
+    });
+    _scrollToEnd();
+  }
+
+  void _undo(_Message m) {
+    widget.onUndo();
+    setState(() => m.state = _ProposalState.undone);
+  }
+
+  // ------------------------------------------------------------------- UI
+
+  @override
+  Widget build(BuildContext context) {
+    final inset = MediaQuery.of(context).viewInsets.bottom;
+    return Padding(
+      padding: EdgeInsets.only(bottom: inset),
+      child: SizedBox(
+        height: MediaQuery.of(context).size.height * 0.88,
+        child: Column(
+          children: [
+            _header(context),
+            const Divider(height: 1, color: Color(0xFF2E3746)),
+            Expanded(
+              child: _loadingSession
+                  ? const Center(
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: _phosphor,
+                      ),
+                    )
+                  : _messages.isEmpty && !_busy
+                  ? _emptyState()
+                  : ListView.builder(
+                      controller: _scroll,
+                      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+                      itemCount: _messages.length + (_busy ? 1 : 0),
+                      itemBuilder: (_, i) {
+                        if (i == _messages.length) return _typing();
+                        return _bubble(_messages[i]);
+                      },
+                    ),
+            ),
+            _composer(),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _header(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
+    child: Row(
+      children: [
+        Container(
+          width: 42,
+          height: 42,
+          decoration: const BoxDecoration(
+            color: Color(0x2246F0A0),
+            shape: BoxShape.circle,
+          ),
+          alignment: Alignment.center,
+          child: VoltMascot(
+            size: 36,
+            emotion: _busy ? VoltEmotion.thinking : VoltEmotion.happy,
+          ),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Volt',
+                style: TextStyle(
+                  color: _text,
+                  fontSize: 17,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              Text(
+                _digital ? 'Your VoltSim AI · Digital' : 'Your VoltSim AI · Analog',
+                style: const TextStyle(color: _dim, fontSize: 12),
+              ),
+            ],
+          ),
+        ),
+        IconButton(
+          tooltip: 'Past chats',
+          icon: const Icon(Icons.history_rounded, color: _text),
+          onPressed: _busy ? null : _openHistory,
+        ),
+        IconButton(
+          tooltip: 'New chat',
+          icon: const Icon(Icons.add_comment_outlined, color: _text),
+          onPressed: _busy || (_sessionId == null && _messages.isEmpty)
+              ? null
+              : _newChat,
+        ),
+        IconButton(
+          tooltip: 'Close',
+          icon: const Icon(Icons.close_rounded, color: _dim),
+          onPressed: () => Navigator.of(context).maybePop(),
+        ),
+      ],
+    ),
+  );
+
+  Widget _emptyState() {
+    final suggestions = _digital
+        ? const [
+            'Explain what my circuit does',
+            'Build a 2-bit binary counter',
+            'Build a half adder with two toggle switches and LEDs',
+          ]
+        : const [
+            'Explain my circuit',
+            "Why isn't my circuit working?",
+            'Build an LED circuit powered from 9 V',
+            'Build a 1 kHz RC low-pass filter',
+          ];
+    return ListView(
+      padding: const EdgeInsets.all(20),
+      children: [
+        const Center(child: VoltMascot(size: 120, emotion: VoltEmotion.excited)),
+        const SizedBox(height: 8),
+        const Center(
+          child: Text(
+            "Hi, I'm Volt!",
+            style: TextStyle(color: _text, fontSize: 22, fontWeight: FontWeight.w800),
+          ),
+        ),
+        const SizedBox(height: 14),
+        const Text(
+          'Ask about your circuit, or have me build one.',
+          style: TextStyle(color: _text, fontSize: 16, fontWeight: FontWeight.w700),
+        ),
+        const SizedBox(height: 6),
+        const Text(
+          "I can see what's on the canvas and the latest simulation results "
+          '(press Run first for voltages and currents). Attach a photo of a '
+          'schematic or hand-drawn diagram and I will build it in VoltSim, '
+          'listing anything I had to guess.',
+          style: TextStyle(color: _dim, height: 1.4),
+        ),
+        const SizedBox(height: 16),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final s in suggestions)
+              ActionChip(
+                backgroundColor: _card,
+                side: BorderSide.none,
+                label: Text(s, style: const TextStyle(color: _text, fontSize: 13)),
+                onPressed: () => _send(s),
+              ),
+            ActionChip(
+              backgroundColor: _card,
+              side: BorderSide.none,
+              avatar: const Icon(Icons.image_outlined, size: 18, color: _phosphor),
+              label: const Text(
+                'Build from an image',
+                style: TextStyle(color: _text, fontSize: 13),
+              ),
+              onPressed: _chooseImageSource,
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _typing() => const Padding(
+    padding: EdgeInsets.symmetric(vertical: 6),
+    child: Row(
+      children: [
+        SizedBox(
+          width: 44,
+          height: 44,
+          child: VoltMascot(size: 44, emotion: VoltEmotion.thinking),
+        ),
+        SizedBox(width: 8),
+        Text('Volt is thinking…', style: TextStyle(color: _dim)),
+      ],
+    ),
+  );
+
+  Widget _bubble(_Message m) {
+    if (m.isUser) {
+      return Align(
+        alignment: Alignment.centerRight,
+        child: Container(
+          margin: const EdgeInsets.only(bottom: 10, left: 48),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            color: const Color(0xFF2F6F5A),
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (m.imageCount > 0)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 4),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.image_outlined, size: 16, color: _text),
+                      const SizedBox(width: 4),
+                      Text(
+                        m.imageCount == 1 ? '1 image' : '${m.imageCount} images',
+                        style: const TextStyle(color: _text, fontSize: 12),
+                      ),
+                    ],
+                  ),
+                ),
+              Text(m.text, style: const TextStyle(color: _text)),
+            ],
+          ),
+        ),
+      );
+    }
+    if (m.isError) {
+      return Container(
+        margin: const EdgeInsets.only(bottom: 10, right: 48),
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: const Color(0x33FF6B6B),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Icon(Icons.error_outline, size: 18, color: _danger),
+            const SizedBox(width: 8),
+            Expanded(child: Text(m.text, style: const TextStyle(color: _text))),
+          ],
+        ),
+      );
+    }
+
+    final lastReply = _messages.lastIndexWhere((x) => !x.isUser && !x.isError);
+    final latest = lastReply >= 0 && identical(_messages[lastReply], m);
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          width: 34,
+          height: 34,
+          child: latest
+              ? const VoltMascot(size: 34, emotion: VoltEmotion.happy)
+              : null,
+        ),
+        const SizedBox(width: 6),
+        Flexible(
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 12, right: 12),
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: _card,
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SelectableText(m.text, style: const TextStyle(color: _text, height: 1.4)),
+            if (m.buildError != null) ...[
+              const SizedBox(height: 10),
+              _note(
+                Icons.block_rounded,
+                _danger,
+                "I couldn't use that circuit, so nothing was changed: ${m.buildError}",
+              ),
+            ],
+            if (m.build != null) _proposal(m),
+          ],
+        ),
+      ),
+        ),
+      ],
+    );
+  }
+
+  Widget _note(IconData icon, Color color, String text) => Padding(
+    padding: const EdgeInsets.only(top: 4),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(icon, size: 16, color: color),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Text(text, style: const TextStyle(color: _text, fontSize: 13)),
+        ),
+      ],
+    ),
+  );
+
+  Widget _proposal(_Message m) {
+    final build = m.build!;
+    final reply = m.reply!;
+    final diff = build.diff;
+    final warnings = <String>{...reply.warnings, ...build.warnings};
+
+    final lines = <String>[
+      if (diff.added.isNotEmpty) 'Add: ${diff.added.join(', ')}',
+      if (diff.removed.isNotEmpty) 'Remove: ${diff.removed.join(', ')}',
+      for (final c in diff.changed.take(8)) c,
+      if (diff.changed.length > 8) '…and ${diff.changed.length - 8} more changes',
+      if (diff.wiresBefore != diff.wiresAfter)
+        'Wires: ${diff.wiresBefore} → ${diff.wiresAfter}',
+    ];
+
+    return Container(
+      margin: const EdgeInsets.only(top: 12),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: _panel,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: const Color(0xFF2E3746)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            reply.action == AiAction.replaceCircuit
+                ? 'Proposed circuit — ${build.document.components.length} parts, '
+                      '${build.document.wires.length} wires'
+                : 'Proposed changes to your circuit',
+            style: const TextStyle(color: _phosphor, fontWeight: FontWeight.w700),
+          ),
+          if (reply.action == AiAction.replaceCircuit &&
+              diff.removed.isNotEmpty) ...[
+            _note(
+              Icons.info_outline,
+              _warn,
+              'This replaces what is on the canvas. You can undo it.',
+            ),
+          ],
+          const SizedBox(height: 6),
+          for (final l in lines)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 2),
+              child: Text('• $l', style: const TextStyle(color: _text, fontSize: 13)),
+            ),
+          if (reply.assumptions.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            const Text(
+              'Assumptions',
+              style: TextStyle(color: _dim, fontWeight: FontWeight.w700, fontSize: 12),
+            ),
+            for (final a in reply.assumptions) _note(Icons.help_outline, _dim, a),
+          ],
+          if (warnings.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            const Text(
+              'Please double-check',
+              style: TextStyle(color: _warn, fontWeight: FontWeight.w700, fontSize: 12),
+            ),
+            for (final w in warnings) _note(Icons.warning_amber_rounded, _warn, w),
+          ],
+          const SizedBox(height: 10),
+          _proposalActions(m),
+          if (m.state == _ProposalState.applied && m.engineMessage != null)
+            _note(
+              Icons.error_outline,
+              _danger,
+              "VoltSim reported a problem with this circuit: ${m.engineMessage}. "
+              'You can undo it.',
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _proposalActions(_Message m) {
+    switch (m.state) {
+      case _ProposalState.proposed:
+        return Row(
+          children: [
+            FilledButton.icon(
+              onPressed: () => _apply(m),
+              icon: const Icon(Icons.check_rounded, size: 18),
+              label: const Text('Apply to canvas'),
+            ),
+            const SizedBox(width: 8),
+            TextButton(
+              onPressed: () => setState(() => m.state = _ProposalState.dismissed),
+              child: const Text('Dismiss'),
+            ),
+          ],
+        );
+      case _ProposalState.applying:
+        return const Row(
+          children: [
+            SizedBox(
+              width: 16,
+              height: 16,
+              child: CircularProgressIndicator(strokeWidth: 2, color: _phosphor),
+            ),
+            SizedBox(width: 8),
+            Text('Building in VoltSim…', style: TextStyle(color: _dim)),
+          ],
+        );
+      case _ProposalState.applied:
+        return Row(
+          children: [
+            const Icon(Icons.check_circle, size: 18, color: _phosphor),
+            const SizedBox(width: 6),
+            const Text('Applied', style: TextStyle(color: _phosphor)),
+            const Spacer(),
+            TextButton.icon(
+              onPressed: () => _undo(m),
+              icon: const Icon(Icons.undo_rounded, size: 18),
+              label: const Text('Undo'),
+            ),
+          ],
+        );
+      case _ProposalState.undone:
+        return const Text('Undone', style: TextStyle(color: _dim));
+      case _ProposalState.dismissed:
+        return const Text('Dismissed', style: TextStyle(color: _dim));
+    }
+  }
+
+  // ------------------------------------------------------------- composer
+
+  static const _bar = Color(0xFF1F2227);
+  static const _circle = Color(0xFF2B2E34);
+
+  /// Words that are still being heard (not yet saved into the text box).
+  static const _draftText = Color(0xFF858B95);
+
+  /// 44 px round button. [light] is the white "send" / "stop" style.
+  Widget _roundButton({
+    required IconData icon,
+    required VoidCallback? onPressed,
+    required String tooltip,
+    bool light = false,
+  }) {
+    final enabled = onPressed != null;
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        color: light && enabled ? Colors.white : _circle,
+        shape: const CircleBorder(),
+        child: InkWell(
+          customBorder: const CircleBorder(),
+          onTap: onPressed,
+          child: SizedBox(
+            width: 44,
+            height: 44,
+            child: Icon(
+              icon,
+              size: 22,
+              color: !enabled
+                  ? const Color(0xFF666C76)
+                  : (light ? Colors.black : Colors.white),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _composer() {
+    return ListenableBuilder(
+      listenable: _controller,
+      builder: (context, _) {
+        final hasText = _controller.text.trim().isNotEmpty;
+        final canSend =
+            !_busy && !_compressing && (hasText || _images.isNotEmpty);
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(12, 6, 12, 12),
+          child: Container(
+            decoration: BoxDecoration(
+              color: _bar,
+              borderRadius: BorderRadius.circular(_listening ? 30 : 36),
+              border: Border.all(color: const Color(0xFF2F333A)),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (_images.isNotEmpty || _compressing) _attachments(),
+                _listening
+                    ? _listeningBody(hasText, canSend)
+                    : _typingBody(hasText, canSend),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  /// Picked pictures (and the "build it" switch) inside the card.
+  Widget _attachments() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 0),
+      child: Row(
+        children: [
+          for (var i = 0; i < _images.length; i++)
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(12),
+                    child: Image.memory(
+                      _images[i],
+                      width: 56,
+                      height: 56,
+                      fit: BoxFit.cover,
+                    ),
+                  ),
+                  Positioned(
+                    right: -6,
+                    top: -6,
+                    child: GestureDetector(
+                      onTap: () => setState(() => _images.removeAt(i)),
+                      child: const CircleAvatar(
+                        radius: 10,
+                        backgroundColor: Color(0xFF3A4658),
+                        child: Icon(Icons.close, size: 12, color: _text),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          if (_compressing)
+            const SizedBox(
+              width: 24,
+              height: 24,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
+          const Spacer(),
+          if (_images.isNotEmpty)
+            FilterChip(
+              selected: _buildFromImage,
+              showCheckmark: false,
+              backgroundColor: _circle,
+              selectedColor: const Color(0xFF2F6F5A),
+              side: BorderSide.none,
+              label: const Text(
+                'Build it in VoltSim',
+                style: TextStyle(color: _text, fontSize: 12),
+              ),
+              onSelected: (v) => setState(() => _buildFromImage = v),
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// Idle / typing: [+]  text  mic  [send].  While the assistant is working
+  /// the send button becomes a white [stop] button.
+  Widget _typingBody(bool hasText, bool canSend) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        Padding(
+          padding: const EdgeInsets.all(6),
+          child: _roundButton(
+            icon: Icons.add_rounded,
+            tooltip: 'Add a schematic image',
+            onPressed: (_busy || _images.length >= VoltSimAiService.maxImages)
+                ? null
+                : _chooseImageSource,
+          ),
+        ),
+        Expanded(
+          child: TextField(
+            controller: _controller,
+            minLines: 1,
+            maxLines: 5,
+            maxLength: 2000,
+            enabled: !_busy,
+            style: const TextStyle(color: _text, fontSize: 16),
+            textInputAction: TextInputAction.send,
+            onSubmitted: (_) => _send(),
+            decoration: const InputDecoration(
+              hintText: 'Ask Volt',
+              hintStyle: TextStyle(color: _dim, fontSize: 16),
+              counterText: '',
+              filled: false,
+              border: InputBorder.none,
+              enabledBorder: InputBorder.none,
+              focusedBorder: InputBorder.none,
+              disabledBorder: InputBorder.none,
+              contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 15),
+            ),
+          ),
+        ),
+        Padding(
+          padding: EdgeInsets.only(bottom: 6, right: (canSend || _busy) ? 0 : 8),
+          child: IconButton(
+            tooltip: 'Speak',
+            iconSize: 26,
+            icon: Icon(
+              Icons.mic_none_rounded,
+              color: _busy ? const Color(0xFF666C76) : Colors.white,
+            ),
+            onPressed: _busy ? null : _startMic,
+          ),
+        ),
+        if (_busy)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(0, 6, 6, 6),
+            child: _roundButton(
+              icon: Icons.stop_rounded,
+              tooltip: 'Stop',
+              light: true,
+              onPressed: _stopGenerating,
+            ),
+          )
+        else if (canSend)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(0, 6, 6, 6),
+            child: _roundButton(
+              icon: Icons.arrow_upward_rounded,
+              tooltip: 'Send',
+              light: true,
+              onPressed: () => _send(),
+            ),
+          ),
+      ],
+    );
+  }
+
+  /// Recording: live words (dim) on top; [x]  waveform  [stop]  [send] below.
+  Widget _listeningBody(bool hasText, bool canSend) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 16, 6, 6),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(right: 10),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 44, maxHeight: 112),
+              child: SingleChildScrollView(
+                reverse: true,
+                child: Text(
+                  hasText ? _controller.text : 'Listening…',
+                  style: TextStyle(
+                    color: hasText ? _draftText : const Color(0xFF626872),
+                    fontSize: 16,
+                    height: 1.35,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              _roundButton(
+                icon: Icons.close_rounded,
+                tooltip: 'Cancel',
+                onPressed: _cancelMic,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: SizedBox(
+                  height: 44,
+                  child: CustomPaint(painter: _WavePainter(_waves)),
+                ),
+              ),
+              const SizedBox(width: 12),
+              _roundButton(
+                icon: Icons.stop_rounded,
+                tooltip: 'Stop',
+                onPressed: _stopMic,
+              ),
+              const SizedBox(width: 8),
+              _roundButton(
+                icon: Icons.arrow_upward_rounded,
+                tooltip: 'Send',
+                light: true,
+                onPressed: canSend && hasText ? () => _send() : null,
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+}
+
+
+/// Lists saved chat threads; tapping one returns its id, the bin deletes it.
+class _HistorySheet extends StatefulWidget {
+  const _HistorySheet({required this.currentId, required this.onDeletedCurrent});
+
+  final String? currentId;
+  final VoidCallback onDeletedCurrent;
+
+  @override
+  State<_HistorySheet> createState() => _HistorySheetState();
+}
+
+class _HistorySheetState extends State<_HistorySheet> {
+  static const _text = Color(0xFFE7ECF2);
+  static const _dim = Color(0xFF7C8798);
+  static const _phosphor = Color(0xFF46F0A0);
+  static const _danger = Color(0xFFFF6B6B);
+
+  List<AiChatSession>? _sessions;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() => _error = null);
+    try {
+      final list = await VoltSimAiService.listSessions();
+      if (mounted) setState(() => _sessions = list);
+    } on AiAssistantException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    }
+  }
+
+  Future<void> _delete(AiChatSession s) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete this chat?'),
+        content: Text('"${s.title}" and all its messages will be removed.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Delete', style: TextStyle(color: _danger)),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await VoltSimAiService.deleteSession(s.id);
+      if (!mounted) return;
+      setState(() => _sessions?.removeWhere((x) => x.id == s.id));
+      if (s.id == widget.currentId) widget.onDeletedCurrent();
+    } on AiAssistantException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(e.message)));
+    }
+  }
+
+  static String _ago(DateTime t) {
+    final d = DateTime.now().difference(t);
+    if (d.inMinutes < 1) return 'just now';
+    if (d.inMinutes < 60) return '${d.inMinutes} min ago';
+    if (d.inHours < 24) return '${d.inHours} h ago';
+    if (d.inDays < 7) return '${d.inDays} d ago';
+    return '${t.day}/${t.month}/${t.year}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final sessions = _sessions;
+    return SizedBox(
+      height: MediaQuery.of(context).size.height * 0.7,
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 16, 8, 8),
+            child: Row(
+              children: [
+                const Expanded(
+                  child: Text(
+                    'Past chats',
+                    style: TextStyle(
+                      color: _text,
+                      fontSize: 17,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Close',
+                  icon: const Icon(Icons.close_rounded, color: _dim),
+                  onPressed: () => Navigator.pop(context),
+                ),
+              ],
+            ),
+          ),
+          const Divider(height: 1, color: Color(0xFF2E3746)),
+          Expanded(
+            child: _error != null
+                ? Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(_error!, style: const TextStyle(color: _dim)),
+                        TextButton(onPressed: _load, child: const Text('Retry')),
+                      ],
+                    ),
+                  )
+                : sessions == null
+                ? const Center(
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: _phosphor,
+                    ),
+                  )
+                : sessions.isEmpty
+                ? const Center(
+                    child: Text(
+                      'No saved chats yet.',
+                      style: TextStyle(color: _dim),
+                    ),
+                  )
+                : ListView.builder(
+                    itemCount: sessions.length,
+                    itemBuilder: (_, i) {
+                      final s = sessions[i];
+                      final current = s.id == widget.currentId;
+                      return ListTile(
+                        selected: current,
+                        selectedTileColor: const Color(0x2246F0A0),
+                        leading: Icon(
+                          s.circuitId != null
+                              ? Icons.memory_rounded
+                              : Icons.chat_bubble_outline_rounded,
+                          color: current ? _phosphor : _dim,
+                        ),
+                        title: Text(
+                          s.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: _text,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        subtitle: Text(
+                          _ago(s.updatedAt),
+                          style: const TextStyle(color: _dim, fontSize: 12),
+                        ),
+                        trailing: IconButton(
+                          tooltip: 'Delete chat',
+                          icon: const Icon(
+                            Icons.delete_outline_rounded,
+                            color: _dim,
+                          ),
+                          onPressed: () => _delete(s),
+                        ),
+                        onTap: () => Navigator.pop(context, s.id),
+                      );
+                    },
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Rolling bar waveform of the microphone level, newest bar on the right.
+class _WavePainter extends CustomPainter {
+  _WavePainter(this.levels);
+  final List<double> levels;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const barW = 3.0;
+    const gap = 3.5;
+    final count = (size.width / (barW + gap)).floor();
+    if (count <= 0) return;
+    final paint = Paint()..style = PaintingStyle.fill;
+    final cy = size.height / 2;
+    for (var i = 0; i < count; i++) {
+      // i = 0 is the oldest visible bar (left), count - 1 the newest.
+      final src = levels.length - count + i;
+      final amp = src >= 0 && src < levels.length ? levels[src] : 0.0;
+      final h = 4 + amp * (size.height - 4);
+      final x = i * (barW + gap);
+      paint.color = Colors.white.withValues(alpha: 0.28 + 0.72 * (i / count));
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromCenter(center: Offset(x + barW / 2, cy), width: barW, height: h),
+          const Radius.circular(2),
+        ),
+        paint,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_WavePainter old) => true;
+}

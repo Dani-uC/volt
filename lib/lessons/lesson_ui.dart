@@ -1,0 +1,256 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../theme/app_theme.dart';
+
+/// Colours taken from the lesson-player design that are not in [AppColors].
+class LessonColors {
+  LessonColors._();
+
+  static const deep = Color(0xFF050D16); // bars, sheets
+  static const screen = Color(0xFF07111C);
+  static const canvas = Color(0xFF070F18);
+  static const panel = Color(0xFF0D1A28);
+  static const card = Color(0xFF122337);
+  static const raised = Color(0xFF172B41);
+  static const line = Color(0xFF2F4A66);
+  static const chipLine = Color(0xFF4A637E);
+  static const correctBg = Color(0xFF123A36);
+  static const wrongBg = Color(0xFF3A1D26);
+  static const heart = Color(0xFFFF4D6D);
+  static const wrong = Color(0xFFFF6B6B);
+  static const streak = Color(0xFFFFA41B);
+  static const ai = Color(0xFFA78BFA);
+  static const live = Color(0xFF46F0A0);
+  static const draftBg = Color(0xFF4A3915);
+}
+
+const String kMono = 'monospace';
+
+/// Bold teal call-to-action. [enabled] false renders the grey "CHECK" look.
+class LessonButton extends StatelessWidget {
+  const LessonButton({
+    super.key,
+    required this.label,
+    required this.onPressed,
+    this.color = AppColors.accent,
+    this.textColor = const Color(0xFF04201A),
+    this.outlined = false,
+    this.height = 52,
+  });
+
+  final String label;
+  final VoidCallback? onPressed;
+  final Color color;
+  final Color textColor;
+  final bool outlined;
+  final double height;
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = onPressed != null;
+    final bg = outlined
+        ? Colors.transparent
+        : enabled
+        ? color
+        : LessonColors.raised;
+    final fg = outlined
+        ? color
+        : enabled
+        ? textColor
+        : AppColors.textSecondary;
+    return SizedBox(
+      width: double.infinity,
+      height: height,
+      child: Material(
+        color: bg,
+        borderRadius: BorderRadius.circular(14),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: onPressed,
+          child: Container(
+            alignment: Alignment.center,
+            decoration: outlined
+                ? BoxDecoration(
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: color, width: 2),
+                  )
+                : null,
+            child: Text(
+              label,
+              style: TextStyle(
+                color: fg,
+                fontSize: 16,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 0.5,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+enum ChoiceState { idle, selected, correct, wrong }
+
+/// Big answer button used by multiple choice and multi-select.
+class ChoiceTile extends StatelessWidget {
+  const ChoiceTile({
+    super.key,
+    required this.label,
+    required this.state,
+    required this.onTap,
+    this.checkbox = false,
+  });
+
+  final String label;
+  final ChoiceState state;
+  final VoidCallback? onTap;
+
+  /// Multi-select draws a square tick box at the left.
+  final bool checkbox;
+
+  @override
+  Widget build(BuildContext context) {
+    final border = switch (state) {
+      ChoiceState.idle => LessonColors.line,
+      ChoiceState.selected || ChoiceState.correct => AppColors.accent,
+      ChoiceState.wrong => LessonColors.wrong,
+    };
+    final bg = switch (state) {
+      ChoiceState.idle => LessonColors.card,
+      ChoiceState.selected || ChoiceState.correct => LessonColors.correctBg,
+      ChoiceState.wrong => LessonColors.wrongBg,
+    };
+    final ticked =
+        state == ChoiceState.selected || state == ChoiceState.correct;
+    return Semantics(
+      button: true,
+      checked: checkbox ? ticked : null,
+      label: label,
+      child: GestureDetector(
+        onTap: onTap,
+        // The thick bottom edge: an outer border-coloured plate that peeks
+        // out 2px below the bordered tile (Flutter cannot combine unequal
+        // border widths with a border radius).
+        child: Container(
+          height: 64,
+          padding: const EdgeInsets.only(bottom: 2),
+          decoration: BoxDecoration(
+            color: border,
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: border, width: 2),
+          ),
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              if (checkbox)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Container(
+                    width: 32,
+                    height: 32,
+                    decoration: BoxDecoration(
+                      color: ticked ? AppColors.accent : Colors.transparent,
+                      borderRadius: BorderRadius.circular(8),
+                      border: ticked
+                          ? null
+                          : Border.all(color: LessonColors.chipLine, width: 2),
+                    ),
+                    child: ticked
+                        ? const Icon(
+                            Icons.check_rounded,
+                            size: 22,
+                            color: Color(0xFF04201A),
+                          )
+                        : null,
+                  ),
+                ),
+              Padding(
+                padding: EdgeInsets.symmetric(horizontal: checkbox ? 44 : 0),
+                child: Text(
+                  label,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontFamily: kMono,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w500,
+                    color: AppColors.textPrimary,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Rounded dark card with the design's 1.5px border.
+class LessonCard extends StatelessWidget {
+  const LessonCard({
+    super.key,
+    required this.child,
+    this.padding = const EdgeInsets.all(14),
+    this.borderColor = LessonColors.line,
+  });
+
+  final Widget child;
+  final EdgeInsets padding;
+  final Color borderColor;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: padding,
+    decoration: BoxDecoration(
+      color: LessonColors.panel,
+      borderRadius: BorderRadius.circular(16),
+      border: Border.all(color: borderColor, width: 1.5),
+    ),
+    child: child,
+  );
+}
+
+/// Renders text with **bold** spans (white) inside secondary-coloured prose.
+class RichLessonText extends StatelessWidget {
+  const RichLessonText(this.text, {super.key, this.fontSize = 17});
+
+  final String text;
+  final double fontSize;
+
+  @override
+  Widget build(BuildContext context) {
+    final spans = <InlineSpan>[];
+    final parts = text.split('**');
+    for (var i = 0; i < parts.length; i++) {
+      if (parts[i].isEmpty) continue;
+      spans.add(
+        TextSpan(
+          text: parts[i],
+          style: i.isOdd
+              ? const TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.w700,
+                )
+              : null,
+        ),
+      );
+    }
+    return Text.rich(
+      TextSpan(children: spans),
+      style: TextStyle(
+        fontSize: fontSize,
+        height: 1.55,
+        color: AppColors.textSecondary,
+      ),
+    );
+  }
+}

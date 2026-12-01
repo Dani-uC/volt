@@ -324,7 +324,7 @@ class _EngineState {
 // between 0 and 2 snapshots when a timer fires a little late.
 const int _frameIntervalUs = 8000;
 const int _frameComputeBudgetUs = 6000; // max solver time per tick
-const int _targetSamplesPerFrame = 16; // waveform points per tick
+const int _targetSamplesPerFrame = 64; // waveform buckets per tick
 const int _meterWindowUs = 400000; // speed readout smoothing window
 
 void _validateNodeCount(ComponentSpec spec, int expected) {
@@ -1970,6 +1970,51 @@ void _engineMain(SendPort mainSendPort) {
       if (due > 0) {
         final budgetEndUs = frameStartUs + _frameComputeBudgetUs;
         final samples = <ScopeSample>[];
+        // Steps of the current bucket. Instead of keeping every Nth step
+        // (which aliases fast waves), each bucket of [sampleEvery] steps is
+        // reduced to its first, last and every node voltage's / element
+        // current's minimum and maximum, so peaks and edges survive.
+        final bucket = <ScopeSample>[];
+        void flushBucket() {
+          final n = bucket.length;
+          if (n == 0) return;
+          if (n <= 2) {
+            samples.addAll(bucket);
+            bucket.clear();
+            return;
+          }
+          final keep = <int>{0, n - 1};
+          final nodeCount = bucket.first.nodeVoltages.length;
+          for (var k = 0; k < nodeCount; k++) {
+            var lo = 0, hi = 0;
+            for (var i = 1; i < n; i++) {
+              final v = bucket[i].nodeVoltages[k];
+              if (v < bucket[lo].nodeVoltages[k]) lo = i;
+              if (v > bucket[hi].nodeVoltages[k]) hi = i;
+            }
+            keep
+              ..add(lo)
+              ..add(hi);
+          }
+          final currentCount = bucket.first.currents.length;
+          for (var k = 0; k < currentCount; k++) {
+            var lo = 0, hi = 0;
+            for (var i = 1; i < n; i++) {
+              final v = bucket[i].currents[k];
+              if (v < bucket[lo].currents[k]) lo = i;
+              if (v > bucket[hi].currents[k]) hi = i;
+            }
+            keep
+              ..add(lo)
+              ..add(hi);
+          }
+          final order = keep.toList()..sort();
+          for (final i in order) {
+            samples.add(bucket[i]);
+          }
+          bucket.clear();
+        }
+
         Solution? last;
         var steps = 0;
 
@@ -1979,7 +2024,7 @@ void _engineMain(SendPort mainSendPort) {
           steps++;
           state.stepCounter++;
 
-          if (state.stepCounter % state.sampleEvery == 0) {
+          {
             final currents = List<double>.filled(
               state.elementOrder.length,
               0.0,
@@ -1990,13 +2035,14 @@ void _engineMain(SendPort mainSendPort) {
                 last,
               ).current;
             }
-            samples.add(
+            bucket.add(
               ScopeSample(
                 state.simTime,
                 List<double>.from(last.nodeVoltages),
                 currents,
               ),
             );
+            if (bucket.length >= state.sampleEvery) flushBucket();
           }
 
           // Check the clock every few steps; stop when the budget is spent.
@@ -2005,6 +2051,8 @@ void _engineMain(SendPort mainSendPort) {
             break;
           }
         }
+
+        flushBucket();
 
         // Behind schedule: drop the backlog instead of spiralling.
         if (steps < due) rebasePacing();

@@ -1,0 +1,617 @@
+/// Lesson content model + JSON (schema v1) parsing and validation.
+///
+/// A lesson is stored in `public.lessons.content` as:
+/// ```json
+/// {
+///   "schema": 1,
+///   "title": "Ohm's law", "path": "Basics", "order": 2, "xp": 10,
+///   "steps": [ { "type": "intro", ... }, { "type": "multiple_choice", ... } ]
+/// }
+/// ```
+/// Step types: intro, multiple_choice, fill_blank, multi_select, voltsim,
+/// recap. Any step may carry a `window` (the live VoltSim window).
+library;
+
+const int kLessonSchema = 1;
+
+enum StepType {
+  intro('intro', 'Intro'),
+  multipleChoice('multiple_choice', 'Multiple choice'),
+  fillBlank('fill_blank', 'Fill in the blank'),
+  multiSelect('multi_select', 'Multi-select'),
+  voltsim('voltsim', 'VoltSim window'),
+  recap('recap', 'Recap');
+
+  const StepType(this.key, this.label);
+  final String key;
+  final String label;
+
+  bool get isQuestion =>
+      this == multipleChoice || this == fillBlank || this == multiSelect;
+
+  static StepType? fromKey(String? key) {
+    for (final t in values) {
+      if (t.key == key) return t;
+    }
+    return null;
+  }
+}
+
+/// A value the learner may change in the live window.
+class AdjustSpec {
+  const AdjustSpec({
+    required this.component,
+    required this.param,
+    required this.label,
+    required this.min,
+    required this.max,
+    required this.step,
+    required this.unit,
+    this.initial,
+  });
+
+  /// Component label on the board, e.g. "R1".
+  final String component;
+
+  /// Param key, e.g. "ohms", "volts", "farads".
+  final String param;
+
+  /// Short name shown in the stepper, e.g. "R".
+  final String label;
+  final double min;
+  final double max;
+  final double step;
+
+  /// Unit symbol for formatting: "Ω", "V", "F", "A"...
+  final String unit;
+  final double? initial;
+
+  factory AdjustSpec.fromJson(Map<String, dynamic> m) => AdjustSpec(
+    component: (m['component'] as String?) ?? '',
+    param: (m['param'] as String?) ?? '',
+    label: (m['label'] as String?) ?? ((m['component'] as String?) ?? ''),
+    min: (m['min'] as num?)?.toDouble() ?? 0,
+    max: (m['max'] as num?)?.toDouble() ?? 0,
+    step: (m['step'] as num?)?.toDouble() ?? 1,
+    unit: (m['unit'] as String?) ?? '',
+    initial: (m['initial'] as num?)?.toDouble(),
+  );
+
+  Map<String, dynamic> toJson() => {
+    'component': component,
+    'param': param,
+    'label': label,
+    'min': min,
+    'max': max,
+    'step': step,
+    'unit': unit,
+    if (initial != null) 'initial': initial,
+  };
+}
+
+enum ReadoutKind { current, voltage }
+
+/// A live number shown under the window (I through a part, V across a part).
+class ReadoutSpec {
+  const ReadoutSpec({
+    required this.kind,
+    required this.component,
+    required this.label,
+  });
+
+  final ReadoutKind kind;
+  final String component;
+  final String label;
+
+  factory ReadoutSpec.fromJson(Map<String, dynamic> m) => ReadoutSpec(
+    kind: m['kind'] == 'voltage' ? ReadoutKind.voltage : ReadoutKind.current,
+    component: (m['component'] as String?) ?? '',
+    label: (m['label'] as String?) ?? '',
+  );
+
+  Map<String, dynamic> toJson() => {
+    'kind': kind == ReadoutKind.voltage ? 'voltage' : 'current',
+    'component': component,
+    'label': label,
+  };
+}
+
+/// The live VoltSim window attached to a step.
+class WindowSpec {
+  const WindowSpec({
+    required this.circuit,
+    this.adjust = const [],
+    this.readouts = const [],
+    this.height = 210,
+  });
+
+  /// Board JSON (see CircuitBoard.toJson).
+  final Map<String, dynamic> circuit;
+  final List<AdjustSpec> adjust;
+  final List<ReadoutSpec> readouts;
+  final double height;
+
+  int get componentCount => (circuit['components'] as List?)?.length ?? 0;
+
+  factory WindowSpec.fromJson(Map<String, dynamic> m) => WindowSpec(
+    circuit: Map<String, dynamic>.from((m['circuit'] as Map?) ?? const {}),
+    adjust: [
+      for (final a in (m['adjust'] as List? ?? const []))
+        AdjustSpec.fromJson(Map<String, dynamic>.from(a as Map)),
+    ],
+    readouts: [
+      for (final r in (m['readouts'] as List? ?? const []))
+        ReadoutSpec.fromJson(Map<String, dynamic>.from(r as Map)),
+    ],
+    height: (m['height'] as num?)?.toDouble() ?? 210,
+  );
+
+  Map<String, dynamic> toJson() => {
+    'circuit': circuit,
+    'adjust': [for (final a in adjust) a.toJson()],
+    'readouts': [for (final r in readouts) r.toJson()],
+    'height': height,
+  };
+
+  WindowSpec copyWith({
+    Map<String, dynamic>? circuit,
+    List<AdjustSpec>? adjust,
+    List<ReadoutSpec>? readouts,
+  }) => WindowSpec(
+    circuit: circuit ?? this.circuit,
+    adjust: adjust ?? this.adjust,
+    readouts: readouts ?? this.readouts,
+    height: height,
+  );
+}
+
+class RecapItem {
+  const RecapItem({required this.title, required this.body, this.action});
+  final String title;
+  final String body;
+
+  /// Button label ("Try it", "Open"); null hides the button.
+  final String? action;
+
+  factory RecapItem.fromJson(Map<String, dynamic> m) => RecapItem(
+    title: (m['title'] as String?) ?? '',
+    body: (m['body'] as String?) ?? '',
+    action: m['action'] as String?,
+  );
+
+  Map<String, dynamic> toJson() => {
+    'title': title,
+    'body': body,
+    if (action != null) 'action': action,
+  };
+}
+
+class LessonStep {
+  LessonStep({
+    required this.type,
+    this.title = '',
+    this.prompt = '',
+    this.body = const [],
+    this.formula,
+    this.instruction,
+    this.options = const [],
+    this.correct = const [],
+    this.lines = const [],
+    this.tokens = const [],
+    this.answer = '',
+    this.explanation = '',
+    this.hint = '',
+    this.window,
+    this.subtitle = '',
+    this.items = const [],
+    this.upNext = '',
+    this.image,
+    this.imageCaption = '',
+  });
+
+  StepType type;
+  String title;
+
+  /// The question / instruction paragraph.
+  String prompt;
+
+  /// Intro paragraphs (use **bold** for emphasis).
+  List<String> body;
+
+  /// Optional formula card (multi_select, recap). Lines separated by \n.
+  String? formula;
+
+  /// e.g. "Select all correct answers."
+  String? instruction;
+
+  // multiple_choice / multi_select
+  List<String> options;
+
+  /// Indices into [options] (one for multiple_choice, 1+ for multi_select).
+  List<int> correct;
+
+  // fill_blank: lines may contain "{{blank}}"; tokens are the tile bank.
+  List<String> lines;
+  List<String> tokens;
+  String answer;
+
+  /// Shown after answering ("Check with AI" / wrong-answer reasoning).
+  String explanation;
+  String hint;
+  WindowSpec? window;
+
+  // recap
+  String subtitle;
+  List<RecapItem> items;
+  String upNext;
+
+  /// Optional picture shown at the top of the step (public https URL of an
+  /// image uploaded to the lesson-media bucket).
+  String? image;
+  String imageCaption;
+
+  factory LessonStep.fromJson(Map<String, dynamic> m) {
+    final type = StepType.fromKey(m['type'] as String?) ?? StepType.intro;
+    final win = m['window'];
+    final correct = m['correct'];
+    return LessonStep(
+      type: type,
+      title: (m['title'] as String?) ?? '',
+      prompt: (m['prompt'] as String?) ?? '',
+      body: [for (final b in (m['body'] as List? ?? const [])) '$b'],
+      formula: m['formula'] as String?,
+      instruction: m['instruction'] as String?,
+      options: [for (final o in (m['options'] as List? ?? const [])) '$o'],
+      correct: correct is List
+          ? [for (final c in correct) (c as num).toInt()]
+          : correct is num
+          ? [correct.toInt()]
+          : <int>[],
+      lines: [for (final l in (m['lines'] as List? ?? const [])) '$l'],
+      tokens: [for (final t in (m['tokens'] as List? ?? const [])) '$t'],
+      answer: (m['answer'] as String?) ?? '',
+      explanation: (m['explanation'] as String?) ?? '',
+      hint: (m['hint'] as String?) ?? '',
+      window: win is Map ? WindowSpec.fromJson(Map<String, dynamic>.from(win)) : null,
+      subtitle: (m['subtitle'] as String?) ?? '',
+      items: [
+        for (final i in (m['items'] as List? ?? const []))
+          RecapItem.fromJson(Map<String, dynamic>.from(i as Map)),
+      ],
+      upNext: (m['upNext'] as String?) ?? '',
+      image: (m['image'] as String?)?.trim().isEmpty == true
+          ? null
+          : m['image'] as String?,
+      imageCaption: (m['imageCaption'] as String?) ?? '',
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'type': type.key,
+    'title': title,
+    if (prompt.isNotEmpty) 'prompt': prompt,
+    if (body.isNotEmpty) 'body': body,
+    if (formula != null && formula!.isNotEmpty) 'formula': formula,
+    if (instruction != null && instruction!.isNotEmpty)
+      'instruction': instruction,
+    if (options.isNotEmpty) 'options': options,
+    if (type == StepType.multipleChoice || type == StepType.multiSelect)
+      'correct': type == StepType.multipleChoice
+          ? (correct.isEmpty ? 0 : correct.first)
+          : correct,
+    if (lines.isNotEmpty) 'lines': lines,
+    if (tokens.isNotEmpty) 'tokens': tokens,
+    if (type == StepType.fillBlank) 'answer': answer,
+    if (explanation.isNotEmpty) 'explanation': explanation,
+    if (hint.isNotEmpty) 'hint': hint,
+    if (window != null) 'window': window!.toJson(),
+    if (subtitle.isNotEmpty) 'subtitle': subtitle,
+    if (items.isNotEmpty) 'items': [for (final i in items) i.toJson()],
+    if (upNext.isNotEmpty) 'upNext': upNext,
+    if (image != null && image!.isNotEmpty) 'image': image,
+    if (imageCaption.isNotEmpty) 'imageCaption': imageCaption,
+  };
+
+  /// A blank step of [type] with sensible placeholder content.
+  factory LessonStep.blank(StepType type) {
+    switch (type) {
+      case StepType.intro:
+        return LessonStep(type: type, title: 'Intro', body: ['Write the intro here.']);
+      case StepType.multipleChoice:
+        return LessonStep(
+          type: type,
+          title: 'New question',
+          prompt: 'Ask the question…',
+          options: ['Option A', 'Option B'],
+          correct: [0],
+        );
+      case StepType.fillBlank:
+        return LessonStep(
+          type: type,
+          title: 'Fill in the blank',
+          prompt: 'Complete the working.',
+          lines: ['I = V ÷ R', 'I = {{blank}} mA'],
+          tokens: ['1', '2', '3'],
+          answer: '1',
+        );
+      case StepType.multiSelect:
+        return LessonStep(
+          type: type,
+          title: 'Select all',
+          prompt: 'Ask the question…',
+          instruction: 'Select all correct answers.',
+          options: ['Option A', 'Option B', 'Option C'],
+          correct: [0, 1],
+        );
+      case StepType.voltsim:
+        return LessonStep(type: type, title: 'Try it live', prompt: 'Change a value and watch what happens.');
+      case StepType.recap:
+        return LessonStep(
+          type: type,
+          title: 'Recap',
+          subtitle: 'What you can now do',
+          items: [const RecapItem(title: 'Skill', body: 'One line about it.')],
+        );
+    }
+  }
+}
+
+class Lesson {
+  Lesson({
+    this.id,
+    required this.title,
+    this.path = 'Basics',
+    this.order = 1,
+    this.xp = 10,
+    this.published = false,
+    List<LessonStep>? steps,
+  }) : steps = steps ?? [];
+
+  /// Database id (null for a lesson that has not been saved yet, or a demo).
+  int? id;
+  String title;
+  String path;
+  int order;
+  int xp;
+  bool published;
+  List<LessonStep> steps;
+
+  /// Where the lesson lives. These are database columns, not part of the
+  /// content JSON. A lesson cannot be saved without a course and a module.
+  String? courseId;
+  String? moduleId;
+
+  /// Display names (read-only, filled when loaded from the database).
+  String? courseTitle;
+  String? moduleTitle;
+
+  /// Who wrote it (profiles.id). Null for the original seeded lessons.
+  String? ownerId;
+
+  bool get hasPlace => courseId != null && moduleId != null;
+
+  /// Rough reading/doing time shown on the Learn tab.
+  int get minutes {
+    var seconds = 0;
+    for (final s in steps) {
+      seconds += s.type.isQuestion ? 40 : 25;
+    }
+    return (seconds / 60).ceil().clamp(1, 60);
+  }
+
+  int get questionCount => steps.where((s) => s.type.isQuestion).length;
+
+  /// First circuit in the lesson (used by "Replay in VoltSim").
+  Map<String, dynamic>? get firstCircuit {
+    for (final s in steps) {
+      final w = s.window;
+      if (w != null && w.componentCount > 0) return w.circuit;
+    }
+    return null;
+  }
+
+  Map<String, dynamic> toContentJson() => {
+    'schema': kLessonSchema,
+    'title': title,
+    'path': path,
+    'order': order,
+    'xp': xp,
+    'steps': [for (final s in steps) s.toJson()],
+  };
+
+  factory Lesson.fromContentJson(
+    Map<String, dynamic> m, {
+    int? id,
+    bool published = false,
+    String? fallbackTitle,
+  }) {
+    return Lesson(
+      id: id,
+      title: (m['title'] as String?) ?? fallbackTitle ?? 'Untitled lesson',
+      path: (m['path'] as String?) ?? 'Basics',
+      order: (m['order'] as num?)?.toInt() ?? 1,
+      xp: (m['xp'] as num?)?.toInt() ?? 10,
+      published: published,
+      steps: [
+        for (final s in (m['steps'] as List? ?? const []))
+          LessonStep.fromJson(Map<String, dynamic>.from(s as Map)),
+      ],
+    );
+  }
+}
+
+// =====================================================================
+// VALIDATION  (the "CHECKS" list on the upload screen, and the publish gate)
+// =====================================================================
+
+enum CheckLevel { ok, warning, error }
+
+class LessonCheck {
+  const LessonCheck(this.level, this.message, {this.stepIndex});
+  final CheckLevel level;
+  final String message;
+
+  /// 0-based step index the message is about, if any.
+  final int? stepIndex;
+}
+
+/// Validates a lesson. Errors block publishing; warnings do not.
+List<LessonCheck> validateLesson(Lesson lesson) {
+  final out = <LessonCheck>[];
+  if (lesson.title.trim().isEmpty) {
+    out.add(const LessonCheck(CheckLevel.error, 'The lesson needs a title.'));
+  }
+  if (lesson.xp < 0 || lesson.xp > 100) {
+    out.add(
+      const LessonCheck(CheckLevel.error, 'XP must be between 0 and 100.'),
+    );
+  }
+  if (lesson.steps.isEmpty) {
+    out.add(const LessonCheck(CheckLevel.error, 'The lesson has no steps.'));
+  } else {
+    out.add(
+      LessonCheck(CheckLevel.ok, '${lesson.steps.length} steps recognised'),
+    );
+  }
+
+  for (var i = 0; i < lesson.steps.length; i++) {
+    final s = lesson.steps[i];
+    final n = i + 1;
+    void err(String m) =>
+        out.add(LessonCheck(CheckLevel.error, 'Step $n: $m', stepIndex: i));
+    void warn(String m) =>
+        out.add(LessonCheck(CheckLevel.warning, 'Step $n: $m', stepIndex: i));
+
+    final pic = s.image;
+    if (pic != null && pic.isNotEmpty && !pic.startsWith('https://')) {
+      err('the picture must be an https link (use ADD PICTURE to upload one).');
+    }
+
+    switch (s.type) {
+      case StepType.multipleChoice:
+      case StepType.multiSelect:
+        if (s.prompt.trim().isEmpty) err('the question text is empty.');
+        if (s.options.length < 2) err('needs at least 2 options.');
+        if (s.correct.isEmpty) {
+          err('no correct answer is marked.');
+        } else {
+          for (final c in s.correct) {
+            if (c < 0 || c >= s.options.length) {
+              err(
+                'correct answer index $c is out of range '
+                '(${s.options.length} options).',
+              );
+              break;
+            }
+          }
+        }
+        if (s.type == StepType.multiSelect && s.correct.length < 2) {
+          warn('a multi-select usually has 2 or more correct answers.');
+        }
+        if (s.options.toSet().length != s.options.length) {
+          warn('two options have the same text.');
+        }
+      case StepType.fillBlank:
+        if (s.lines.where((l) => l.contains('{{blank}}')).isEmpty) {
+          err('no line contains {{blank}}.');
+        }
+        if (s.tokens.length < 2) err('needs at least 2 answer tiles.');
+        if (!s.tokens.contains(s.answer)) {
+          err('the answer "${s.answer}" is not one of the tiles.');
+        }
+      case StepType.intro:
+        if (s.body.isEmpty) warn('the intro has no text.');
+      case StepType.voltsim:
+        if (s.window == null) err('a VoltSim step needs a window.');
+      case StepType.recap:
+        if (s.items.isEmpty) warn('the recap lists nothing.');
+    }
+
+    if (s.type.isQuestion && s.explanation.trim().isEmpty) {
+      warn('no explanation, so Check with AI will be hidden.');
+    }
+
+    final w = s.window;
+    if (w != null) {
+      if (w.componentCount == 0) {
+        err('the VoltSim window has an empty circuit.');
+      } else {
+        final labels = <String>{
+          for (final c in (w.circuit['components'] as List? ?? const []))
+            ((c as Map)['label'] ?? '') as String,
+        };
+        for (final a in w.adjust) {
+          if (!labels.contains(a.component)) {
+            err('adjustable "${a.component}" is not in the circuit.');
+          }
+          if (a.max <= a.min) {
+            err('adjustable "${a.label}" has max ≤ min.');
+          }
+          if (a.step <= 0) err('adjustable "${a.label}" has a step ≤ 0.');
+        }
+        for (final r in w.readouts) {
+          if (!labels.contains(r.component)) {
+            err('readout "${r.label}" points at "${r.component}", which is not in the circuit.');
+          }
+        }
+      }
+    }
+  }
+  return out;
+}
+
+bool hasBlockingErrors(List<LessonCheck> checks) =>
+    checks.any((c) => c.level == CheckLevel.error);
+
+/// Parses pasted/uploaded JSON text. Returns the lesson, or null with
+/// [LessonCheck] errors explaining why not.
+({Lesson? lesson, List<LessonCheck> checks}) parseLessonJson(
+  String text,
+  Object? Function(String) decode,
+) {
+  Object? raw;
+  try {
+    raw = decode(text);
+  } catch (e) {
+    return (
+      lesson: null,
+      checks: [LessonCheck(CheckLevel.error, 'Not valid JSON: $e')],
+    );
+  }
+  if (raw is! Map) {
+    return (
+      lesson: null,
+      checks: const [
+        LessonCheck(CheckLevel.error, 'The top level must be a JSON object.'),
+      ],
+    );
+  }
+  final map = Map<String, dynamic>.from(raw);
+  final schema = (map['schema'] as num?)?.toInt();
+  if (schema != kLessonSchema) {
+    return (
+      lesson: null,
+      checks: [
+        LessonCheck(
+          CheckLevel.error,
+          'Unsupported schema "${map['schema']}". Expected $kLessonSchema.',
+        ),
+      ],
+    );
+  }
+  try {
+    final lesson = Lesson.fromContentJson(map);
+    return (
+      lesson: lesson,
+      checks: [
+        const LessonCheck(CheckLevel.ok, 'Valid JSON, schema v1'),
+        ...validateLesson(lesson),
+      ],
+    );
+  } catch (e) {
+    return (
+      lesson: null,
+      checks: [LessonCheck(CheckLevel.error, 'Could not read the steps: $e')],
+    );
+  }
+}

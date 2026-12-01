@@ -1,6 +1,8 @@
 import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 import 'circuit_model.dart';
+import '../digitalSim/digital_palette.dart' show isDigitalDef;
+import '../digitalSim/digital_symbols.dart';
 
 /// Draws circuit symbols directly onto Flutter's canvas.
 ///
@@ -18,6 +20,9 @@ class CircuitSymbolPainter extends CustomPainter {
     this.rotorPhase = 0.0,
     this.switchClosed = false,
     this.switchPosition = 0,
+    this.wiperPosition = 0.5,
+    this.pinLevels,
+    this.rotationQuarterTurns = 0,
   });
 
   /// Component definition to draw. This makes the painter usable both
@@ -36,11 +41,35 @@ class CircuitSymbolPainter extends CustomPainter {
   /// Throw selected on SPDT / DPDT switches (0 or 1).
   final int switchPosition;
 
+  /// Potentiometer wiper along its track, 0 (terminal A) .. 1 (terminal B).
+  final double wiperPosition;
+
+  /// Logic level of every pin (digital parts only): 0, 1, 2 = unknown,
+  /// 3 = floating, -1 = unconnected. Null for analog parts.
+  final List<int>? pinLevels;
+
+  /// Used by digital symbols to keep text upright in a rotated component.
+  final int rotationQuarterTurns;
+
   @override
   void paint(Canvas canvas, Size size) {
     final def = definition;
 
     if (def.size.width <= 0 || def.size.height <= 0) return;
+
+    // Digital parts have their own symbol set.
+    if (isDigitalDef(def)) {
+      paintDigitalSymbol(
+        canvas: canvas,
+        size: size,
+        def: def,
+        stroke: strokeColor,
+        strokeWidth: strokeWidth,
+        levels: pinLevels,
+        rotationQuarterTurns: rotationQuarterTurns,
+      );
+      return;
+    }
 
     // One uniform scale (centred) so a symbol is never squashed when it is
     // drawn into a box with a different aspect ratio, e.g. a palette tile.
@@ -177,35 +206,62 @@ class CircuitSymbolPainter extends CustomPainter {
 
       case 'NPN BJT':
         _drawBjt(canvas, line, p, paint, fillPaint, pnp: false);
+        _pinTag(canvas, p, 'C', 3.55, 0.4);
+        _pinTag(canvas, p, 'E', 3.55, 3.6);
+        _pinTag(canvas, p, 'B', 0.5, 1.55);
         break;
       case 'Phototransistor':
         _drawBjt(canvas, line, p, paint, fillPaint, pnp: false);
-        _drawLightArrows(canvas, p, paint, incoming: true, at: const Offset(0.1, 0.0));
+        _pinTag(canvas, p, 'C', 3.55, 0.4);
+        _pinTag(canvas, p, 'E', 3.55, 3.6);
+        _pinTag(canvas, p, 'B', 0.5, 1.55);
+        _drawLightArrows(canvas, p, paint, incoming: true, at: const Offset(0.05, 0.0));
         break;
 
       case 'PNP BJT':
         _drawBjt(canvas, line, p, paint, fillPaint, pnp: true);
+        _pinTag(canvas, p, 'C', 3.55, 0.4);
+        _pinTag(canvas, p, 'E', 3.55, 3.6);
+        _pinTag(canvas, p, 'B', 0.5, 1.55);
         break;
 
       case 'N-channel MOSFET':
       case 'Enhancement-mode MOSFET':
         _drawMosfet(canvas, line, p, paint, fillPaint, pChannel: false);
+        _pinTag(canvas, p, 'D', 3.45, 0.4);
+        _pinTag(canvas, p, 'S', 3.45, 3.6);
+        _pinTag(canvas, p, 'G', 0.5, 1.55);
         break;
       case 'P-channel MOSFET':
         _drawMosfet(canvas, line, p, paint, fillPaint, pChannel: true);
+        _pinTag(canvas, p, 'D', 3.45, 0.4);
+        _pinTag(canvas, p, 'S', 3.45, 3.6);
+        _pinTag(canvas, p, 'G', 0.5, 1.55);
         break;
       case 'Depletion-mode MOSFET':
         _drawMosfet(canvas, line, p, paint, fillPaint,
             pChannel: false, depletion: true);
+        _pinTag(canvas, p, 'D', 3.45, 0.4);
+        _pinTag(canvas, p, 'S', 3.45, 3.6);
+        _pinTag(canvas, p, 'G', 0.5, 1.55);
         break;
       case 'N-channel JFET':
         _drawJfet(canvas, line, p, paint, fillPaint, pChannel: false);
+        _pinTag(canvas, p, 'D', 3.45, 0.4);
+        _pinTag(canvas, p, 'S', 3.45, 3.6);
+        _pinTag(canvas, p, 'G', 0.5, 1.55);
         break;
       case 'P-channel JFET':
         _drawJfet(canvas, line, p, paint, fillPaint, pChannel: true);
+        _pinTag(canvas, p, 'D', 3.45, 0.4);
+        _pinTag(canvas, p, 'S', 3.45, 3.6);
+        _pinTag(canvas, p, 'G', 0.5, 1.55);
         break;
       case 'IGBT':
         _drawIgbt(canvas, line, p, paint, fillPaint);
+        _pinTag(canvas, p, 'C', 3.45, 0.4);
+        _pinTag(canvas, p, 'E', 3.45, 3.6);
+        _pinTag(canvas, p, 'G', 0.5, 1.55);
         break;
 
       case 'SPST switch':
@@ -461,11 +517,16 @@ class CircuitSymbolPainter extends CustomPainter {
     line(0, 2, 1.2, 2);
     canvas.drawRect(Rect.fromPoints(p(1.2, 1.5), p(4.8, 2.5)), paint);
     line(4.8, 2, 6, 2);
-    line(3, 0, 3, 1.05);
+    // The wiper terminal stays at (3, 0); the arrow slides along the track
+    // to match the wiper position, joined to the terminal by a dog-leg lead.
+    final wx = 1.5 + wiperPosition.clamp(0.0, 1.0).toDouble() * 3.0;
+    line(3, 0, 3, 0.4);
+    if (wx != 3.0) line(3, 0.4, wx, 0.4);
+    line(wx, 0.4, wx, 1.05);
     final arrow = Path()
-      ..moveTo(p(2.68, 0.72).dx, p(2.68, 0.72).dy)
-      ..lineTo(p(3.0, 1.18).dx, p(3.0, 1.18).dy)
-      ..lineTo(p(3.32, 0.72).dx, p(3.32, 0.72).dy);
+      ..moveTo(p(wx - 0.32, 0.72).dx, p(wx - 0.32, 0.72).dy)
+      ..lineTo(p(wx, 1.18).dx, p(wx, 1.18).dy)
+      ..lineTo(p(wx + 0.32, 0.72).dx, p(wx + 0.32, 0.72).dy);
     canvas.drawPath(arrow, paint);
   }
 
@@ -1127,8 +1188,42 @@ class CircuitSymbolPainter extends CustomPainter {
     canvas.drawPath(path, fill);
   }
 
-  /// IEEE-style BJT in a circle on a 4 x 4 footprint:
-  /// collector (4,0), base (0,2), emitter (4,4).
+  /// Pin letter (C/B/E, D/G/S) beside a transistor terminal. Drawn upright
+  /// whatever the part's rotation, so it always reads left-to-right.
+  void _pinTag(
+    Canvas canvas,
+    Offset Function(double, double) p,
+    String text,
+    double gx,
+    double gy,
+  ) {
+    final cell = (p(1, 0) - p(0, 0)).dx;
+    final tp = TextPainter(
+      text: TextSpan(
+        text: text,
+        style: TextStyle(
+          color: const Color(0xFFFFC857),
+          fontSize: (cell * 0.62).clamp(6.0, 13.0),
+          fontWeight: FontWeight.w800,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    final c = p(gx, gy);
+    canvas.save();
+    canvas.translate(c.dx, c.dy);
+    canvas.rotate(-rotationQuarterTurns * math.pi / 2);
+    tp.paint(canvas, Offset(-tp.width / 2, -tp.height / 2));
+    canvas.restore();
+  }
+
+  /// Circle-less BJT on a 4 x 4 footprint:
+  /// collector (3,0), base (0,2), emitter (3,4).
+  ///
+  /// A base plate with angled collector / emitter legs that run straight to
+  /// the pin column and then drop vertically to the pins (no horizontal
+  /// bend at the end). The emitter arrow points away from the base for NPN
+  /// and toward it for PNP.
   void _drawBjt(
     Canvas canvas,
     void Function(double, double, double, double) line,
@@ -1137,39 +1232,40 @@ class CircuitSymbolPainter extends CustomPainter {
     Paint fillPaint, {
     required bool pnp,
   }) {
-    final r = math.min(
-      1.6 * (p(1, 0).dx - p(0, 0).dx),
-      1.6 * (p(0, 1).dy - p(0, 0).dy),
-    );
-    canvas.drawCircle(p(2.3, 2), r, paint);
+    const plateX = 1.7;
+    const colX = 3.0;
+    // Base lead and plate.
+    line(0, 2, plateX, 2);
+    line(plateX, 1.25, plateX, 2.75);
 
-    // Base lead and base plate.
-    line(0, 2, 1.45, 2);
-    line(1.45, 1.05, 1.45, 2.95);
+    // Collector: plate -> pin column -> up to the pin.
+    line(plateX, 1.68, colX, 1.08);
+    line(colX, 1.08, colX, 0);
 
-    // Collector and emitter.
-    line(1.45, 1.6, 4, 0);
-    line(1.45, 2.4, 4, 4);
+    // Emitter: plate -> pin column -> down to the pin.
+    line(plateX, 2.32, colX, 2.92);
+    line(colX, 2.92, colX, 4);
 
-    // Emitter arrow lies on the emitter line: NPN points away from the
-    // base, PNP points toward it.
-    const dx = 2.55, dy = 1.6;
-    final dir = Offset(dx, dy);
+    const dir = Offset(colX - plateX, 0.6);
     if (pnp) {
       _arrowHead(
         canvas,
         p,
         fillPaint,
-        Offset(1.45 + dx * .22, 2.4 + dy * .22),
+        const Offset(plateX + 0.12, 2.32 + 0.048),
         -dir,
+        length: .75,
+        halfWidth: .22,
       );
     } else {
       _arrowHead(
         canvas,
         p,
         fillPaint,
-        Offset(1.45 + dx * .78, 2.4 + dy * .78),
+        const Offset(colX, 2.92),
         dir,
+        length: .75,
+        halfWidth: .22,
       );
     }
   }
@@ -1194,20 +1290,19 @@ class CircuitSymbolPainter extends CustomPainter {
     line(.78, 3, 1.08, 3);
   }
 
-  /// Common FET leads on a 6 x 4 footprint: gate (0,2), drain (6,0),
-  /// source (6,4).
+  /// Common FET leads on a 4 x 4 footprint: gate (0,2), drain (4,0),
+  /// source (4,4).
   void _fetLeads(
     void Function(double, double, double, double) line, {
     required double channelX,
     required double drainY,
     required double sourceY,
   }) {
-    line(channelX, drainY, 4.2, drainY);
-    line(4.2, drainY, 4.2, 0);
-    line(4.2, 0, 6, 0);
-    line(channelX, sourceY, 4.2, sourceY);
-    line(4.2, sourceY, 4.2, 4);
-    line(4.2, 4, 6, 4);
+    // Straight across to the pin column, then straight to the pin.
+    line(channelX, drainY, 4, drainY);
+    line(4, drainY, 4, 0);
+    line(channelX, sourceY, 4, sourceY);
+    line(4, sourceY, 4, 4);
   }
 
   /// Insulated-gate FET (enhancement = broken channel, depletion = solid).
@@ -1230,11 +1325,11 @@ class CircuitSymbolPainter extends CustomPainter {
       line(2.4, 2.7, 2.4, 3.3);
     }
     _fetLeads(line, channelX: 2.4, drainY: 1.0, sourceY: 3.0);
-    // Body lead to the source, with the polarity arrow.
-    line(2.4, 2, 4.2, 2);
-    line(4.2, 2, 4.2, 3);
+    // Short body stub carrying the polarity arrow (N: pointing at the
+    // channel, P: pointing away from it).
+    line(2.4, 2, 3.1, 2);
     if (pChannel) {
-      _arrowHead(canvas, p, fillPaint, const Offset(3.55, 2), const Offset(1, 0),
+      _arrowHead(canvas, p, fillPaint, const Offset(3.1, 2), const Offset(1, 0),
           length: .4, halfWidth: .16);
     } else {
       _arrowHead(canvas, p, fillPaint, const Offset(2.4, 2), const Offset(-1, 0),
@@ -1274,13 +1369,11 @@ class CircuitSymbolPainter extends CustomPainter {
     line(0, 2, 1.7, 2);
     line(1.7, .8, 1.7, 3.2); // gate plate
     line(2.3, .8, 2.3, 3.2); // collector-emitter plate
-    line(2.3, 1.1, 4.2, 1.1);
-    line(4.2, 1.1, 4.2, 0);
-    line(4.2, 0, 6, 0);
-    line(2.3, 2.9, 4.2, 2.9);
-    line(4.2, 2.9, 4.2, 4);
-    line(4.2, 4, 6, 4);
-    _arrowHead(canvas, p, fillPaint, const Offset(3.6, 2.9), const Offset(1, 0),
+    line(2.3, 1.1, 4, 1.1);
+    line(4, 1.1, 4, 0);
+    line(2.3, 2.9, 4, 2.9);
+    line(4, 2.9, 4, 4);
+    _arrowHead(canvas, p, fillPaint, const Offset(3.4, 2.9), const Offset(1, 0),
         length: .45, halfWidth: .17);
   }
 
@@ -1293,7 +1386,19 @@ class CircuitSymbolPainter extends CustomPainter {
         oldDelegate.ledIntensity != ledIntensity ||
         oldDelegate.rotorPhase != rotorPhase ||
         oldDelegate.switchClosed != switchClosed ||
-        oldDelegate.switchPosition != switchPosition;
+        oldDelegate.switchPosition != switchPosition ||
+        oldDelegate.wiperPosition != wiperPosition ||
+        oldDelegate.rotationQuarterTurns != rotationQuarterTurns ||
+        !_sameLevels(oldDelegate.pinLevels, pinLevels);
+  }
+
+  static bool _sameLevels(List<int>? a, List<int>? b) {
+    if (identical(a, b)) return true;
+    if (a == null || b == null || a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
   }
 }
 

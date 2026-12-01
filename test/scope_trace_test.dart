@@ -20,16 +20,37 @@ TraceBuffer _squareWave({
 
 void main() {
   group('TraceBuffer', () {
-    test('drops the oldest samples beyond capacity', () {
+    test('thins old samples instead of dropping the timeline', () {
       final buffer = TraceBuffer(capacity: 100);
       for (var i = 0; i < 1000; i++) {
         buffer.add(i.toDouble(), i.toDouble());
       }
-      expect(buffer.length, lessThanOrEqualTo(125));
-      expect(buffer.length, greaterThanOrEqualTo(100));
+      expect(buffer.length, lessThanOrEqualTo(100));
+      expect(buffer.length, greaterThanOrEqualTo(40));
+      // The very first sample is still there: no hole at the left edge.
+      expect(buffer.firstTime, 0.0);
       expect(buffer.lastTime, 999.0);
-      // Newest data is always retained.
+      // Newest data is always retained at full resolution.
       expect(buffer.valueAt(buffer.length - 1), 999.0);
+      // Times stay sorted.
+      for (var i = 1; i < buffer.length; i++) {
+        expect(buffer.timeAt(i), greaterThanOrEqualTo(buffer.timeAt(i - 1)));
+      }
+    });
+
+    test('thinning keeps peaks of old data', () {
+      final buffer = TraceBuffer(capacity: 100);
+      for (var i = 0; i < 40; i++) {
+        buffer.add(i.toDouble(), i == 10 ? 50.0 : 0.0);
+      }
+      for (var i = 40; i < 2000; i++) {
+        buffer.add(i.toDouble(), 0.0);
+      }
+      var peak = 0.0;
+      for (var i = 0; i < buffer.length; i++) {
+        if (buffer.valueAt(i) > peak) peak = buffer.valueAt(i);
+      }
+      expect(peak, 50.0);
     });
 
     test('ignores non-finite and out-of-order samples', () {
@@ -114,6 +135,13 @@ void main() {
       expect(SimController.autoTimeStepFor(1.0), 5e-5);
       expect(SimController.autoTimeStepFor(10.0), 5e-4);
       expect(SimController.autoTimeStepFor(100.0), 1e-3);
+    });
+
+    test('a fast source gets at least 40 steps per period', () {
+      expect(SimController.stepForFrequency(50), 5e-4);
+      expect(SimController.stepForFrequency(1000), 2e-5);
+      expect(SimController.stepForFrequency(10000), 2e-6);
+      expect(SimController.stepForFrequency(1e6), 1e-6); // floor
     });
   });
 }

@@ -1,6 +1,9 @@
+
 import 'package:material_ui/material_ui.dart';
 import 'circuit_model.dart';
-import 'voltSim_Engine/sim_controller.dart';
+import 'component_limits.dart';
+import 'sim_view.dart';
+import 'unit_prefix.dart';
 
 /// Bottom-sliding panel for editing a selected component's params and
 /// label. Keyed by component id from the caller (via ValueKey) so
@@ -17,6 +20,9 @@ class ComponentPropertiesPanel extends StatefulWidget {
     required this.onClose,
     required this.onDelete,
     required this.onRotate,
+    this.onDial,
+    this.onToggleDetails,
+    this.detailsShown = false,
   }) : assert(
          (component == null) != (wire == null),
          'Provide either a component or a wire.',
@@ -25,10 +31,19 @@ class ComponentPropertiesPanel extends StatefulWidget {
   final CircuitBoard board;
   final PlacedComponent? component;
   final Wire? wire;
-  final SimController? sim;
+  final SimView? sim;
   final VoidCallback onClose;
   final VoidCallback onDelete;
   final VoidCallback onRotate;
+
+  /// Non-null for transistors: shows / hides the operating-point card on the
+  /// canvas beside the part.
+  final VoidCallback? onToggleDetails;
+  final bool detailsShown;
+
+  /// Close the panel and adjust [key] with the on-canvas dial instead.
+  /// [unit] is the parameter's display unit ('' if none).
+  final void Function(String key, String unit)? onDial;
 
   static const _panel = Color(0xFF11151C);
   static const _panel2 = Color(0xFF151A22);
@@ -47,6 +62,12 @@ class _ComponentPropertiesPanelState extends State<ComponentPropertiesPanel> {
   late final TextEditingController _labelController;
   late final Map<String, TextEditingController> _paramControllers;
 
+  /// Chosen SI prefix exponent per prefix-capable parameter (-6 = micro).
+  final Map<String, int> _exp = {};
+
+  bool _usesPrefix(String key, Object? value) =>
+      value is num && unitTakesPrefix(_unitForParameter(key));
+
   @override
   void initState() {
     super.initState();
@@ -55,11 +76,19 @@ class _ComponentPropertiesPanelState extends State<ComponentPropertiesPanel> {
 
     _labelController = TextEditingController(text: component?.label ?? '');
 
-    _paramControllers = {
-      if (component != null)
-        for (final entry in component.params.entries)
-          entry.key: TextEditingController(text: _formatValue(entry.value)),
-    };
+    _paramControllers = {};
+    if (component != null) {
+      for (final entry in component.params.entries) {
+        var text = _formatValue(entry.value);
+        if (_usesPrefix(entry.key, entry.value)) {
+          final v = (entry.value as num).toDouble();
+          final e = bestPrefixExp(v);
+          _exp[entry.key] = e;
+          text = formatMantissa(fromBase(v, e));
+        }
+        _paramControllers[entry.key] = TextEditingController(text: text);
+      }
+    }
     widget.sim?.addListener(_onSimulationChanged);
   }
 
@@ -112,18 +141,47 @@ class _ComponentPropertiesPanelState extends State<ComponentPropertiesPanel> {
     widget.board.renameComponent(component.id, trimmed);
   }
 
+  /// The stored value of [key] as text in the currently chosen prefix.
+  String _textFor(String key) {
+    final component = widget.component;
+    final v = component?.params[key];
+    if (v is num && _exp.containsKey(key)) {
+      return formatMantissa(fromBase(v.toDouble(), _exp[key]!));
+    }
+    return _formatValue(v ?? 0);
+  }
+
   void _commitParam(String key, String value) {
     final component = widget.component;
     if (component == null) return;
 
-    final parsed = double.tryParse(value.trim());
+    final parsed = double.tryParse(value.trim().replaceAll(',', '.'));
 
     if (parsed == null) {
-      _paramControllers[key]!.text = _formatValue(component.params[key] ?? 0);
+      _paramControllers[key]!.text = _textFor(key);
       return;
     }
 
-    widget.board.setComponentParam(component.id, key, parsed);
+    final base = _exp.containsKey(key) ? toBase(parsed, _exp[key]!) : parsed;
+    widget.board.setComponentParam(component.id, key, base);
+  }
+
+  /// Switch the prefix of [key]. The number in the box stays exactly as it
+  /// is: only its unit changes (4.7 k becomes 4.7 M), and the new value is
+  /// stored straight away.
+  void _changePrefix(String key, int newExp) {
+    final component = widget.component;
+    final oldExp = _exp[key];
+    if (component == null || oldExp == null || oldExp == newExp) return;
+    final controller = _paramControllers[key]!;
+    setState(() => _exp[key] = newExp);
+    final typed = double.tryParse(controller.text.trim().replaceAll(',', '.'));
+    if (typed == null) {
+      final stored = (component.params[key] as num?)?.toDouble() ?? 0.0;
+      controller.text = formatMantissa(fromBase(stored, newExp));
+    } else {
+      _commitParam(key, controller.text);
+    }
   }
 
   /// Switch types whose state is flipped with the button on the canvas and
@@ -144,6 +202,7 @@ class _ComponentPropertiesPanelState extends State<ComponentPropertiesPanel> {
   ///  * switch state and contact resistances.
   bool _isHiddenParam(PlacedComponent component, String key) {
     if (key == 'isPnp' || key == 'isPmos' || key == 'isPchannel') return true;
+    if (key == kBlownKey) return true;
     if (_switchEngineTypes.contains(component.def.engineType)) {
       return key == 'closed' ||
           key == 'position' ||
@@ -166,6 +225,17 @@ class _ComponentPropertiesPanelState extends State<ComponentPropertiesPanel> {
 
   String _unitForParameter(String key) {
     switch (key) {
+      case 'maxCurrent':
+      case 'minCurrent':
+        return 'A';
+      case 'powerRating':
+        return 'W';
+      case 'maxVoltage':
+        return 'V';
+      case 'delayNs':
+        return 'ns';
+      case 'dutyPercent':
+        return '%';
       case 'ohms':
       case 'maxOhms':
       case 'r0':
@@ -271,132 +341,6 @@ class _ComponentPropertiesPanelState extends State<ComponentPropertiesPanel> {
       default:
         return '';
     }
-  }
-
-  double _stepForParameter(String key, double value) {
-    switch (key) {
-      case 'ohms':
-      case 'maxOhms':
-      case 'r0':
-      case 'referenceOhms':
-      case 'motionalResistance':
-      case 'coilResistance':
-      case 'contactResistance':
-      case 'openResistance':
-      case 'armatureResistance':
-      case 'equivalentResistance':
-      case 'internalResistance':
-      case 'outputResistance':
-      case 'inputResistance':
-      case 'feedbackResistance':
-      case 'loadResistance':
-      case 'bridgeResistance':
-      case 'shuntResistance':
-      case 'leakageResistance':
-      case 'holdResistance':
-      case 'windingResistance':
-      case 'onResistance':
-      case 'offResistance':
-      case 'referenceResistance':
-        return value.abs() >= 100 ? 10 : 1;
-      case 'farads':
-      case 'motionalCapacitance':
-      case 'shuntCapacitance':
-        return 1e-7;
-      case 'henries':
-      case 'motionalInductance':
-      case 'l1':
-      case 'l2':
-        return 1e-4;
-      case 'volts':
-      case 'rmsVolts':
-      case 'breakdownVoltage':
-      case 'vth':
-      case 'thresholdMagnitude':
-      case 'peakVoltage':
-      case 'breakoverVoltage':
-      case 'outputVoltage':
-      case 'supplyVoltage':
-      case 'generatedVoltage':
-      case 'referenceVoltage':
-        return 0.1;
-      case 'amps':
-      case 'rmsAmps':
-      case 'photocurrent':
-      case 'peakCurrent':
-        return 1e-3;
-      case 'frequencyHz':
-        return 1;
-      case 'position':
-      case 'dutyCycle':
-      case 'coupling':
-        return 0.05;
-      case 'BF':
-      case 'BR':
-      case 'gain':
-      case 'openLoopGain':
-        return 1;
-      default:
-        return value.abs() * 0.05 == 0 ? 0.1 : value.abs() * 0.05;
-    }
-  }
-
-  void _adjustParameter(String key, int direction) {
-    final component = widget.component;
-    if (component == null) return;
-    final current =
-        double.tryParse(_paramControllers[key]?.text ?? '') ??
-        (component.params[key] as num?)?.toDouble() ??
-        0.0;
-    var next = current + direction * _stepForParameter(key, current);
-    if (const {'position', 'dutyCycle', 'coupling'}.contains(key)) {
-      next = next.clamp(0.0, 1.0).toDouble();
-    }
-    if (const {
-          'ohms',
-          'maxOhms',
-          'r0',
-          'referenceOhms',
-          'farads',
-          'henries',
-          'motionalResistance',
-          'motionalInductance',
-          'motionalCapacitance',
-          'beta',
-          'temperatureK',
-          'lux',
-          'frequencyHz',
-          'period',
-          'pulseWidth',
-          'coilResistance',
-          'contactResistance',
-          'openResistance',
-          'armatureResistance',
-          'equivalentResistance',
-          'internalResistance',
-          'outputResistance',
-          'inputResistance',
-          'feedbackResistance',
-          'loadResistance',
-          'bridgeResistance',
-          'shuntResistance',
-          'leakageResistance',
-          'holdResistance',
-          'windingResistance',
-          'onResistance',
-          'offResistance',
-          'referenceResistance',
-          'turnsRatio',
-          'breakdownVoltage',
-          'peakCurrent',
-          'peakVoltage',
-          'breakoverVoltage',
-        }.contains(key) &&
-        next <= 0) {
-      next = _stepForParameter(key, current);
-    }
-    _paramControllers[key]?.text = _formatValue(next);
-    _commitParam(key, _paramControllers[key]!.text);
   }
 
   Widget _buildLedColorPicker(PlacedComponent component) {
@@ -645,6 +589,20 @@ class _ComponentPropertiesPanelState extends State<ComponentPropertiesPanel> {
                       ),
                     ),
 
+                    if (widget.onToggleDetails != null)
+                      IconButton(
+                        icon: Icon(
+                          widget.detailsShown
+                              ? Icons.analytics
+                              : Icons.analytics_outlined,
+                          color: ComponentPropertiesPanel._accent,
+                        ),
+                        tooltip: widget.detailsShown
+                            ? 'Hide transistor details'
+                            : 'Show transistor details on canvas',
+                        onPressed: widget.onToggleDetails,
+                      ),
+
                     IconButton(
                       icon: const Icon(
                         Icons.rotate_90_degrees_cw,
@@ -687,18 +645,56 @@ class _ComponentPropertiesPanelState extends State<ComponentPropertiesPanel> {
                 ),
 
                 const SizedBox(height: 12),
-                _MeasurementLine(
-                  label: 'Voltage drop',
-                  value: _formatVoltage(
-                    widget.sim?.voltageAcrossComponent(component),
+                // Analog parts show voltage and current; logic parts show
+                // the level on each of their pins instead.
+                if (widget.sim?.isDigital == true)
+                  _StateBlock(
+                    label: 'Pin levels',
+                    value: widget.sim?.stateText(component) ?? '—',
+                  )
+                else ...[
+                  _MeasurementLine(
+                    label: 'Voltage drop',
+                    value: _formatVoltage(
+                      widget.sim?.voltageAcrossComponent(component),
+                    ),
                   ),
-                ),
-                _MeasurementLine(
-                  label: 'Current',
-                  value: _formatCurrent(
-                    widget.sim?.currentThroughComponent(component),
+                  _MeasurementLine(
+                    label: 'Current',
+                    value: _formatCurrent(
+                      widget.sim?.currentThroughComponent(component),
+                    ),
                   ),
-                ),
+                ],
+
+                if (isBlown(component)) ...[
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      const Icon(
+                        Icons.close_rounded,
+                        color: Color(0xFFFF5C66),
+                        size: 20,
+                      ),
+                      const SizedBox(width: 6),
+                      const Expanded(
+                        child: Text(
+                          'This part was destroyed (over its limit).',
+                          style: TextStyle(
+                            color: Color(0xFFFF5C66),
+                            fontSize: 12,
+                          ),
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: () => widget.board.repairComponent(
+                          component.id,
+                        ),
+                        child: const Text('Replace part'),
+                      ),
+                    ],
+                  ),
+                ],
 
                 // Parameters
                 if (component.params.isNotEmpty) ...[
@@ -728,7 +724,16 @@ class _ComponentPropertiesPanelState extends State<ComponentPropertiesPanel> {
                           Expanded(
                             child: _PanelTextField(
                               controller: _paramControllers[key]!,
-                              suffix: _unitForParameter(key),
+                              suffix: _exp.containsKey(key)
+                                  ? ''
+                                  : _unitForParameter(key),
+                              suffixWidget: _exp.containsKey(key)
+                                  ? _PrefixPicker(
+                                      unit: _unitForParameter(key),
+                                      exp: _exp[key]!,
+                                      onChanged: (e) => _changePrefix(key, e),
+                                    )
+                                  : null,
                               keyboardType:
                                   const TextInputType.numberWithOptions(
                                     decimal: true,
@@ -737,34 +742,28 @@ class _ComponentPropertiesPanelState extends State<ComponentPropertiesPanel> {
                               onSubmitted: (value) => _commitParam(key, value),
                             ),
                           ),
-                          const SizedBox(width: 4),
-                          Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              SizedBox(
-                                height: 24,
-                                width: 28,
-                                child: IconButton(
-                                  padding: EdgeInsets.zero,
-                                  iconSize: 17,
-                                  tooltip: 'Increase',
-                                  onPressed: () => _adjustParameter(key, 1),
-                                  icon: const Icon(Icons.add),
-                                ),
+                          if (widget.onDial != null &&
+                              component.params[key] is num) ...[
+                            const SizedBox(width: 4),
+                            SizedBox(
+                              width: 40,
+                              height: 40,
+                              child: IconButton(
+                                padding: EdgeInsets.zero,
+                                iconSize: 24,
+                                tooltip: 'Adjust with dial',
+                                color: ComponentPropertiesPanel._accent,
+                                onPressed: () {
+                                  _commitParam(
+                                    key,
+                                    _paramControllers[key]!.text,
+                                  );
+                                  widget.onDial!(key, _unitForParameter(key));
+                                },
+                                icon: const Icon(Icons.tune_rounded),
                               ),
-                              SizedBox(
-                                height: 24,
-                                width: 28,
-                                child: IconButton(
-                                  padding: EdgeInsets.zero,
-                                  iconSize: 17,
-                                  tooltip: 'Decrease',
-                                  onPressed: () => _adjustParameter(key, -1),
-                                  icon: const Icon(Icons.remove),
-                                ),
-                              ),
-                            ],
-                          ),
+                            ),
+                          ],
                         ],
                       ),
 
@@ -778,6 +777,41 @@ class _ComponentPropertiesPanelState extends State<ComponentPropertiesPanel> {
       ),
     );
   }
+}
+
+/// Label above a value that may be long (wraps instead of overflowing).
+class _StateBlock extends StatelessWidget {
+  const _StateBlock({required this.label, required this.value});
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 3),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: const TextStyle(
+            color: ComponentPropertiesPanel._textDim,
+            fontSize: 12,
+          ),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          value,
+          softWrap: true,
+          style: const TextStyle(
+            color: ComponentPropertiesPanel._text,
+            fontSize: 12,
+            fontFamily: 'monospace',
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ],
+    ),
+  );
 }
 
 class _MeasurementLine extends StatelessWidget {
@@ -838,12 +872,14 @@ class _PanelTextField extends StatelessWidget {
     required this.keyboardType,
     required this.onSubmitted,
     this.suffix = '',
+    this.suffixWidget,
   });
 
   final TextEditingController controller;
   final TextInputType keyboardType;
   final ValueChanged<String> onSubmitted;
   final String suffix;
+  final Widget? suffixWidget;
 
   @override
   Widget build(BuildContext context) {
@@ -863,7 +899,8 @@ class _PanelTextField extends StatelessWidget {
         ),
         filled: true,
         fillColor: ComponentPropertiesPanel._panel2,
-        suffixText: suffix.isEmpty ? null : suffix,
+        suffix: suffixWidget,
+        suffixText: suffixWidget != null || suffix.isEmpty ? null : suffix,
         suffixStyle: const TextStyle(
           color: ComponentPropertiesPanel._textDim,
           fontSize: 12,
@@ -884,6 +921,75 @@ class _PanelTextField extends StatelessWidget {
       onSubmitted: onSubmitted,
       onTapOutside: (_) => FocusScope.of(context).unfocus(),
       onEditingComplete: () => FocusScope.of(context).unfocus(),
+    );
+  }
+}
+
+/// Tap-to-choose SI prefix + unit shown at the right of a value field
+/// (pΩ nΩ µΩ mΩ Ω kΩ MΩ GΩ).
+class _PrefixPicker extends StatelessWidget {
+  const _PrefixPicker({
+    required this.unit,
+    required this.exp,
+    required this.onChanged,
+  });
+
+  final String unit;
+  final int exp;
+  final ValueChanged<int> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return PopupMenuButton<int>(
+      tooltip: 'Unit prefix',
+      initialValue: exp,
+      color: ComponentPropertiesPanel._panel2,
+      position: PopupMenuPosition.under,
+      onSelected: onChanged,
+      itemBuilder: (_) => [
+        for (final e in kPrefixExps)
+          PopupMenuItem<int>(
+            value: e,
+            height: 36,
+            child: Text(
+              '${prefixSymbol(e)}$unit',
+              style: TextStyle(
+                color: e == exp
+                    ? ComponentPropertiesPanel._accent
+                    : ComponentPropertiesPanel._text,
+                fontFamily: 'monospace',
+                fontSize: 14,
+              ),
+            ),
+          ),
+      ],
+      child: Container(
+        margin: const EdgeInsets.only(left: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        decoration: BoxDecoration(
+          color: ComponentPropertiesPanel._border,
+          borderRadius: BorderRadius.circular(5),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              '${prefixSymbol(exp)}$unit',
+              style: const TextStyle(
+                color: ComponentPropertiesPanel._text,
+                fontFamily: 'monospace',
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const Icon(
+              Icons.arrow_drop_down,
+              size: 18,
+              color: ComponentPropertiesPanel._textDim,
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

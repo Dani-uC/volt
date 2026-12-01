@@ -87,18 +87,18 @@ void main() {
     });
 
     test('BJT palette pins are Collector, Base, Emitter', () {
-      const expected = [Offset(4, 0), Offset(0, 2), Offset(4, 4)];
+      const expected = [Offset(3, 0), Offset(0, 2), Offset(3, 4)];
       expect(byType['NPN BJT']!.pins, expected);
       expect(byType['PNP BJT']!.pins, expected);
-      expect(byType['NPN BJT']!.size, const Size(4, 4));
-      expect(byType['PNP BJT']!.size, const Size(4, 4));
+      expect(byType['NPN BJT']!.size, const Size(3, 4));
+      expect(byType['PNP BJT']!.size, const Size(3, 4));
     });
 
     test('MOSFET palette pins are Drain, Gate, Source', () {
-      const expected = [Offset(6, 0), Offset(0, 2), Offset(6, 4)];
+      const expected = [Offset(4, 0), Offset(0, 2), Offset(4, 4)];
       expect(byType['N-channel MOSFET']!.pins, expected);
       expect(byType['P-channel MOSFET']!.pins, expected);
-      expect(byType['N-channel MOSFET']!.size, const Size(6, 4));
+      expect(byType['N-channel MOSFET']!.size, const Size(4, 4));
     });
 
     test(

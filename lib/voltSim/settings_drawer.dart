@@ -4,6 +4,10 @@ import 'package:material_ui/material_ui.dart';
 
 import 'circuit_file_section.dart';
 import 'circuit_model.dart';
+import 'circuit_serializer.dart' show kSimulatorDigital;
+import 'sim_display_options.dart';
+import 'sound_service.dart';
+import '../digitalSim/digital_palette.dart' show kDigitalPalette;
 import 'voltSim_Engine/scope_trace.dart';
 import 'voltSim_Engine/sim_controller.dart';
 
@@ -13,10 +17,14 @@ import 'voltSim_Engine/sim_controller.dart';
 class SettingsDrawer extends StatelessWidget {
   const SettingsDrawer({
     super.key,
-    required this.sim,
+    this.sim,
     required this.board,
     required this.onCircuitLoaded,
-  });
+    this.digitalSection,
+  }) : assert(
+         sim != null || digitalSection != null,
+         'Pass the analog sim, or a digitalSection for digital mode.',
+       );
 
   /// The circuit being edited (saved to / loaded from JSON from here).
   final CircuitBoard board;
@@ -27,7 +35,13 @@ class SettingsDrawer extends StatelessWidget {
 
 
   /// Source of the live timing settings (speed, time step) and readouts.
-  final SimController sim;
+  /// Null in digital mode, where [digitalSection] replaces the analog
+  /// timing controls.
+  final SimController? sim;
+
+  /// Digital mode only: speed control shown instead of the analog timing
+  /// settings. Circuit files are analog-only, so that section is hidden.
+  final Widget? digitalSection;
 
   static const _panel = Color(0xFF11151C);
   static const _border = Color(0xFF232A35);
@@ -61,15 +75,47 @@ class SettingsDrawer extends StatelessWidget {
     return Drawer(
       backgroundColor: _panel,
       child: SafeArea(
-        child: ListenableBuilder(
-          listenable: sim,
-          builder: (context, _) => _buildBody(context),
-        ),
+        child: sim == null
+            ? _buildDigitalBody()
+            : ListenableBuilder(
+                listenable: sim!,
+                builder: (context, _) => _buildBody(context),
+              ),
       ),
     );
   }
 
+  Widget _buildDigitalBody() {
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(20, 20, 20, 20),
+      children: [
+        const Text(
+          'Settings',
+          style: TextStyle(
+            fontWeight: FontWeight.w700,
+            fontSize: 18,
+            color: _text,
+          ),
+        ),
+        const SizedBox(height: 20),
+        const _SoundSwitch(),
+        const SizedBox(height: 12),
+        _SectionLabel('Circuit file'),
+        CircuitFileSection(
+          board: board,
+          onLoaded: onCircuitLoaded,
+          simulator: kSimulatorDigital,
+          catalogue: kDigitalPalette,
+        ),
+        const SizedBox(height: 20),
+        _SectionLabel('Simulation'),
+        if (digitalSection != null) digitalSection!,
+      ],
+    );
+  }
+
   Widget _buildBody(BuildContext context) {
+    final sim = this.sim!;
     final speed = sim.timeScale;
     final achieved = sim.achievedSpeed;
     final dt = sim.effectiveDt;
@@ -86,8 +132,13 @@ class SettingsDrawer extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 20),
+        const _SoundSwitch(),
+        const SizedBox(height: 12),
         _SectionLabel('Circuit file'),
         CircuitFileSection(board: board, onLoaded: onCircuitLoaded),
+        const SizedBox(height: 20),
+        _SectionLabel('Canvas display'),
+        const _DisplayOptionSwitches(),
         const SizedBox(height: 20),
         _SectionLabel('Simulation speed'),
         Row(
@@ -258,6 +309,100 @@ class _SectionLabel extends StatelessWidget {
           letterSpacing: 0.8,
           color: SettingsDrawer._textDim,
         ),
+      ),
+    );
+  }
+}
+
+
+/// "Sound effects" on/off row.
+class _SoundSwitch extends StatelessWidget {
+  const _SoundSwitch();
+
+  @override
+  Widget build(BuildContext context) {
+    final sound = SoundService.instance;
+    sound.ensureLoaded();
+    return ValueListenableBuilder<bool>(
+      valueListenable: sound.enabled,
+      builder: (context, on, _) => SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        dense: true,
+        title: const Text(
+          'Sound effects',
+          style: TextStyle(color: SettingsDrawer._text, fontSize: 14),
+        ),
+        secondary: Icon(
+          on ? Icons.volume_up_rounded : Icons.volume_off_rounded,
+          color: SettingsDrawer._phosphor,
+        ),
+        value: on,
+        onChanged: sound.setEnabled,
+      ),
+    );
+  }
+}
+
+
+/// On/off rows for the optional canvas overlays and the floating slider.
+class _DisplayOptionSwitches extends StatelessWidget {
+  const _DisplayOptionSwitches();
+
+  Widget _row(
+    String title,
+    String subtitle,
+    bool value,
+    ValueChanged<bool> onChanged,
+  ) {
+    return SwitchListTile(
+      contentPadding: EdgeInsets.zero,
+      dense: true,
+      activeThumbColor: SettingsDrawer._phosphor,
+      title: Text(
+        title,
+        style: const TextStyle(color: SettingsDrawer._text, fontSize: 14),
+      ),
+      subtitle: Text(
+        subtitle,
+        style: const TextStyle(color: SettingsDrawer._textDim, fontSize: 11),
+      ),
+      value: value,
+      onChanged: onChanged,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final o = SimDisplayOptions.instance;
+    return ListenableBuilder(
+      listenable: o,
+      builder: (context, _) => Column(
+        children: [
+          _row(
+            'Current values on wires',
+            'Number in the middle of each wire',
+            o.wireCurrentValues,
+            o.setWireCurrentValues,
+          ),
+          _row(
+            'Current flow animation',
+            'Moving dots along the wires',
+            o.wireCurrentDots,
+            o.setWireCurrentDots,
+          ),
+          _row(
+            'Node voltages on canvas',
+            'Voltage label at every node',
+            o.nodeVoltages,
+            o.setNodeVoltages,
+          ),
+          _row(
+            'Floating speed slider',
+            'Draggable speed control over the canvas',
+            o.floatingSpeed,
+            o.setFloatingSpeed,
+          ),
+        ],
       ),
     );
   }

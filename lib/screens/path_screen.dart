@@ -2,7 +2,9 @@ import 'package:material_ui/material_ui.dart';
 import '../data/volt_repository.dart';
 import '../theme/app_theme.dart';
 import '../widget/async_states.dart';
+import '../widget/volt_item_card.dart';
 import '../widget/volt_mascot.dart';
+import '../lessons/lesson_player_screen.dart';
 
 enum NodeState { done, current, locked }
 
@@ -11,13 +13,39 @@ class _Lesson {
   final String title;
   final NodeState state;
   final int minutes;
-  const _Lesson(this.id, this.title, this.state, this.minutes);
+  final String courseTitle;
+  final String moduleTitle;
+  final String courseKey;
+  final String moduleKey;
+
+  /// First lesson of its course / of its module (a heading goes above it).
+  final bool startsCourse;
+  final bool startsModule;
+
+  /// 1-based position inside its module.
+  final int number;
+
+  const _Lesson(
+    this.id,
+    this.title,
+    this.state,
+    this.minutes, {
+    this.courseTitle = '',
+    this.moduleTitle = '',
+    this.courseKey = '',
+    this.moduleKey = '',
+    this.startsCourse = false,
+    this.startsModule = false,
+    this.number = 1,
+  });
 }
 
 class _PathData {
   final List<_Lesson> lessons;
   final int streak;
-  const _PathData(this.lessons, this.streak);
+  final String heading;
+  final int courseCount;
+  const _PathData(this.lessons, this.streak, this.heading, this.courseCount);
 
   int get doneCount => lessons.where((l) => l.state == NodeState.done).length;
 }
@@ -32,6 +60,26 @@ class PathScreen extends StatefulWidget {
 class _PathScreenState extends State<PathScreen> {
   late Future<_PathData> _future = _load();
 
+  /// Course shown below the course strip, and the modules folded open.
+  String? _courseKey;
+  final Set<String> _open = {};
+
+  @override
+  void initState() {
+    super.initState();
+    VoltRepository.progressRevision.addListener(_onProgress);
+  }
+
+  @override
+  void dispose() {
+    VoltRepository.progressRevision.removeListener(_onProgress);
+    super.dispose();
+  }
+
+  void _onProgress() {
+    if (mounted) _refresh();
+  }
+
   Future<_PathData> _load() async {
     final lessonsF = VoltRepository.fetchLessons();
     final doneF = VoltRepository.fetchCompletedLessonIds();
@@ -40,11 +88,33 @@ class _PathScreenState extends State<PathScreen> {
     final done = await doneF;
     final profile = await profileF;
 
-    // Lessons unlock in order: completed ones are done, the first
-    // incomplete one is current, everything after it is locked.
-    var currentAssigned = false;
+    // Courses: the default one first, then alphabetical. Inside a course the
+    // lessons follow their order number, and they unlock one after another
+    // PER COURSE (the same rule complete_lesson enforces on the server).
+    final sorted = [...rows]
+      ..sort((a, b) {
+        final d = (b.courseIsDefault ? 1 : 0).compareTo(a.courseIsDefault ? 1 : 0);
+        if (d != 0) return d;
+        final t = a.courseTitle.compareTo(b.courseTitle);
+        if (t != 0) return t;
+        final c = (a.courseId ?? '').compareTo(b.courseId ?? '');
+        if (c != 0) return c;
+        return a.position.compareTo(b.position);
+      });
+
     final lessons = <_Lesson>[];
-    for (final r in rows) {
+    String? lastCourse;
+    String? lastModule;
+    var currentAssigned = false;
+    var number = 0;
+    for (final r in sorted) {
+      final newCourse = r.courseId != lastCourse;
+      final newModule = newCourse || r.moduleId != lastModule;
+      if (newCourse) currentAssigned = false;
+      number = newModule ? 1 : number + 1;
+      lastCourse = r.courseId;
+      lastModule = r.moduleId;
+
       NodeState state;
       if (done.contains(r.id)) {
         state = NodeState.done;
@@ -54,9 +124,53 @@ class _PathScreenState extends State<PathScreen> {
       } else {
         state = NodeState.locked;
       }
-      lessons.add(_Lesson(r.id, r.title, state, r.minutes));
+      lessons.add(
+        _Lesson(
+          r.id,
+          r.title,
+          state,
+          r.minutes,
+          courseTitle: r.courseTitle,
+          moduleTitle: r.moduleTitle,
+          courseKey: '${r.courseId}',
+          moduleKey: '${r.courseId}/${r.moduleId}',
+          startsCourse: newCourse,
+          startsModule: newModule,
+          number: number,
+        ),
+      );
     }
-    return _PathData(lessons, profile?.streak ?? 0);
+    final courseIds = {for (final r in sorted) r.courseId};
+    final heading = courseIds.length == 1 && sorted.isNotEmpty
+        ? (sorted.first.courseTitle.isEmpty
+              ? 'Your progress'
+              : sorted.first.courseTitle)
+        : 'All courses';
+    return _PathData(lessons, profile?.streak ?? 0, heading, courseIds.length);
+  }
+
+  Future<void> _openLesson(_Lesson tapped) async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final lesson = await VoltRepository.fetchLesson(tapped.id);
+      if (!mounted) return;
+      if (lesson == null || lesson.steps.isEmpty) {
+        messenger.showSnackBar(
+          SnackBar(content: Text('${tapped.title} is coming soon')),
+        );
+        return;
+      }
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => LessonPlayerScreen(lesson: lesson),
+        ),
+      );
+      if (mounted) _refresh(); // progress / XP may have changed
+    } catch (_) {
+      messenger.showSnackBar(
+        const SnackBar(content: Text("Couldn't open the lesson. Try again.")),
+      );
+    }
   }
 
   Future<void> _refresh() async {
@@ -69,6 +183,18 @@ class _PathScreenState extends State<PathScreen> {
     }
   }
 
+  void _pickCourse(String key, List<_Lesson> lessons) {
+    setState(() {
+      _courseKey = key;
+      // Open the module that holds the lesson to do next.
+      for (final l in lessons) {
+        if (l.courseKey == key && l.state == NodeState.current) {
+          _open.add(l.moduleKey);
+        }
+      }
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     return FutureBuilder<_PathData>(
@@ -78,6 +204,39 @@ class _PathScreenState extends State<PathScreen> {
         if (!snapshot.hasData) return const LoadingView();
         final data = snapshot.data!;
 
+        // Courses in display order.
+        final courses = <_CourseInfo>[];
+        for (final l in data.lessons) {
+          var c = courses.where((c) => c.key == l.courseKey).firstOrNull;
+          if (c == null) {
+            c = _CourseInfo(l.courseKey, l.courseTitle);
+            courses.add(c);
+          }
+          c.total++;
+          if (l.state == NodeState.done) c.done++;
+        }
+        if (courses.isNotEmpty &&
+            !courses.any((c) => c.key == _courseKey)) {
+          // First visit: the course with the lesson to do next.
+          final cur = data.lessons
+              .where((l) => l.state == NodeState.current)
+              .firstOrNull;
+          _courseKey = cur?.courseKey ?? courses.first.key;
+          if (cur != null) _open.add(cur.moduleKey);
+        }
+
+        // Modules of the selected course, in order.
+        final modules = <_ModuleInfo>[];
+        for (final l in data.lessons) {
+          if (l.courseKey != _courseKey) continue;
+          var m = modules.where((m) => m.key == l.moduleKey).firstOrNull;
+          if (m == null) {
+            m = _ModuleInfo(l.moduleKey, l.moduleTitle);
+            modules.add(m);
+          }
+          m.lessons.add(l);
+        }
+
         return RefreshIndicator(
           onRefresh: _refresh,
           child: CustomScrollView(
@@ -85,7 +244,7 @@ class _PathScreenState extends State<PathScreen> {
             slivers: [
               SliverAppBar(
                 pinned: true,
-                title: const Text('Learning path'),
+                title: const Text('Learn'),
                 actions: [
                   Padding(
                     padding: const EdgeInsets.only(right: 16),
@@ -97,7 +256,6 @@ class _PathScreenState extends State<PathScreen> {
                       decoration: BoxDecoration(
                         color: AppColors.surfaceElevated,
                         borderRadius: BorderRadius.circular(20),
-                        border: Border.all(color: AppColors.border),
                       ),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
@@ -121,35 +279,56 @@ class _PathScreenState extends State<PathScreen> {
                   ),
                 ],
               ),
+
+              // COURSES: one horizontal strip at the top.
               SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 6, 20, 20),
-                  child: _ProgressCard(
-                    done: data.doneCount,
-                    total: data.lessons.length,
+                child: SizedBox(
+                  height: 132,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.fromLTRB(20, 6, 20, 10),
+                    itemCount: courses.length,
+                    separatorBuilder: (_, __) => const SizedBox(width: 12),
+                    itemBuilder: (context, i) => _CourseTile(
+                      course: courses[i],
+                      selected: courses[i].key == _courseKey,
+                      onTap: () => _pickCourse(courses[i].key, data.lessons),
+                    ),
                   ),
                 ),
               ),
-              SliverPadding(
-                padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
-                sliver: SliverList.separated(
-                  itemCount: data.lessons.length,
-                  separatorBuilder: (_, __) => const SizedBox(height: 14),
-                  itemBuilder: (context, i) => _LessonCard(
-                    lesson: data.lessons[i],
-                    index: i,
-                    onTap: () {
-                      // TODO: open the lesson screen once lessons exist, and call
-                      // VoltRepository.completeLesson(lesson.id) when it's finished.
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text('${data.lessons[i].title} coming soon'),
-                        ),
+
+              // MODULES of the selected course, vertically.
+              if (modules.isEmpty)
+                const SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: Center(
+                    child: Text(
+                      'No lessons yet',
+                      style: TextStyle(color: AppColors.textMuted),
+                    ),
+                  ),
+                )
+              else
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
+                  sliver: SliverList.separated(
+                    itemCount: modules.length,
+                    separatorBuilder: (_, __) => const SizedBox(height: 12),
+                    itemBuilder: (context, i) {
+                      final m = modules[i];
+                      return _ModuleTile(
+                        module: m,
+                        number: i + 1,
+                        open: _open.contains(m.key),
+                        onToggle: () => setState(() {
+                          if (!_open.remove(m.key)) _open.add(m.key);
+                        }),
+                        onLesson: _openLesson,
                       );
                     },
                   ),
                 ),
-              ),
             ],
           ),
         );
@@ -158,254 +337,105 @@ class _PathScreenState extends State<PathScreen> {
   }
 }
 
-class _ProgressCard extends StatelessWidget {
-  final int done;
-  final int total;
-  const _ProgressCard({required this.done, required this.total});
+class _CourseInfo {
+  _CourseInfo(this.key, this.title);
+  final String key;
+  final String title;
+  int done = 0;
+  int total = 0;
+  String get name => title.isEmpty ? 'Lessons' : title;
+}
+
+class _ModuleInfo {
+  _ModuleInfo(this.key, this.title);
+  final String key;
+  final String title;
+  final List<_Lesson> lessons = [];
+  String get name => title.isEmpty ? 'Lessons' : title;
+  int get done => lessons.where((l) => l.state == NodeState.done).length;
+  int get minutes => lessons.fold(0, (a, l) => a + l.minutes);
+}
+
+/// A course in the horizontal strip. Tonal fill, no border.
+class _CourseTile extends StatelessWidget {
+  const _CourseTile({
+    required this.course,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final _CourseInfo course;
+  final bool selected;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final fraction = total == 0 ? 0.0 : done / total;
-    final percent = (fraction * 100).round();
-
-    return Container(
-      padding: const EdgeInsets.all(18),
-      decoration: panelDecoration(color: AppColors.surfaceElevated, radius: 22),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Container(
-                width: 46,
-                height: 46,
-                decoration: const BoxDecoration(
-                  color: AppColors.accentTint,
-                  shape: BoxShape.circle,
-                ),
-                child: const Icon(
-                  Icons.bolt_rounded,
-                  color: AppColors.accent,
-                  size: 24,
-                ),
-              ),
-              const SizedBox(width: 13),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+    final fraction = course.total == 0 ? 0.0 : course.done / course.total;
+    return Material(
+      color: selected ? AppColors.accentTint : AppColors.surfaceElevated,
+      borderRadius: BorderRadius.circular(20),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(20),
+        onTap: onTap,
+        child: SizedBox(
+          width: 168,
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
                   children: [
-                    const Text(
-                      'DC Fundamentals',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w800,
-                        fontSize: 16,
-                      ),
+                    Icon(
+                      Icons.school_rounded,
+                      size: 20,
+                      color: selected ? AppColors.accent : AppColors.textMuted,
                     ),
-                    const SizedBox(height: 3),
+                    const Spacer(),
                     Text(
-                      '$done of $total lessons complete',
-                      style: const TextStyle(
-                        color: AppColors.textSecondary,
+                      '${(fraction * 100).round()}%',
+                      style: TextStyle(
+                        color: selected
+                            ? AppColors.accent
+                            : AppColors.textSecondary,
+                        fontWeight: FontWeight.w800,
                         fontSize: 12,
                       ),
                     ),
                   ],
                 ),
-              ),
-              Text(
-                '$percent%',
-                style: const TextStyle(
-                  color: AppColors.accent,
-                  fontWeight: FontWeight.w800,
-                  fontSize: 14,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 15),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(99),
-            child: LinearProgressIndicator(
-              value: fraction,
-              minHeight: 7,
-              backgroundColor: AppColors.border,
-              valueColor: const AlwaysStoppedAnimation(AppColors.accent),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _LessonCard extends StatelessWidget {
-  final _Lesson lesson;
-  final int index;
-  final VoidCallback onTap;
-
-  const _LessonCard({
-    required this.lesson,
-    required this.index,
-    required this.onTap,
-  });
-
-  VoltEmotion get mascotEmotion {
-    switch (lesson.state) {
-      case NodeState.done:
-        return VoltEmotion.happy;
-      case NodeState.current:
-        return VoltEmotion.curious;
-      case NodeState.locked:
-        return VoltEmotion.sleepy;
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final locked = lesson.state == NodeState.locked;
-    final current = lesson.state == NodeState.current;
-    final done = lesson.state == NodeState.done;
-
-    final accent = AppColors.accent;
-
-    final status = done
-        ? 'COMPLETED'
-        : current
-        ? 'IN PROGRESS'
-        : 'LOCKED';
-
-    return Opacity(
-      opacity: locked ? 0.58 : 1,
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          onTap: locked ? null : onTap,
-          borderRadius: BorderRadius.circular(18),
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 220),
-            decoration: BoxDecoration(
-              color: AppColors.surface,
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(
-                color: current
-                    ? accent.withValues(alpha: 0.65)
-                    : AppColors.border.withValues(alpha: 0.75),
-                width: current ? 1.4 : 1,
-              ),
-            ),
-            child: Column(
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(17, 17, 17, 15),
-                  child: Row(
-                    children: [
-                      // Mascot block
-                      // Mascot (replaces the icon block)
-                      VoltMascot(size: 64, emotion: mascotEmotion),
-
-                      const SizedBox(width: 15),
-
-                      // Title section
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                Text(
-                                  'MODULE ${(index + 1).toString().padLeft(2, '0')}',
-                                  style: TextStyle(
-                                    color: AppColors.textMuted,
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.w800,
-                                    letterSpacing: 1.4,
-                                  ),
-                                ),
-                                if (current) ...[
-                                  const SizedBox(width: 8),
-                                  Container(
-                                    width: 6,
-                                    height: 6,
-                                    decoration: BoxDecoration(
-                                      color: accent,
-                                      shape: BoxShape.circle,
-                                    ),
-                                  ),
-                                ],
-                              ],
-                            ),
-                            const SizedBox(height: 7),
-                            Text(
-                              lesson.title,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: locked
-                                    ? AppColors.textMuted
-                                    : AppColors.textPrimary,
-                                fontSize: 16,
-                                fontWeight: FontWeight.w700,
-                                height: 1.25,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-
-                      const SizedBox(width: 8),
-
-                      Icon(
-                        done
-                            ? Icons.check_circle_rounded
-                            : locked
-                            ? Icons.lock_rounded
-                            : Icons.arrow_forward_rounded,
-                        size: 21,
-                        color: locked ? AppColors.textMuted : accent,
-                      ),
-                    ],
-                  ),
-                ),
-
-                // Footer
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 17,
-                    vertical: 11,
-                  ),
-                  decoration: BoxDecoration(
-                    color: AppColors.surfaceElevated.withValues(alpha: 0.45),
-                    borderRadius: const BorderRadius.vertical(
-                      bottom: Radius.circular(17),
+                const SizedBox(height: 8),
+                Expanded(
+                  child: Text(
+                    course.name,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 15,
+                      height: 1.2,
+                      color: AppColors.textPrimary,
                     ),
                   ),
-                  child: Row(
-                    children: [
-                      Icon(
-                        Icons.schedule_rounded,
-                        size: 14,
-                        color: AppColors.textMuted,
-                      ),
-                      const SizedBox(width: 6),
-                      Text(
-                        '${lesson.minutes} min',
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                          color: AppColors.textMuted,
-                        ),
-                      ),
-                      const Spacer(),
-                      Text(
-                        status,
-                        style: TextStyle(
-                          color: locked ? AppColors.textMuted : accent,
-                          fontSize: 10,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: 1.1,
-                        ),
-                      ),
-                    ],
+                ),
+                const SizedBox(height: 6),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(99),
+                  child: LinearProgressIndicator(
+                    value: fraction,
+                    minHeight: 5,
+                    backgroundColor: AppColors.background.withValues(
+                      alpha: 0.55,
+                    ),
+                    valueColor: const AlwaysStoppedAnimation(AppColors.accent),
+                  ),
+                ),
+                const SizedBox(height: 5),
+                Text(
+                  '${course.done} of ${course.total} lessons',
+                  style: const TextStyle(
+                    color: AppColors.textMuted,
+                    fontSize: 11,
                   ),
                 ),
               ],
@@ -413,6 +443,223 @@ class _LessonCard extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// A module: header with progress and an open/close button, then its
+/// lessons when open.
+class _ModuleTile extends StatelessWidget {
+  const _ModuleTile({
+    required this.module,
+    required this.number,
+    required this.open,
+    required this.onToggle,
+    required this.onLesson,
+  });
+
+  final _ModuleInfo module;
+  final int number;
+  final bool open;
+  final VoidCallback onToggle;
+  final void Function(_Lesson) onLesson;
+
+  @override
+  Widget build(BuildContext context) {
+    final total = module.lessons.length;
+    final done = module.done;
+    final fraction = total == 0 ? 0.0 : done / total;
+    final complete = total > 0 && done == total;
+
+    return Container(
+      decoration: BoxDecoration(
+        color: AppColors.surfaceElevated,
+        borderRadius: BorderRadius.circular(22),
+      ),
+      child: Column(
+        children: [
+          InkWell(
+            borderRadius: BorderRadius.circular(22),
+            onTap: onToggle,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 12, 14),
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: 44,
+                    height: 44,
+                    child: Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        SizedBox.expand(
+                          child: CircularProgressIndicator(
+                            value: fraction,
+                            strokeWidth: 4,
+                            backgroundColor: AppColors.background.withValues(
+                              alpha: 0.55,
+                            ),
+                            valueColor: const AlwaysStoppedAnimation(
+                              AppColors.accent,
+                            ),
+                          ),
+                        ),
+                        complete
+                            ? const Icon(
+                                Icons.check_rounded,
+                                size: 20,
+                                color: AppColors.accent,
+                              )
+                            : Text(
+                                '$number',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 14,
+                                  color: AppColors.textPrimary,
+                                ),
+                              ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          module.name,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w800,
+                            fontSize: 16,
+                            height: 1.2,
+                            color: AppColors.textPrimary,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          '$done of $total lessons · ${module.minutes} min',
+                          style: const TextStyle(
+                            color: AppColors.textSecondary,
+                            fontSize: 12,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  // The open / retract button.
+                  Tooltip(
+                    message: open ? 'Hide lessons' : 'Show lessons',
+                    child: Material(
+                      color: open
+                          ? AppColors.accent
+                          : AppColors.surfaceHighest,
+                      shape: const CircleBorder(),
+                      child: InkWell(
+                        customBorder: const CircleBorder(),
+                        onTap: onToggle,
+                        child: SizedBox(
+                          width: 40,
+                          height: 40,
+                          child: AnimatedRotation(
+                            turns: open ? 0.5 : 0,
+                            duration: const Duration(milliseconds: 220),
+                            child: Icon(
+                              Icons.expand_more_rounded,
+                              size: 24,
+                              color: open
+                                  ? AppColors.background
+                                  : AppColors.textPrimary,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          AnimatedSize(
+            duration: const Duration(milliseconds: 240),
+            curve: Curves.easeOutCubic,
+            alignment: Alignment.topCenter,
+            child: open
+                ? Padding(
+                    padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
+                    child: Column(
+                      children: [
+                        for (final l in module.lessons) ...[
+                          _LessonTile(lesson: l, onTap: () => onLesson(l)),
+                          const SizedBox(height: 8),
+                        ],
+                      ],
+                    ),
+                  )
+                : const SizedBox(width: double.infinity),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A lesson in a module: the shared [VoltItemCard] with a status disc.
+class _LessonTile extends StatelessWidget {
+  const _LessonTile({required this.lesson, required this.onTap});
+
+  final _Lesson lesson;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final locked = lesson.state == NodeState.locked;
+    final current = lesson.state == NodeState.current;
+    final done = lesson.state == NodeState.done;
+
+    return VoltItemCard(
+      leading: VoltDisc(
+        color: done
+            ? AppColors.accent
+            : current
+            ? AppColors.accent.withValues(alpha: 0.22)
+            : AppColors.surfaceHighest,
+        child: done
+            ? const Icon(Icons.check_rounded, size: 20, color: AppColors.background)
+            : locked
+            ? const Icon(Icons.lock_rounded, size: 16, color: AppColors.textMuted)
+            : Text(
+                '${lesson.number}',
+                style: const TextStyle(
+                  fontWeight: FontWeight.w800,
+                  fontSize: 14,
+                  color: AppColors.accent,
+                ),
+              ),
+      ),
+      title: lesson.title,
+      subtitle:
+          '${lesson.minutes} min · ${done ? 'Completed' : current ? 'Up next' : 'Locked'}',
+      subtitleColor: current ? AppColors.accent : AppColors.textMuted,
+      subtitleBold: current,
+      highlighted: current,
+      dimmed: locked,
+      mascot: done
+          ? VoltEmotion.happy
+          : current
+          ? VoltEmotion.excited
+          : VoltEmotion.sleepy,
+      trailing: Icon(
+        done
+            ? Icons.replay_rounded
+            : locked
+            ? null
+            : Icons.arrow_forward_rounded,
+        size: 20,
+        color: current ? AppColors.accent : AppColors.textMuted,
+      ),
+      onTap: locked ? null : onTap,
     );
   }
 }

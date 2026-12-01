@@ -1,9 +1,9 @@
 import 'dart:math' as math;
-
 import 'package:material_ui/material_ui.dart';
-
 import 'circuit_model.dart';
-import 'voltSim_Engine/sim_controller.dart';
+import 'sim_display_options.dart';
+import 'sim_view.dart';
+import 'voltSim_Engine/scope_trace.dart' show formatEngineering;
 
 // ====================================================================
 // WIRE PAINTER
@@ -27,11 +27,16 @@ class WirePainter extends CustomPainter {
     this.sim,
     this.routeCache,
     this.selectedWireId,
-  }) : super(repaint: sim);
+  }) : super(
+         repaint: Listenable.merge(<Listenable?>[
+           sim,
+           SimDisplayOptions.instance,
+         ]),
+       );
 
   final CircuitBoard board;
   final double cellSize;
-   final SimController? sim;
+  final SimView? sim;
   final String? selectedWireId;
 
   /// Owned by the canvas; cleared whenever the board changes.
@@ -143,6 +148,22 @@ class WirePainter extends CustomPainter {
       canvas.drawCircle(position, _particleRadius * 2, glowPaint);
       canvas.drawCircle(position, _particleRadius, particlePaint);
     }
+  }
+
+  /// Point halfway along the routed path of [wireId], in canvas pixels.
+  Offset? wireMidpoint(String wireId) {
+    final wire = board.wires[wireId];
+    if (wire == null) return null;
+    var path = routeCache?[wireId];
+    if (path == null) {
+      path = _routeWire(wire.fromRef, wire.toRef, _Obstacles.build(board));
+      routeCache?[wireId] = path;
+    }
+    for (final metric in path.computeMetrics()) {
+      final tangent = metric.getTangentForOffset(metric.length / 2);
+      if (tangent != null) return tangent.position;
+    }
+    return null;
   }
 
   /// Returns the ID of the closest wire near [position].
@@ -257,7 +278,16 @@ class WirePainter extends CustomPainter {
         routeCache?[entry.key] = path;
       }
 
-
+      // Digital mode: colour the wire by the logic level on its net
+      // (high / low / unknown / floating) and skip voltage and current
+      // visuals, which don't apply to logic signals.
+      final logicColor = sim?.logicColorAtPin(wire.fromRef);
+      if (logicColor != null) {
+        wirePaint.color = isSelected ? _selectedWireColor : logicColor;
+        wirePaint.strokeWidth = isSelected ? 2.8 : 2.4;
+        canvas.drawPath(path, wirePaint);
+        continue;
+      }
 
       // Voltage-based wire coloring.
       // Get voltage once for both wire and particle coloring.
@@ -283,9 +313,79 @@ class WirePainter extends CustomPainter {
       // Current-flow animation.
       final current = sim?.currentThroughWire(wire.id);
       if (current != null && snap != null) {
-        _drawCurrentAnimation(canvas, path, current, simTime, voltageIntensity);
-        _drawWireCurrentLabel(canvas, path, current);
+        final opts = SimDisplayOptions.instance;
+        if (opts.wireCurrentDots) {
+          _drawCurrentAnimation(
+            canvas,
+            path,
+            current,
+            simTime,
+            voltageIntensity,
+          );
+        }
+        if (opts.wireCurrentValues) _drawWireCurrentLabel(canvas, path, current);
       }
+    }
+
+    if (SimDisplayOptions.instance.nodeVoltages && snap != null) {
+      _drawNodeVoltages(canvas);
+    }
+  }
+
+  /// One voltage label per electrical net (group of wire-connected pins),
+  /// drawn next to the first pin of the group.
+  void _drawNodeVoltages(Canvas canvas) {
+    final s = sim;
+    if (s == null || s.isDigital) return;
+
+    // Union-find over pins joined by wires.
+    final parent = <PinRef, PinRef>{};
+    PinRef find(PinRef p) {
+      var r = p;
+      while (parent[r] != null && parent[r] != r) {
+        r = parent[r]!;
+      }
+      parent[p] = r;
+      return r;
+    }
+
+    for (final w in board.wires.values) {
+      parent.putIfAbsent(w.fromRef, () => w.fromRef);
+      parent.putIfAbsent(w.toRef, () => w.toRef);
+      final a = find(w.fromRef);
+      final b = find(w.toRef);
+      if (a != b) parent[a] = b;
+    }
+
+    final done = <PinRef>{};
+    for (final pin in parent.keys.toList()) {
+      final root = find(pin);
+      if (!done.add(root)) continue;
+      final v = s.voltageAtPin(pin);
+      if (v == null) continue;
+      final pos = board.pinWorldPosition(pin) * cellSize;
+      final tp = TextPainter(
+        text: TextSpan(
+          text: formatEngineering(v, 'V'),
+          style: const TextStyle(
+            color: Color(0xFF0B0E13),
+            fontSize: 10,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      final rect = RRect.fromRectAndRadius(
+        Rect.fromLTWH(
+          pos.dx - tp.width / 2 - 4,
+          pos.dy - tp.height - 12,
+          tp.width + 8,
+          tp.height + 4,
+        ),
+        const Radius.circular(4),
+      );
+      canvas.drawRRect(rect, Paint()..color = const Color(0xFFFFD84D));
+      tp.paint(canvas, Offset(rect.left + 4, rect.top + 2));
     }
   }
 
