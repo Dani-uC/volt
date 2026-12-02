@@ -1112,12 +1112,21 @@ void main() {
       }
     });
 
+    test('accepts the wiper at either end and solves', () {
+      for (final position in [0.0, 1.0]) {
+        final circuit = Circuit(2)
+          ..add(VoltageSource(1, 0, 10.0))
+          ..add(Resistor(2, 0, 1e6));
+        circuit.addPotentiometer(1, 2, 0, 1000.0, position);
+        final s = circuit.solveDC();
+        expect(s.voltage(2), closeTo(position == 1.0 ? 0.0 : 10.0, 0.05));
+      }
+    });
+
     test('rejects invalid wiper positions', () {
       final circuit = Circuit(3);
 
       for (final position in [
-        0.0,
-        1.0,
         -0.1,
         1.1,
         double.nan,
@@ -1267,7 +1276,7 @@ void main() {
     test('rejects invalid passive component parameters and nodes', () {
       final circuit = Circuit(2);
       expect(
-        () => circuit.addVariableResistor(1, 0, 100.0, 0.0),
+        () => circuit.addVariableResistor(1, 0, 100.0, -0.1),
         throwsArgumentError,
       );
       expect(

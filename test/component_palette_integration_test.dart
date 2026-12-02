@@ -12,11 +12,11 @@ void main() {
       for (final definition in kComponentPalette) definition.type: definition,
     };
 
-    test('the original catalogue contains 96 unique entries', () {
-      expect(kComponentCatalogue, hasLength(96));
+    test('the original catalogue contains 97 unique entries', () {
+      expect(kComponentCatalogue, hasLength(97));
       expect(
         kComponentCatalogue.map((part) => part.type).toSet(),
-        hasLength(96),
+        hasLength(97),
       );
       expect(
         kComponentCatalogue.where(
@@ -24,7 +24,7 @@ void main() {
         ),
         isEmpty,
       );
-      const categoryCounts = [12, 12, 9, 10, 4, 8, 9, 11, 21];
+      const categoryCounts = [12, 12, 9, 10, 4, 9, 9, 11, 21];
       var start = 0;
       for (final count in categoryCounts) {
         expect(
@@ -33,14 +33,14 @@ void main() {
         );
         start += count;
       }
-      expect(start, 96);
+      expect(start, 97);
     });
 
     test('all palette engine types have a registered terminal count', () {
-      expect(engineTerminalCounts.length, 93);
+      expect(engineTerminalCounts.length, 94);
       expect(
         kComponentCatalogue.map((part) => part.engineType).toSet(),
-        hasLength(93),
+        hasLength(94),
       );
       for (final definition in kComponentPalette) {
         final engineType = definition.engineType;

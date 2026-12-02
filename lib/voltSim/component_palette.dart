@@ -1,6 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 import 'circuit_model.dart';
 import 'component_limits.dart';
+import 'voltSim_Engine/live_analog.dart' show kLiveAnalogDefaults;
+import 'voltSim_Engine/live_electromech.dart' show kLiveElectromechDefaults;
+import 'voltSim_Engine/live_opamp.dart' show kLivePoweredOpAmpDefaults;
 
 /// Creates grid-aligned footprints while preserving the engine's terminal order.
 ComponentDef _part(
@@ -75,6 +78,16 @@ ComponentDef _part(
     // Switched path left-to-right (pins 0,1) with the control pin below.
     size = const Size(6, 4);
     pins = const [Offset(0, 1), Offset(6, 1), Offset(3, 4)];
+  } else if (engineType == 'poweredOpAmp') {
+    // + (0,1), - (0,3), output (4,2), V+ top (2,0), V- bottom (2,4).
+    size = const Size(4, 4);
+    pins = const [
+      Offset(0, 1),
+      Offset(0, 3),
+      Offset(4, 2),
+      Offset(2, 0),
+      Offset(2, 4),
+    ];
   } else if (const {
     'idealOpAmp',
     'nonIdealOpAmp',
@@ -135,7 +148,12 @@ ComponentDef _part(
     size: size,
     pins: pins,
     engineType: engineType,
-    defaultParams: {...limitDefaults(engineType), ...params},
+    defaultParams: {
+      ...limitDefaults(engineType),
+      ...params,
+      ...?kLiveElectromechDefaults[engineType],
+      ...?kLiveAnalogDefaults[engineType],
+    },
   );
 }
 
@@ -300,7 +318,7 @@ final List<ComponentDef> kComponentCatalogue = [
   _part('CCCS', 'cccs', 2, {'gain': 1.0, 'controlLabel': ''}),
   _part('CCVS', 'ccvs', 2, {'transresistance': 1000.0, 'controlLabel': ''}),
 
-  // 6. Op-amps and comparators (8)
+  // 6. Op-amps and comparators (9, incl. the powered op-amp with V+/V- pins)
   _part('Ideal op-amp', 'idealOpAmp', 3),
   _part('Non-ideal op-amp', 'nonIdealOpAmp', 3),
   _part('LM741', 'lm741', 3),
@@ -309,6 +327,12 @@ final List<ComponentDef> kComponentCatalogue = [
   _part('Rail-to-rail op-amp', 'railToRailOpAmp', 3),
   _part('General-purpose comparator', 'comparator', 3),
   _part('Schmitt trigger', 'schmittTrigger', 3),
+  _part(
+    'Powered op-amp',
+    'poweredOpAmp',
+    5,
+    kLivePoweredOpAmpDefaults,
+  ),
 
   // 7. Electromechanical and magnetic (9)
   _part('Relay', 'relay', 4, {

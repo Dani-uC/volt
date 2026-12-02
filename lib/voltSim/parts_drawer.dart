@@ -173,6 +173,7 @@ class PartsDrawer extends StatelessWidget {
     'Rail-to-rail op-amp',
     'General-purpose comparator',
     'Schmitt trigger',
+    'Powered op-amp',
   });
 
   List<ComponentDef> get _electromechanicalParts => _partsIn(const {

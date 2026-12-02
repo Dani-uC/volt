@@ -4,6 +4,7 @@ import 'circuit_model.dart';
 import 'sim_display_options.dart';
 import 'sim_view.dart';
 import 'voltSim_Engine/scope_trace.dart' show formatEngineering;
+import 'wire_hops.dart';
 
 // ====================================================================
 // WIRE PAINTER
@@ -56,6 +57,19 @@ class WirePainter extends CustomPainter {
   static const _maxSpeed = 700.0;
 
   static const _currentForMaxSpeed = 0.01;
+
+  /// Routed polyline of each cached route Path (identity keyed), so the hop
+  /// finder can work on vertices without touching the route cache's type.
+  static final Expando<List<Offset>> _polylines = Expando<List<Offset>>(
+    'wirePolyline',
+  );
+
+  /// Hop radius as a fraction of the grid cell.
+  static const _hopRadiusFraction = 0.22;
+
+  // Painted (hop-carrying) paths, rebuilt only when a route path changes.
+  Map<String, Path>? _hopPaths;
+  Map<String, Path>? _hopSources;
 
   static const _turnPenalty = 8.0;
   static const _maxIterations = 60000;
@@ -240,6 +254,89 @@ class WirePainter extends CustomPainter {
     );
   }
 
+  /// Routed (cached) path of every wire.
+  Map<String, Path> _allRoutes() {
+    _Obstacles? obstacles;
+    final out = <String, Path>{};
+    for (final entry in board.wires.entries) {
+      var path = routeCache?[entry.key];
+      if (path == null) {
+        obstacles ??= _Obstacles.build(board);
+        path = _routeWire(entry.value.fromRef, entry.value.toRef, obstacles);
+        routeCache?[entry.key] = path;
+      }
+      out[entry.key] = path;
+    }
+    return out;
+  }
+
+  /// Paths to paint: the routed path with line-hop bumps where this wire
+  /// crosses a wire of a different net. Cosmetic only; hit-testing and
+  /// the route cache keep the original paths.
+  Map<String, Path> _paintPaths(Map<String, Path> routes) {
+    final cachedSources = _hopSources;
+    final cachedPaths = _hopPaths;
+    if (cachedSources != null && cachedPaths != null) {
+      var same = cachedSources.length == routes.length;
+      if (same) {
+        for (final e in routes.entries) {
+          if (!identical(cachedSources[e.key], e.value)) {
+            same = false;
+            break;
+          }
+        }
+      }
+      if (same) return cachedPaths;
+    }
+
+    // Nets: union-find over pins joined by wires.
+    final parent = <PinRef, PinRef>{};
+    PinRef find(PinRef p) {
+      var r = p;
+      while (parent[r] != null && parent[r] != r) {
+        r = parent[r]!;
+      }
+      parent[p] = r;
+      return r;
+    }
+
+    for (final w in board.wires.values) {
+      parent.putIfAbsent(w.fromRef, () => w.fromRef);
+      parent.putIfAbsent(w.toRef, () => w.toRef);
+      final a = find(w.fromRef);
+      final b = find(w.toRef);
+      if (a != b) parent[a] = b;
+    }
+
+    final hopWires = <HopWire>[];
+    for (final entry in board.wires.entries) {
+      final route = routes[entry.key];
+      final points = route == null ? null : _polylines[route];
+      if (points == null || points.length < 2) continue;
+      hopWires.add(
+        HopWire(
+          id: entry.key,
+          net: find(entry.value.fromRef),
+          points: points,
+        ),
+      );
+    }
+
+    final radius = cellSize * _hopRadiusFraction;
+    final hops = computeWireHops(hopWires, radius: radius);
+
+    final painted = <String, Path>{};
+    for (final w in hopWires) {
+      final wireHops = hops[w.id];
+      if (wireHops != null && wireHops.isNotEmpty) {
+        painted[w.id] = buildHopPath(w.points, wireHops, radius);
+      }
+    }
+    _hopSources = Map<String, Path>.of(routes);
+    _hopPaths = painted;
+    return painted;
+  }
+
   // ---------------------------------------------------------------
   // PAINT
   // ---------------------------------------------------------------
@@ -262,21 +359,17 @@ class WirePainter extends CustomPainter {
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round;
 
-    _Obstacles? obstacles;
-
     final simTime = snap?.simTime ?? 0.0;
+
+    final routes = _allRoutes();
+    final paintPaths = _paintPaths(routes);
 
     for (final entry in board.wires.entries) {
       final wire = entry.value;
       final isSelected = wire.id == selectedWireId;
 
-      var path = routeCache?[entry.key];
-
-      if (path == null) {
-        obstacles ??= _Obstacles.build(board);
-        path = _routeWire(wire.fromRef, wire.toRef, obstacles);
-        routeCache?[entry.key] = path;
-      }
+      // Same route, with line-hop bumps at crossings of other nets.
+      final path = paintPaths[entry.key] ?? routes[entry.key]!;
 
       // Digital mode: colour the wire by the logic level on its net
       // (high / low / unknown / floating) and skip voltage and current
@@ -729,6 +822,7 @@ class WirePainter extends CustomPainter {
     for (var i = 1; i < pts.length; i++) {
       path.lineTo(pts[i].dx, pts[i].dy);
     }
+    _polylines[path] = pts;
     return path;
   }
 

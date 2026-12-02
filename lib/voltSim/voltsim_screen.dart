@@ -20,6 +20,7 @@ import 'sim_view.dart';
 import 'ai/ai_circuit_builder.dart';
 import 'ai/ai_context.dart';
 import 'ai/voltsim_assistant_sheet.dart';
+import '../widget/volt_mascot.dart';
 import '../digitalSim/digital_palette.dart' show kDigitalCategories;
 import '../digitalSim/digital_sim_controller.dart';
 import '../digitalSim/logic_analyzer_panel.dart';
@@ -84,6 +85,9 @@ class VoltSimScreen extends StatefulWidget {
 }
 
 class _VoltSimScreenState extends State<VoltSimScreen> {
+  // Phosphor green, same as the VoltSim toolbar / drawers.
+  static const _aiGreen = Color(0xFF46F0A0);
+
   late final SimView sim = widget.mode == SimulatorMode.digital
       ? DigitalSimController()
       : SimController();
@@ -432,8 +436,10 @@ class _VoltSimScreenState extends State<VoltSimScreen> {
                   Positioned(
                     left: 8,
                     top: 8,
-                    width: (MediaQuery.sizeOf(context).width - 16)
-                        .clamp(220.0, 440.0)
+                    // Leave the right-hand 72px free for the AI button so the
+                    // analyzer never sits underneath it.
+                    width: (MediaQuery.sizeOf(context).width - 8 - 72)
+                        .clamp(200.0, 440.0)
                         .toDouble(),
                     child: LogicAnalyzerPanel(sim: s),
                   ),
@@ -497,7 +503,7 @@ class _VoltSimScreenState extends State<VoltSimScreen> {
                   child: Tooltip(
                     message: 'AI assistant',
                     child: Material(
-                      color: const Color(0xFFB388FF),
+                      color: _aiGreen,
                       shape: const CircleBorder(),
                       elevation: 3,
                       child: InkWell(
@@ -506,10 +512,11 @@ class _VoltSimScreenState extends State<VoltSimScreen> {
                         child: const SizedBox(
                           width: 48,
                           height: 48,
-                          child: Icon(
-                            Icons.auto_awesome,
-                            color: Color(0xFF1A1030),
-                            size: 24,
+                          child: Center(
+                            child: VoltMascot(
+                              size: 40,
+                              emotion: VoltEmotion.engineering,
+                            ),
                           ),
                         ),
                       ),

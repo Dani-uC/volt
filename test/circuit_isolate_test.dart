@@ -2467,8 +2467,6 @@ void main() {
             {'ohms': value, 'position': 0.5},
           ),
         for (final value in [
-          0.0,
-          1.0,
           -0.1,
           1.1,
           double.nan,

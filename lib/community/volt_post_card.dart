@@ -9,6 +9,7 @@ import 'community_models.dart';
 import 'community_repository.dart';
 import 'community_widgets.dart';
 import 'shared_progress_card.dart';
+import 'shared_circuit.dart';
 
 /// One post in the feed (and the header of a thread).
 ///
@@ -232,10 +233,10 @@ class VoltPostCard extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(post.title, style: theme.textTheme.titleMedium),
-                      if (post.body.isNotEmpty) ...[
+                      if (stripSharedCircuitMarker(post.body).isNotEmpty) ...[
                         const SizedBox(height: 6),
                         Text(
-                          post.body,
+                          stripSharedCircuitMarker(post.body),
                           maxLines: full ? null : 4,
                           overflow:
                               full ? TextOverflow.visible : TextOverflow.ellipsis,
@@ -248,6 +249,12 @@ class VoltPostCard extends StatelessWidget {
                           kind: post.shared!.kind,
                           title: post.shared!.title,
                           subtitle: post.shared!.subtitle,
+                        ),
+                      ],
+                      if (sharedCircuitIdIn(post.body) != null) ...[
+                        const SizedBox(height: 10),
+                        SharedCircuitCard(
+                          circuitId: sharedCircuitIdIn(post.body)!,
                         ),
                       ],
                       if (post.mediaUrls.isNotEmpty) ...[

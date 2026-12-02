@@ -4,6 +4,8 @@ import 'circuit_model.dart';
 import 'component_limits.dart';
 import 'sim_view.dart';
 import 'unit_prefix.dart';
+import 'voltSim_Engine/live_analog.dart' show kLiveAnalogUnits;
+import 'voltSim_Engine/live_electromech.dart' show kLiveElectromechUnits;
 
 /// Bottom-sliding panel for editing a selected component's params and
 /// label. Keyed by component id from the caller (via ValueKey) so
@@ -339,7 +341,7 @@ class _ComponentPropertiesPanelState extends State<ComponentPropertiesPanel> {
       case 'beta':
         return 'K';
       default:
-        return '';
+        return kLiveElectromechUnits[key] ?? kLiveAnalogUnits[key] ?? '';
     }
   }
 

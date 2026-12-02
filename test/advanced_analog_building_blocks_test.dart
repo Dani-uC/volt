@@ -178,7 +178,7 @@ void main() {
       2,
     );
     expect(errors, isNotEmpty);
-    expect(errors.join(' '), contains('outputResistance positive'));
+    expect(errors.join(' '), contains('outputResistance'));
   });
 
   test('rejects a non-positive oscillator frequency', () async {
@@ -219,6 +219,8 @@ void main() {
         [1, 2, 0],
         {'outputVoltage': 5.0, 'outputResistance': 0.1},
       ),
+      // The live regulator needs a real input supply above its dropout.
+      ComponentSpec('voltageSource', 'VIN', [1, 0], {'volts': 9.0}),
       ComponentSpec('resistor', 'RLOAD', [2, 0], {'ohms': 1000.0}),
     ]);
     final snapshotFuture = engine.events

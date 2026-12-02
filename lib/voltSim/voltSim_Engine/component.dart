@@ -242,8 +242,12 @@ class Potentiometer implements Element {
 
   @override
   void stamp(List<List<double>> A, List<double> b, double dt, Solution? guess) {
-    final resistanceAW = resistance * position;
-    final resistanceWB = resistance * (1.0 - position);
+    // Wiper at either end leaves a (near) zero section; keep it a tiny but
+    // non-zero resistance so the matrix stays well defined.
+    final pos = position.isNaN ? 0.5 : position.clamp(0.0, 1.0).toDouble();
+    final floor = math.max(resistance * 1e-6, 1e-6);
+    final resistanceAW = math.max(resistance * pos, floor);
+    final resistanceWB = math.max(resistance * (1.0 - pos), floor);
 
     _stampPotSection(A, nodeA, nodeW, resistanceAW);
     _stampPotSection(A, nodeW, nodeB, resistanceWB);
@@ -743,7 +747,10 @@ class VariableResistor implements Element {
   double maxResistance;
   double position;
   VariableResistor(this.nodeA, this.nodeB, this.maxResistance, this.position);
-  double get resistance => maxResistance * position;
+  double get resistance => math.max(
+    maxResistance * position.clamp(0.0, 1.0),
+    math.max(maxResistance * 1e-6, 1e-6),
+  );
   @override
   int get extraUnknowns => 0;
   @override

@@ -10,6 +10,7 @@ import 'community_widgets.dart';
 import 'image_tools.dart';
 import 'post_image_crop_screen.dart';
 import 'shared_progress_card.dart';
+import 'shared_circuit.dart';
 
 /// Bottom sheet to write a post. Pre-fill [initialSpace] / [initialLessonId]
 /// to open it already tagged (used by "Ask in Community" on a lesson).
@@ -21,6 +22,11 @@ class VoltComposerSheet extends StatefulWidget {
 
   /// Set to start a "share my progress" post (lesson, module or course).
   final ShareDraft? share;
+  /// A circuit already uploaded with `SharedCircuits.share`; the post carries
+  /// it as an "Open in VoltSim" card.
+  final String? sharedCircuitId;
+  final String initialTitle;
+  final String initialBody;
 
   const VoltComposerSheet({
     super.key,
@@ -28,6 +34,9 @@ class VoltComposerSheet extends StatefulWidget {
     this.initialLessonId,
     this.initialType = PostType.question,
     this.share,
+    this.sharedCircuitId,
+    this.initialTitle = '',
+    this.initialBody = '',
   });
 
   static Future<bool> show(
@@ -36,6 +45,9 @@ class VoltComposerSheet extends StatefulWidget {
     int? lessonId,
     PostType type = PostType.question,
     ShareDraft? share,
+    String? sharedCircuitId,
+    String initialTitle = '',
+    String initialBody = '',
   }) async {
     final created = await showModalBottomSheet<bool>(
       context: context,
@@ -50,6 +62,9 @@ class VoltComposerSheet extends StatefulWidget {
         initialLessonId: lessonId,
         initialType: type,
         share: share,
+        sharedCircuitId: sharedCircuitId,
+        initialTitle: initialTitle,
+        initialBody: initialBody,
       ),
     );
     return created == true;
@@ -87,6 +102,9 @@ class _VoltComposerSheetState extends State<VoltComposerSheet> {
     if (share != null) {
       _title.text = share.suggestedTitle;
       _body.text = share.suggestedBody;
+    } else {
+      _title.text = widget.initialTitle;
+      _body.text = widget.initialBody;
     }
     _loadSpaces();
   }
@@ -230,7 +248,9 @@ class _VoltComposerSheetState extends State<VoltComposerSheet> {
         lessonTitle: lessonTitle,
         type: _type,
         title: _title.text.trim(),
-        body: _body.text.trim(),
+        body: widget.sharedCircuitId == null
+            ? _body.text.trim()
+            : withSharedCircuitMarker(_body.text, widget.sharedCircuitId!),
         mediaUrls: urls,
         anonymous: _anonymous,
       );

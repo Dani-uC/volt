@@ -1,6 +1,9 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../community/community_models.dart' show PostType;
+import '../community/shared_circuit.dart';
+import '../community/volt_composer_sheet.dart';
 import 'circuit_cloud.dart';
 import 'circuit_file_io.dart';
 import 'circuit_model.dart';
@@ -268,6 +271,50 @@ class _CircuitFileSectionState extends State<CircuitFileSection> {
     }
   }
 
+  /// Uploads a snapshot of the circuit and opens the community composer with
+  /// it attached, so other students can open and run it from the post.
+  Future<void> _shareToCommunity() async {
+    final blocked = SharedCircuits.unavailableReason;
+    if (blocked != null) {
+      _toast(blocked);
+      return;
+    }
+    if (board.components.isEmpty) {
+      _toast('The canvas is empty — nothing to share.');
+      return;
+    }
+    final name = await showDialog<String>(
+      context: context,
+      builder: (_) => _NameDialog(initialName: _source?.name ?? 'My circuit'),
+    );
+    if (name == null || !mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final navigator = Navigator.of(context);
+    String id;
+    try {
+      id = await SharedCircuits.share(
+        board,
+        name: name,
+        simulator: widget.simulator,
+      );
+    } catch (e) {
+      _toast("Couldn't share the circuit: $e", via: messenger);
+      return;
+    }
+    if (!navigator.mounted) return;
+    final posted = await VoltComposerSheet.show(
+      navigator.context,
+      type: PostType.discussion,
+      sharedCircuitId: id,
+      initialTitle: name,
+      initialBody: 'Here is my circuit. Tap the card below to open it in '
+          'VoltSim and run it. What would you improve?',
+    );
+    if (posted) {
+      _toast('Shared with the community.', via: messenger);
+    }
+  }
+
   Widget _button(IconData icon, String label, VoidCallback onPressed) {
     return OutlinedButton.icon(
       onPressed: onPressed,
@@ -322,6 +369,11 @@ class _CircuitFileSectionState extends State<CircuitFileSection> {
               Icons.cloud_download_outlined,
               'My cloud circuits',
               _openCloud,
+            ),
+            _button(
+              Icons.groups_outlined,
+              'Share to community',
+              _shareToCommunity,
             ),
           ],
         ),

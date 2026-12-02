@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:image_picker/image_picker.dart';
@@ -801,8 +802,21 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
           width: 34,
           height: 34,
           child: latest
-              ? const VoltMascot(size: 34, emotion: VoltEmotion.happy)
-              : null,
+              ? TweenAnimationBuilder<double>(
+                  // Fresh reply: the mascot "speaks" with a short bounce.
+                  key: ObjectKey(m),
+                  tween: Tween<double>(begin: 0, end: 1),
+                  duration: const Duration(milliseconds: 1200),
+                  builder: (context, v, child) => Transform.translate(
+                    offset: Offset(0, -5 * math.sin(v * math.pi * 3) * (1 - v)),
+                    child: child,
+                  ),
+                  child: const VoltMascot(
+                    size: 34,
+                    emotion: VoltEmotion.excited,
+                  ),
+                )
+              : const VoltMascot(size: 34, emotion: VoltEmotion.happy),
         ),
         const SizedBox(width: 6),
         Flexible(

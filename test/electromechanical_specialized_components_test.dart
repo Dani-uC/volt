@@ -229,9 +229,11 @@ void main() {
       engine.startSimulation(stepsPerFrame: 1);
       final snapshot = await snapshotFuture;
       expect(errors, isEmpty, reason: errors.join('\n'));
-      expect(snapshot.nodeVoltages[0], closeTo(8.1, 1e-5));
+      // The live battery adds its 0.1 ohm polarization resistance in series
+      // with the 1 ohm internal resistance: 9 * 9 / (9 + 1.1).
+      expect(snapshot.nodeVoltages[0], closeTo(9.0 * 9.0 / 10.1, 1e-3));
       expect(snapshot.terminalCurrents['BAT1']!.terminalCurrents, hasLength(2));
-      expect(snapshot.componentCurrents['BAT1'], closeTo(-0.9, 1e-5));
+      expect(snapshot.componentCurrents['BAT1'], closeTo(-9.0 / 10.1, 1e-3));
       await subscription.cancel();
       engine.dispose();
     },

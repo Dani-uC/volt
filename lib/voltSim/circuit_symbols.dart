@@ -371,6 +371,12 @@ class CircuitSymbolPainter extends CustomPainter {
       case 'Schmitt trigger':
         _drawOpAmp(canvas, line, p, paint);
         break;
+      case 'Powered op-amp':
+        _drawOpAmp(canvas, line, p, paint);
+        // Supply leads: V+ from the top pin, V- from the bottom pin.
+        line(2, 0, 2, 1.125);
+        line(2, 4, 2, 2.875);
+        break;
 
       default:
         // Specialized blocks that do not have a dedicated schematic glyph

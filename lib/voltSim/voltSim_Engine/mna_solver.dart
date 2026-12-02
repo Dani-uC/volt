@@ -47,6 +47,7 @@ import 'dart:math' as math;
 //     poison the whole matrix solve.
 
 import 'component.dart';
+import 'live_base.dart';
 
 /// Thrown when Newton-Raphson cannot converge (including when it runs into
 /// a singular or non-finite matrix part-way through the iteration).
@@ -214,7 +215,7 @@ class Circuit {
       throw ArgumentError.value(
         dutyCycle,
         'dutyCycle',
-        'Must be finite and strictly between 0 and 1.',
+        'Must be finite and between 0 and 1 inclusive.',
       );
     }
     if (waveform == SourceWaveform.pulse) {
@@ -242,7 +243,7 @@ class Circuit {
     } else if (e is Potentiometer) {
       _validatePositiveFinite(e.resistance, 'resistance');
 
-      if (!e.position.isFinite || e.position <= 0.0 || e.position >= 1.0) {
+      if (!e.position.isFinite || e.position < 0.0 || e.position > 1.0) {
         throw ArgumentError.value(
           e.position,
           'position',
@@ -251,11 +252,11 @@ class Circuit {
       }
     } else if (e is VariableResistor) {
       _validatePositiveFinite(e.maxResistance, 'maxResistance');
-      if (!e.position.isFinite || e.position <= 0 || e.position > 1)
+      if (!e.position.isFinite || e.position < 0 || e.position > 1)
         throw ArgumentError.value(
           e.position,
           'position',
-          'Must be finite and in (0,1].',
+          'Must be finite and in [0,1].',
         );
     } else if (e is NTCThermistor) {
       _validatePositiveFinite(e.nominalResistance, 'nominalResistance');
@@ -507,7 +508,11 @@ class Circuit {
       }
     }
 
-    if (e is NetworkElement) {
+    if (e is LiveElement) {
+      for (final node in e.liveNodes) {
+        _validateNode(node);
+      }
+    } else if (e is NetworkElement) {
       for (final node in e.nodes) {
         _validateNode(node);
       }

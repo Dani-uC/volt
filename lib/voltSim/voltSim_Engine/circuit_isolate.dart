@@ -28,6 +28,10 @@ import 'dart:async';
 import 'dart:isolate';
 import 'mna_solver.dart';
 import 'component.dart';
+import 'live_base.dart';
+import 'live_opamp.dart';
+import 'live_electromech.dart';
+import 'live_analog.dart';
 import 'dart:math' as math;
 
 // =====================================================================
@@ -103,6 +107,7 @@ const Map<String, int> engineTerminalCounts = {
   'railToRailOpAmp': 3,
   'comparator': 3,
   'schmittTrigger': 3,
+  'poweredOpAmp': 5,
   'coupledInductors': 4,
   'transformer': 4,
   'relay': 4,
@@ -417,6 +422,20 @@ NetworkElement _network(
   return element;
 }
 
+/// Tries every live-model builder; null when [type] has no live model.
+Element? _buildLiveElement(
+  Circuit c,
+  String type,
+  List<int> n,
+  Map<String, dynamic> p,
+) {
+  final opAmp = buildLiveOpAmp(c, type, n, p);
+  if (opAmp != null) return opAmp;
+  final em = buildLiveElectromech(c, type, n, p);
+  if (em != null) return em;
+  return buildLiveAnalog(c, type, n, p);
+}
+
 Element _buildElement(
   Circuit c,
   ComponentSpec spec,
@@ -429,6 +448,12 @@ Element _buildElement(
   if (expectedNodes != null) {
     _validateNodeCount(spec, expectedNodes);
   }
+
+  // Live (stateful, SPICE-style) models take priority over the legacy
+  // static equivalents below.
+  final live = _buildLiveElement(c, spec.type, n, p);
+  if (live != null) return live;
+
   switch (spec.type) {
     case 'resistor':
       _requirePositiveParameter(spec, 'ohms');
@@ -1622,6 +1647,7 @@ ComponentCurrent _twoTerminalCurrent(double current) {
 }
 
 ComponentCurrent _extractCurrent(Element e, Solution s) {
+  if (e is LiveElement) return _makeCurrent(e.terminalCurrents(s));
   if (e is NetworkElement) return _makeCurrent(e.terminalCurrents(s));
   if (e is VariableResistor)
     return _twoTerminalCurrent(
@@ -2137,7 +2163,14 @@ void _engineMain(SendPort mainSendPort) {
         // Preserve energy-storage state across topology changes. Explicit
         // reset skips this snapshot so stored energy can be cleared.
         final previousTransientStates = <String, _TransientElementState>{};
+        final previousLiveStates = <String, List<double>>{};
         if (message.preserveTransientState) {
+          for (final entry in state.byLabel.entries) {
+            final element = entry.value;
+            if (element is LiveElement) {
+              previousLiveStates[entry.key] = element.saveState();
+            }
+          }
           for (final entry in state.byLabel.entries) {
             final element = entry.value;
             if (element is Capacitor) {
@@ -2183,6 +2216,23 @@ void _engineMain(SendPort mainSendPort) {
 
         // Validate the operating point before committing the new circuit.
         final initialSolution = circuit.solveDC();
+
+        // Live models: carry their internal state across ordinary rebuilds
+        // (same label and same model), or return to power-on on Reset.
+        for (final entry in newByLabel.entries) {
+          final element = entry.value;
+          if (element is! LiveElement) continue;
+          if (!message.preserveTransientState) {
+            element.resetState();
+            restoredTransientElements.add(element);
+          } else {
+            final saved = previousLiveStates[entry.key];
+            if (saved != null && saved.isNotEmpty) {
+              element.restoreState(saved);
+              restoredTransientElements.add(element);
+            }
+          }
+        }
 
         // Restore matching storage elements by stable component label on
         // ordinary topology rebuilds. Explicit reset deliberately skips this.

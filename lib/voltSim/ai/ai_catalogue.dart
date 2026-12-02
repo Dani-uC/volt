@@ -65,6 +65,13 @@ const Map<String, List<String>> kAnalogPinRoles = {
   'railToRailOpAmp': ['non-inverting (+)', 'inverting (-)', 'output'],
   'comparator': ['non-inverting (+)', 'inverting (-)', 'output'],
   'schmittTrigger': ['non-inverting (+)', 'inverting (-)', 'output'],
+  'poweredOpAmp': [
+    'non-inverting (+)',
+    'inverting (-)',
+    'output',
+    'V+ supply',
+    'V- supply',
+  ],
   // electromechanical / switches
   'relay': ['coil a', 'coil b', 'contact a', 'contact b'],
   'spdtSwitch': ['common', 'throw A', 'throw B'],
@@ -88,11 +95,11 @@ const Map<String, List<String>> kAnalogPinRoles = {
 /// Caveats the model must respect for specific parts.
 const Map<String, String> kAnalogNotes = {
   'timer555':
-      'static equivalent: output level is fixed by params.outputVoltage and does not oscillate; do not use it to build a real astable/monostable',
+      'live comparator/latch model (pins VCC, GND, trigger, threshold, output): wire the usual external R/C network to build a real astable or monostable; needs a small time step for fast clocks',
   'battery': 'polarity convention not guaranteed; prefer "DC voltage source" for supplies',
   'generator': 'prefer "DC voltage source" for supplies',
-  'photovoltaic': 'simple current-source equivalent',
-  'relay': 'contact state is the static "closed" param, it does not follow the coil',
+  'photovoltaic': 'still a static current-source equivalent',
+  'relay': 'live: contacts follow the coil current (pull-in/drop-out with delay); params.closed forces the contacts shut',
   'potentiometer': 'params.position 0..1 is the wiper position',
 };
 

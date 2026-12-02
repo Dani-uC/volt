@@ -552,6 +552,7 @@ class CircuitBoard extends ChangeNotifier {
       case 'RAIL-TO-RAIL_OP-AMP':
       case 'GENERAL-PURPOSE_COMPARATOR':
       case 'SCHMITT_TRIGGER':
+      case 'POWERED_OP-AMP':
         return 'U';
       case 'RELAY':
         return 'K';
