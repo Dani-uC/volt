@@ -228,6 +228,10 @@ class SimulationSnapshot implements EngineEvent {
   final Map<String, double> componentCurrents;
   final Map<String, ComponentCurrent> terminalCurrents;
 
+  /// Real rotor speed (rad/s, signed) of every DC motor, keyed by label.
+  /// Positive = rotating in the direction of positive pin0 -> pin1 voltage.
+  final Map<String, double> motorSpeeds;
+
   /// Waveform samples recorded since the previous snapshot (paced mode only).
   final List<ScopeSample> samples;
 
@@ -244,6 +248,7 @@ class SimulationSnapshot implements EngineEvent {
     this.nodeVoltages,
     this.componentCurrents, {
     this.terminalCurrents = const {},
+    this.motorSpeeds = const {},
     this.samples = const [],
     this.sampleLabels = const [],
     this.achievedSpeed = 0.0,
@@ -1900,9 +1905,11 @@ void _engineMain(SendPort mainSendPort) {
   }) {
     final currents = <String, double>{};
     final terminalCurrents = <String, ComponentCurrent>{};
+    final motorSpeeds = <String, double>{};
 
     state.byLabel.forEach((label, element) {
       final result = _extractCurrent(element, s);
+      if (element is LiveDcMotor) motorSpeeds[label] = element.speedRadPerSec;
 
       currents[label] = result.current;
       terminalCurrents[label] = result;
@@ -1913,6 +1920,7 @@ void _engineMain(SendPort mainSendPort) {
       List<double>.from(s.nodeVoltages),
       currents,
       terminalCurrents: terminalCurrents,
+      motorSpeeds: motorSpeeds,
       samples: samples,
       sampleLabels: samples.isEmpty ? const [] : state.labelOrder,
       achievedSpeed: state.achievedSpeed,

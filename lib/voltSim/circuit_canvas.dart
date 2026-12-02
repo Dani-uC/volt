@@ -994,20 +994,35 @@ class _AnimatedComponentSymbolState extends State<_AnimatedComponentSymbol>
       ? _current
       : 0.0;
 
+  /// +1 / -1: direction of the rotor animation (sign of the real speed).
+  double _spinDir = 1.0;
+
   void _syncAnimation() {
     final rotor = _rotor;
-    if (_isMotor &&
-        rotor != null &&
-        widget.sim.running &&
-        _current.abs() > minimumOf(widget.component, 'minCurrent', 0.005)) {
-      final periodMs = (1000.0 / (1.0 + _current.abs() * 2.0))
-          .clamp(180.0, 1000.0)
-          .toInt();
-      rotor.duration = Duration(milliseconds: periodMs);
-      if (!rotor.isAnimating) rotor.repeat();
-    } else if (rotor != null && rotor.isAnimating) {
-      rotor.stop();
-      rotor.value = 0;
+    if (_isMotor && rotor != null) {
+      final omega = widget.sim.motorSpeedRadPerSec(widget.component);
+      double rps;
+      if (omega != null) {
+        rps = widget.sim.running ? omega.abs() / (2 * pi) : 0.0;
+        if (omega.abs() > 1e-3) _spinDir = omega < 0 ? -1.0 : 1.0;
+      } else {
+        final i = _current;
+        rps = (widget.sim.running &&
+                i.abs() > minimumOf(widget.component, 'minCurrent', 0.005))
+            ? 1.0 + i.abs() * 2.0
+            : 0.0;
+        if (i.abs() > 1e-6) _spinDir = i < 0 ? -1.0 : 1.0;
+      }
+      if (rps > 0.05) {
+        // Real speed can be thousands of rpm, which a 60 fps animation
+        // cannot show without aliasing, so the on-screen spin is compressed
+        // (log scale, capped at 4 rev/s). The rpm label shows the true value.
+        final visual = (0.5 + 0.9 * log(1.0 + rps)).clamp(0.5, 4.0);
+        rotor.duration = Duration(milliseconds: (1000.0 / visual).round());
+        if (!rotor.isAnimating) rotor.repeat();
+      } else if (rotor.isAnimating) {
+        rotor.stop();
+      }
     }
 
     final pulse = _ledPulse;
@@ -1131,7 +1146,7 @@ class _AnimatedComponentSymbolState extends State<_AnimatedComponentSymbol>
         strokeColor: widget.strokeColor,
         ledColor: ledColor,
         ledIntensity: ledIntensity,
-        rotorPhase: _rotor?.value ?? 0.0,
+        rotorPhase: (_rotor?.value ?? 0.0) * _spinDir,
         switchClosed: widget.component.params['closed'] == true,
         switchPosition:
             ((widget.component.params['position'] as num?)?.toDouble() ?? 0.0) >=
@@ -1766,6 +1781,7 @@ class _ComponentValueLabel extends StatelessWidget {
     final text = componentValueLabel(
       component,
       motorCurrent: sim.currentThroughComponent(component) ?? 0.0,
+      motorOmega: sim.motorSpeedRadPerSec(component),
       running: sim.running,
     );
     if (text == null) return const SizedBox.shrink();

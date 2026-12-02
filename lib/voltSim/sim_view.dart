@@ -40,6 +40,10 @@ abstract class SimView extends ChangeNotifier {
   double? currentThroughComponent(PlacedComponent component);
   double? voltageAcrossComponent(PlacedComponent component);
 
+  /// Real simulated rotor speed in rad/s (signed) of a DC motor, or null when
+  /// unavailable. Sign only encodes the direction of rotation.
+  double? motorSpeedRadPerSec(PlacedComponent component) => null;
+
   // ---- optional hooks (analog keeps these defaults) ---------------------
 
   /// Scope channels to mark with a probe on the canvas (analog only).

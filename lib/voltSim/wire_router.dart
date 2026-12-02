@@ -43,6 +43,85 @@ class WirePainter extends CustomPainter {
   /// Owned by the canvas; cleared whenever the board changes.
   final Map<Object, Path>? routeCache;
 
+  // Unit grid edges already used by a routed wire -> the net (any pin of it)
+  // that owns them. A wire of a DIFFERENT net may cross an owned edge
+  // perpendicularly (drawn as a hop) but never run along it, so two
+  // unrelated wires can no longer merge into one line.
+  final Map<int, PinRef> _edgeOwner = {};
+  PinRef? _routingNet;
+  bool _edgesEnforced = true;
+
+  static int _edgeKey(int ax, int ay, int bx, int by) {
+    final x = math.min(ax, bx) + 100000;
+    final y = math.min(ay, by) + 100000;
+    final o = ay == by ? 0 : 1; // 0 = horizontal, 1 = vertical
+    return ((x * 200003) + y) * 2 + o;
+  }
+
+  bool _edgeTaken(int ax, int ay, int bx, int by) {
+    if (!_edgesEnforced) return false;
+    final owner = _edgeOwner[_edgeKey(ax, ay, bx, by)];
+    return owner != null && owner != _routingNet;
+  }
+
+  void _claim(List<_GridNode> nodes) {
+    final net = _routingNet;
+    if (net == null) return;
+    for (var i = 0; i + 1 < nodes.length; i++) {
+      final a = nodes[i];
+      final b = nodes[i + 1];
+      if (a.x != b.x && a.y != b.y) continue;
+      final dx = (b.x - a.x).sign;
+      final dy = (b.y - a.y).sign;
+      var x = a.x;
+      var y = a.y;
+      while (x != b.x || y != b.y) {
+        _edgeOwner[_edgeKey(x, y, x + dx, y + dy)] = net;
+        x += dx;
+        y += dy;
+      }
+    }
+  }
+
+  /// Routes every wire in one pass (so each wire sees the edges claimed by
+  /// the ones before it) unless all of them are already cached.
+  Map<String, Path> _ensureRoutes() {
+    final cache = routeCache;
+    if (cache != null && board.wires.keys.every((id) => cache[id] != null)) {
+      return {for (final id in board.wires.keys) id: cache[id]!};
+    }
+
+    final parent = <PinRef, PinRef>{};
+    PinRef find(PinRef p) {
+      var r = p;
+      while (parent[r] != null && parent[r] != r) {
+        r = parent[r]!;
+      }
+      parent[p] = r;
+      return r;
+    }
+
+    for (final w in board.wires.values) {
+      parent.putIfAbsent(w.fromRef, () => w.fromRef);
+      parent.putIfAbsent(w.toRef, () => w.toRef);
+      final a = find(w.fromRef);
+      final b = find(w.toRef);
+      if (a != b) parent[a] = b;
+    }
+
+    _edgeOwner.clear();
+    final obstacles = _Obstacles.build(board);
+    final out = <String, Path>{};
+    for (final entry in board.wires.entries) {
+      _routingNet = find(entry.value.fromRef);
+      final path = _routeWire(entry.value.fromRef, entry.value.toRef, obstacles);
+      out[entry.key] = path;
+      cache?[entry.key] = path;
+    }
+    _routingNet = null;
+    return out;
+  }
+
   static const Color _idle = Color(0xFF59616D);
   static const Color _active = Color(0xFF00E5FF);
   static const Color _selectedWireColor = Color(0xFF46F0A0);
@@ -168,11 +247,8 @@ class WirePainter extends CustomPainter {
   Offset? wireMidpoint(String wireId) {
     final wire = board.wires[wireId];
     if (wire == null) return null;
-    var path = routeCache?[wireId];
-    if (path == null) {
-      path = _routeWire(wire.fromRef, wire.toRef, _Obstacles.build(board));
-      routeCache?[wireId] = path;
-    }
+    final path = _ensureRoutes()[wireId];
+    if (path == null) return null;
     for (final metric in path.computeMetrics()) {
       final tangent = metric.getTangentForOffset(metric.length / 2);
       if (tangent != null) return tangent.position;
@@ -183,21 +259,14 @@ class WirePainter extends CustomPainter {
   /// Returns the ID of the closest wire near [position].
   /// Uses the actual routed paths, including elbows.
   String? hitTestWire(Offset position, {double tolerance = 12.0}) {
-    _Obstacles? obstacles;
+    final routes = _ensureRoutes();
 
     String? closestWireId;
     var closestDistanceSquared = tolerance * tolerance;
 
     for (final entry in board.wires.entries) {
-      var path = routeCache?[entry.key];
-
-      if (path == null) {
-        obstacles ??= _Obstacles.build(board);
-
-        path = _routeWire(entry.value.fromRef, entry.value.toRef, obstacles);
-
-        routeCache?[entry.key] = path;
-      }
+      final path = routes[entry.key];
+      if (path == null) continue;
 
       for (final metric in path.computeMetrics()) {
         // Sample the actual path at small intervals.
@@ -255,20 +324,7 @@ class WirePainter extends CustomPainter {
   }
 
   /// Routed (cached) path of every wire.
-  Map<String, Path> _allRoutes() {
-    _Obstacles? obstacles;
-    final out = <String, Path>{};
-    for (final entry in board.wires.entries) {
-      var path = routeCache?[entry.key];
-      if (path == null) {
-        obstacles ??= _Obstacles.build(board);
-        path = _routeWire(entry.value.fromRef, entry.value.toRef, obstacles);
-        routeCache?[entry.key] = path;
-      }
-      out[entry.key] = path;
-    }
-    return out;
-  }
+  Map<String, Path> _allRoutes() => _ensureRoutes();
 
   /// Paths to paint: the routed path with line-hop bumps where this wire
   /// crosses a wire of a different net. Cosmetic only; hit-testing and
@@ -599,6 +655,18 @@ class WirePainter extends CustomPainter {
     }
 
     // ------------------------------------------------------------
+    // No route that avoids other nets' lines: retry allowing overlap.
+    // ------------------------------------------------------------
+    if (_edgesEnforced && _routingNet != null) {
+      _edgesEnforced = false;
+      try {
+        return _routeWire(from, to, obs);
+      } finally {
+        _edgesEnforced = true;
+      }
+    }
+
+    // ------------------------------------------------------------
     // No route found: draw a plain L so the connection is still
     // visible (it may cross parts). Hook a debug warning in here.
     // ------------------------------------------------------------
@@ -668,6 +736,13 @@ class WirePainter extends CustomPainter {
         if (n == exemptA || n == exemptB) continue; // the stubs themselves
         if (blocked(x, y)) return false;
       }
+    }
+    // Never run along a line that belongs to a different net.
+    for (var x = x0; x < x1; x++) {
+      if (_edgeTaken(x, y0, x + 1, y0)) return false;
+    }
+    for (var y = y0; y < y1; y++) {
+      if (_edgeTaken(x0, y, x0, y + 1)) return false;
     }
     return true;
   }
@@ -765,6 +840,7 @@ class WirePainter extends CustomPainter {
 
         final isGoal = nx == goal.x && ny == goal.y;
         if (!isGoal && blocked(nx, ny)) continue;
+        if (_edgeTaken(key.x, key.y, nx, ny)) continue;
 
         var step = 1.0;
         if (d != key.dir) step += _turnPenalty;
@@ -805,6 +881,7 @@ class WirePainter extends CustomPainter {
   /// The first and last points use the EXACT pin positions, so a wire
   /// always touches its pin dot even when a part is off-grid.
   Path _toPath(List<_GridNode> nodes, Offset aPos, Offset bPos) {
+    _claim(nodes);
     final pts = <Offset>[
       for (final n in nodes) Offset(n.x * cellSize, n.y * cellSize),
     ];

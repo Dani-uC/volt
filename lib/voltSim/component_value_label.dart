@@ -122,13 +122,18 @@ bool isMotorPart(PlacedComponent c) {
   return t == 'dcMotor' || t == 'acMotor';
 }
 
-/// Rotor speed in revolutions per second, matching the canvas animation.
+/// Rotor speed in revolutions per second (always >= 0; direction is
+/// separate). DC motors report the real simulated speed [omegaRadPerSec];
+/// other motors fall back to a current-based estimate.
 double motorRps(
   double current, {
   required bool running,
   double minCurrent = 0.001,
+  double? omegaRadPerSec,
 }) {
-  if (!running || current.abs() <= minCurrent) return 0.0;
+  if (!running) return 0.0;
+  if (omegaRadPerSec != null) return omegaRadPerSec.abs() / (2.0 * math.pi);
+  if (current.abs() <= minCurrent) return 0.0;
   final periodMs = (1000.0 / (1.0 + current.abs() * 2.0)).clamp(180.0, 1000.0);
   return 1000.0 / periodMs;
 }
@@ -151,6 +156,7 @@ String? componentValueLabel(
   PlacedComponent c, {
   double motorCurrent = 0.0,
   bool running = false,
+  double? motorOmega,
 }) {
   final type = c.def.engineType;
   if (type == null) return null;
@@ -162,6 +168,7 @@ String? componentValueLabel(
         motorCurrent,
         running: running,
         minCurrent: minimumOf(c, 'minCurrent', 0.005),
+        omegaRadPerSec: motorOmega,
       ),
     );
   }

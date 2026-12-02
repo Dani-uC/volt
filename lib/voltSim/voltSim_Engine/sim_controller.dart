@@ -719,6 +719,14 @@ class SimController extends SimView {
     return snapshot?.componentCurrents[label];
   }
 
+  /// Real rotor speed (rad/s, signed) of a DC motor from the live model.
+  @override
+  double? motorSpeedRadPerSec(PlacedComponent component) {
+    if (component.def.engineType != 'dcMotor') return null;
+    final label = _labelByComponentId[component.id] ?? component.label;
+    return snapshot?.motorSpeeds[label];
+  }
+
   /// Voltage from pin 0 to pin 1 of a placed component.
   ///
   /// This is the conventional two-terminal voltage V(pin 0) - V(pin 1).
@@ -732,8 +740,24 @@ class SimController extends SimView {
     final second = voltageAtPin(PinRef(component.id, 1));
     if (first == null || second == null) return null;
 
-    return first - second;
+    final v = first - second;
+    // Non-polarised two-terminal passives have no "+" side, so flipping the
+    // part must not flip the reading: report the magnitude.
+    return _nonPolarisedTypes.contains(component.def.engineType) ? v.abs() : v;
   }
+
+  static const Set<String> _nonPolarisedTypes = {
+    'resistor',
+    'capacitor',
+    'inductor',
+    'variableResistor',
+    'ntc',
+    'ptc',
+    'ldr',
+    'varistor',
+    'crystal',
+    'fuse',
+  };
 
   /// Logical circuit node IDs available for monitoring.
   ///
