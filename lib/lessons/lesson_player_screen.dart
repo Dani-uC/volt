@@ -11,6 +11,7 @@ import 'lesson_image.dart';
 import 'lesson_models.dart';
 import 'lesson_ui.dart';
 import 'live_sim_window.dart';
+import '../voltSim/sound_service.dart';
 import '../voltSim/voltsim_screen.dart';
 
 enum _Phase { answering, correct, wrong }
@@ -146,6 +147,7 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
   void _check() {
     if (!_canCheck || _phase != _Phase.answering) return;
     final ok = _isCorrect();
+    SoundService.instance.play(ok ? Sfx.correct : Sfx.wrong);
     setState(() {
       _answered++;
       if (ok) {
@@ -515,46 +517,7 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
             ),
           ),
           const SizedBox(height: 14),
-          LayoutBuilder(
-            builder: (context, c) {
-              final w = c.maxWidth * fraction;
-              return Container(
-                height: 16,
-                decoration: BoxDecoration(
-                  color: LessonColors.deep,
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Stack(
-                  children: [
-                    AnimatedContainer(
-                      duration: const Duration(milliseconds: 300),
-                      width: w,
-                      height: 16,
-                      decoration: BoxDecoration(
-                        color: onStreak
-                            ? LessonColors.streak
-                            : AppColors.accent,
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                    ),
-                    if (w > 20)
-                      Positioned(
-                        top: 3,
-                        left: w - 14,
-                        child: Container(
-                          width: 10,
-                          height: 10,
-                          decoration: BoxDecoration(
-                            color: LessonColors.deep.withValues(alpha: 0.55),
-                            borderRadius: BorderRadius.circular(5),
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-              );
-            },
-          ),
+          LessonProgressBar(fraction: fraction, hot: onStreak),
         ],
       ),
     );

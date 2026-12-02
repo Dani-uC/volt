@@ -159,6 +159,9 @@ class CommunityRepository {
         orderBy = 'hot_score';
       case FeedSort.space:
         orderBy = 'last_activity_at';
+      case FeedSort.saved:
+        q = q.not('bookmarked_at', 'is', null);
+        orderBy = 'bookmarked_at';
     }
     final rows = await q
         .order(orderBy, ascending: false)
@@ -211,6 +214,52 @@ class CommunityRepository {
           .delete()
           .eq('post_id', postId)
           .eq('user_id', _uid);
+    }
+  }
+
+  /// Saves / un-saves a post for the signed-in user (private to them).
+  static Future<void> setBookmark(String postId, {required bool on}) async {
+    if (_dev) {
+      _Dev._replace(postId, (p) => p.copyWith(isBookmarked: on));
+      return;
+    }
+    if (on) {
+      try {
+        await supabase.from('volt_bookmarks').insert({'post_id': postId});
+      } on PostgrestException catch (e) {
+        if (e.code != '23505') rethrow; // already saved: fine
+      }
+    } else {
+      await supabase
+          .from('volt_bookmarks')
+          .delete()
+          .eq('post_id', postId)
+          .eq('user_id', _uid);
+    }
+  }
+
+  /// Attaches the crop rectangles and/or the shared lesson/module/course to a
+  /// post that was just created. Only a reference is stored for shares; the
+  /// database checks the author really completed it. Returns false when it
+  /// could not be saved (the post itself is already live either way).
+  static Future<bool> savePostExtras(
+    String postId, {
+    List<PostCrop?> crops = const [],
+    ShareDraft? share,
+  }) async {
+    final hasCrop = crops.any((c) => c != null);
+    if (!hasCrop && share == null) return true;
+    if (_dev) return true;
+    try {
+      await supabase.from('volt_post_extras').insert({
+        'post_id': postId,
+        if (hasCrop) 'media_crops': [for (final c in crops) c?.toJson()],
+        if (share != null) 'share_kind': share.kind,
+        if (share != null) 'share_ref': share.refId,
+      });
+      return true;
+    } catch (_) {
+      return false;
     }
   }
 
@@ -696,6 +745,7 @@ class _Dev {
       if (sort == FeedSort.unanswered) {
         return p.postType == PostType.question && !p.isSolved;
       }
+      if (sort == FeedSort.saved) return p.isBookmarked;
       return true;
     }).toList();
     double score(VoltPost p) {
@@ -708,7 +758,7 @@ class _Dev {
         list.sort((a, b) => score(b).compareTo(score(a)));
       case FeedSort.unanswered:
         list.sort((a, b) => b.createdAt.compareTo(a.createdAt));
-      case FeedSort.myCourses || FeedSort.space:
+      case FeedSort.myCourses || FeedSort.space || FeedSort.saved:
         list.sort((a, b) => b.lastActivityAt.compareTo(a.lastActivityAt));
     }
     return list;

@@ -1,6 +1,6 @@
 /// Plain data classes for the Community feature.
 
-enum FeedSort { myCourses, unanswered, topHelpful, space }
+enum FeedSort { myCourses, unanswered, topHelpful, space, saved }
 
 enum PostType { question, discussion, note, milestone }
 
@@ -30,6 +30,88 @@ String timeAgo(DateTime t) {
   if (d.inDays < 7) return '${d.inDays}d';
   if (d.inDays < 60) return '${d.inDays ~/ 7}w';
   return '${d.inDays ~/ 30}mo';
+}
+
+/// Which part of a picture the feed card shows. Fractions (0..1) of the FULL
+/// image; the full picture is always kept and opens uncropped.
+/// [ar] is the picture's own width / height, so the card can place the crop
+/// without loading the image first.
+class PostCrop {
+  final double x, y, w, h, ar;
+  const PostCrop({
+    required this.x,
+    required this.y,
+    required this.w,
+    required this.h,
+    required this.ar,
+  });
+
+  Map<String, dynamic> toJson() => {'x': x, 'y': y, 'w': w, 'h': h, 'ar': ar};
+
+  /// Null for anything missing or implausible, so a bad row can never break a card.
+  static PostCrop? tryParse(dynamic v) {
+    if (v is! Map) return null;
+    double? n(String k) => (v[k] is num) ? (v[k] as num).toDouble() : null;
+    final x = n('x'), y = n('y'), w = n('w'), h = n('h'), ar = n('ar');
+    if (x == null || y == null || w == null || h == null || ar == null) {
+      return null;
+    }
+    final ok = [x, y, w, h, ar].every((e) => e.isFinite) &&
+        x >= 0 && y >= 0 && w >= 0.05 && h >= 0.05 &&
+        x + w <= 1.001 && y + h <= 1.001 &&
+        ar >= 0.2 && ar <= 5;
+    return ok ? PostCrop(x: x, y: y, w: w, h: h, ar: ar) : null;
+  }
+}
+
+/// A lesson, module or course a learner shares to the community.
+/// Posts only carry the reference; the title comes from the database.
+class SharedProgress {
+  final String kind; // 'lesson' | 'module' | 'course'
+  final String refId;
+  final String title;
+  final String? subtitle;
+  const SharedProgress({
+    required this.kind,
+    required this.refId,
+    required this.title,
+    this.subtitle,
+  });
+
+  static SharedProgress? fromMap(Map<String, dynamic> m) {
+    final kind = m['share_kind'] as String?;
+    final ref = m['share_ref'] as String?;
+    final title = m['share_title'] as String?;
+    if (kind == null || ref == null || title == null || title.trim().isEmpty) {
+      return null;
+    }
+    var sub = (m['share_subtitle'] as String?)?.trim();
+    if (sub == '1 lessons') sub = '1 lesson';
+    return SharedProgress(
+      kind: kind,
+      refId: ref,
+      title: title.trim(),
+      subtitle: (sub == null || sub.isEmpty) ? null : sub,
+    );
+  }
+}
+
+/// What the composer needs to start a "share my progress" post.
+class ShareDraft {
+  final String kind; // 'lesson' | 'module' | 'course'
+  final String refId;
+  final String title;
+  final String? subtitle;
+  final String suggestedTitle;
+  final String suggestedBody;
+  const ShareDraft({
+    required this.kind,
+    required this.refId,
+    required this.title,
+    this.subtitle,
+    required this.suggestedTitle,
+    required this.suggestedBody,
+  });
 }
 
 class VoltPost {
@@ -66,6 +148,15 @@ class VoltPost {
   /// 'core_technical' | 'culture_adjacent' | null (older posts).
   final String? moderationTier;
 
+  /// One entry per image (null = show the centre). See [PostCrop].
+  final List<PostCrop?> mediaCrops;
+
+  /// Set when the post shares a completed lesson, module or course.
+  final SharedProgress? shared;
+
+  /// True when the signed-in user saved this post.
+  final bool isBookmarked;
+
   bool get isPendingReview => moderationStatus == 'pending_review';
   bool get isCultureAdjacent => moderationTier == 'culture_adjacent';
 
@@ -95,6 +186,9 @@ class VoltPost {
     this.hasUpvoted = false,
     this.moderationStatus = 'published',
     this.moderationTier,
+    this.mediaCrops = const [],
+    this.shared,
+    this.isBookmarked = false,
   });
 
   factory VoltPost.fromMap(Map<String, dynamic> m) => VoltPost(
@@ -125,6 +219,12 @@ class VoltPost {
         hasUpvoted: m['has_upvoted'] == true,
         moderationStatus: (m['moderation_status'] as String?) ?? 'published',
         moderationTier: m['moderation_tier'] as String?,
+        mediaCrops: [
+          for (final c in (m['media_crops'] as List?) ?? const [])
+            PostCrop.tryParse(c),
+        ],
+        shared: SharedProgress.fromMap(m),
+        isBookmarked: m['bookmarked_at'] != null,
       );
 
   VoltPost copyWith({
@@ -132,6 +232,7 @@ class VoltPost {
     int? upvotes,
     int? comments,
     bool? hasUpvoted,
+    bool? isBookmarked,
   }) =>
       VoltPost(
         id: id,
@@ -159,6 +260,9 @@ class VoltPost {
         hasUpvoted: hasUpvoted ?? this.hasUpvoted,
         moderationStatus: moderationStatus,
         moderationTier: moderationTier,
+        mediaCrops: mediaCrops,
+        shared: shared,
+        isBookmarked: isBookmarked ?? this.isBookmarked,
       );
 }
 

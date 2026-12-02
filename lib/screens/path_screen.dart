@@ -5,6 +5,7 @@ import '../widget/async_states.dart';
 import '../widget/volt_item_card.dart';
 import '../widget/volt_mascot.dart';
 import '../lessons/lesson_player_screen.dart';
+import '../community/share_progress.dart';
 
 enum NodeState { done, current, locked }
 
@@ -293,6 +294,18 @@ class _PathScreenState extends State<PathScreen> {
                       course: courses[i],
                       selected: courses[i].key == _courseKey,
                       onTap: () => _pickCourse(courses[i].key, data.lessons),
+                      onShare: courses[i].total > 0 &&
+                              courses[i].done == courses[i].total &&
+                              _isId(courses[i].key)
+                          ? () => shareProgress(
+                                context,
+                                kind: 'course',
+                                refId: courses[i].key,
+                                title: courses[i].name,
+                                courseId: courses[i].key,
+                                courseTitle: courses[i].name,
+                              )
+                          : null,
                     ),
                   ),
                 ),
@@ -325,6 +338,18 @@ class _PathScreenState extends State<PathScreen> {
                           if (!_open.remove(m.key)) _open.add(m.key);
                         }),
                         onLesson: _openLesson,
+                        onShare: m.lessons.isNotEmpty &&
+                                m.done == m.lessons.length &&
+                                _isId(m.key.split('/').last)
+                            ? () => shareProgress(
+                                  context,
+                                  kind: 'module',
+                                  refId: m.key.split('/').last,
+                                  title: m.name,
+                                  courseId: m.lessons.first.courseKey,
+                                  courseTitle: m.lessons.first.courseTitle,
+                                )
+                            : null,
                       );
                     },
                   ),
@@ -336,6 +361,9 @@ class _PathScreenState extends State<PathScreen> {
     );
   }
 }
+
+/// Real ids only: a missing course/module shows up as the text 'null'.
+bool _isId(String s) => s.length >= 32 && s != 'null';
 
 class _CourseInfo {
   _CourseInfo(this.key, this.title);
@@ -362,11 +390,15 @@ class _CourseTile extends StatelessWidget {
     required this.course,
     required this.selected,
     required this.onTap,
+    this.onShare,
   });
 
   final _CourseInfo course;
   final bool selected;
   final VoidCallback onTap;
+
+  /// Only set once the whole course is finished.
+  final VoidCallback? onShare;
 
   @override
   Widget build(BuildContext context) {
@@ -392,6 +424,24 @@ class _CourseTile extends StatelessWidget {
                       color: selected ? AppColors.accent : AppColors.textMuted,
                     ),
                     const Spacer(),
+                    if (onShare != null) ...[
+                      Tooltip(
+                        message: 'Share to Community',
+                        child: InkResponse(
+                          onTap: onShare,
+                          radius: 20,
+                          child: const Padding(
+                            padding: EdgeInsets.all(2),
+                            child: Icon(
+                              Icons.ios_share_rounded,
+                              size: 18,
+                              color: AppColors.accent,
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                    ],
                     Text(
                       '${(fraction * 100).round()}%',
                       style: TextStyle(
@@ -456,6 +506,7 @@ class _ModuleTile extends StatelessWidget {
     required this.open,
     required this.onToggle,
     required this.onLesson,
+    this.onShare,
   });
 
   final _ModuleInfo module;
@@ -463,6 +514,9 @@ class _ModuleTile extends StatelessWidget {
   final bool open;
   final VoidCallback onToggle;
   final void Function(_Lesson) onLesson;
+
+  /// Only set once every lesson in the module is done.
+  final VoidCallback? onShare;
 
   @override
   Widget build(BuildContext context) {
@@ -547,6 +601,20 @@ class _ModuleTile extends StatelessWidget {
                       ],
                     ),
                   ),
+                  if (onShare != null) ...[
+                    const SizedBox(width: 4),
+                    Tooltip(
+                      message: 'Share to Community',
+                      child: IconButton(
+                        onPressed: onShare,
+                        icon: const Icon(
+                          Icons.ios_share_rounded,
+                          size: 22,
+                          color: AppColors.accent,
+                        ),
+                      ),
+                    ),
+                  ],
                   const SizedBox(width: 8),
                   // The open / retract button.
                   Tooltip(

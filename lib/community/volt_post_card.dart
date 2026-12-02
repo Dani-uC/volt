@@ -4,9 +4,11 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/app_theme.dart';
+import 'community_constants.dart';
 import 'community_models.dart';
 import 'community_repository.dart';
 import 'community_widgets.dart';
+import 'shared_progress_card.dart';
 
 /// One post in the feed (and the header of a thread).
 ///
@@ -42,6 +44,20 @@ class VoltPostCard extends StatelessWidget {
     ));
     try {
       await CommunityRepository.setUpvote(post.id, on: !was);
+    } catch (e) {
+      onChanged(post); // roll back
+      if (context.mounted) showSnack(context, friendlyError(e));
+    }
+  }
+
+  Future<void> _toggleBookmark(BuildContext context) async {
+    final was = post.isBookmarked;
+    onChanged(post.copyWith(isBookmarked: !was));
+    try {
+      await CommunityRepository.setBookmark(post.id, on: !was);
+      if (context.mounted) {
+        showSnack(context, was ? 'Removed from saved.' : 'Saved to your bookmarks.');
+      }
     } catch (e) {
       onChanged(post); // roll back
       if (context.mounted) showSnack(context, friendlyError(e));
@@ -226,9 +242,20 @@ class VoltPostCard extends StatelessWidget {
                           style: theme.textTheme.bodyMedium,
                         ),
                       ],
+                      if (post.shared != null) ...[
+                        const SizedBox(height: 10),
+                        SharedProgressCard(
+                          kind: post.shared!.kind,
+                          title: post.shared!.title,
+                          subtitle: post.shared!.subtitle,
+                        ),
+                      ],
                       if (post.mediaUrls.isNotEmpty) ...[
                         const SizedBox(height: 10),
-                        PostImageGallery(urls: post.mediaUrls),
+                        PostImageGallery(
+                          urls: post.mediaUrls,
+                          crops: post.mediaCrops,
+                        ),
                       ],
                     ],
                   ),
@@ -253,6 +280,16 @@ class VoltPostCard extends StatelessWidget {
                       label: '${post.comments}',
                       tooltip: 'Replies',
                       onTap: onTap,
+                    ),
+                    const Spacer(),
+                    _ActionButton(
+                      icon: post.isBookmarked
+                          ? Icons.bookmark_rounded
+                          : Icons.bookmark_border_rounded,
+                      label: '',
+                      active: post.isBookmarked,
+                      tooltip: post.isBookmarked ? 'Remove from saved' : 'Save',
+                      onTap: () => _toggleBookmark(context),
                     ),
                   ],
                 ),
@@ -298,12 +335,14 @@ class _ActionButton extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               Icon(icon, size: 20, color: color),
-              const SizedBox(width: 6),
-              Text(label,
-                  style: TextStyle(
-                      color: color,
-                      fontWeight: FontWeight.w700,
-                      fontSize: 13)),
+              if (label.isNotEmpty) ...[
+                const SizedBox(width: 6),
+                Text(label,
+                    style: TextStyle(
+                        color: color,
+                        fontWeight: FontWeight.w700,
+                        fontSize: 13)),
+              ],
             ],
           ),
         ),
@@ -313,10 +352,12 @@ class _ActionButton extends StatelessWidget {
 }
 
 /// Cached image gallery. One image fills the card, several scroll sideways.
-/// Tap opens a full-screen zoomable viewer.
+/// Each window is [kPostImageAspect] (4:3) and shows the part the author chose
+/// ([crops]); tapping opens the FULL, uncropped picture in a zoomable viewer.
 class PostImageGallery extends StatelessWidget {
   final List<String> urls;
-  const PostImageGallery({super.key, required this.urls});
+  final List<PostCrop?> crops;
+  const PostImageGallery({super.key, required this.urls, this.crops = const []});
 
   void _open(BuildContext context, int index) {
     Navigator.of(context).push(
@@ -327,51 +368,96 @@ class PostImageGallery extends StatelessWidget {
     );
   }
 
-  Widget _image(BuildContext context, int i, {required double? width}) {
-    return GestureDetector(
-      onTap: () => _open(context, i),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(14),
-        child: CachedNetworkImage(
-          imageUrl: urls[i],
-          width: width,
-          height: 190,
-          fit: BoxFit.cover,
-          placeholder: (_, __) => Container(
-            width: width,
-            height: 190,
-            color: AppColors.surfaceHighest,
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, box) {
+        final single = urls.length == 1;
+        final tileW =
+            single ? box.maxWidth : math.min(box.maxWidth * 0.82, 280.0);
+        final tileH = tileW / kPostImageAspect;
+        Widget tile(int i) => GestureDetector(
+              onTap: () => _open(context, i),
+              child: _PostPicture(
+                url: urls[i],
+                crop: i < crops.length ? crops[i] : null,
+                width: tileW,
+              ),
+            );
+        if (single) {
+          return SizedBox(width: box.maxWidth, height: tileH, child: tile(0));
+        }
+        return SizedBox(
+          height: tileH,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: urls.length,
+            separatorBuilder: (_, __) => const SizedBox(width: 8),
+            itemBuilder: (context, i) => tile(i),
           ),
-          errorWidget: (_, __, ___) => Container(
-            width: width,
-            height: 190,
-            color: AppColors.surfaceHighest,
-            child: const Icon(Icons.broken_image_outlined,
-                color: AppColors.textMuted),
-          ),
-        ),
-      ),
+        );
+      },
     );
   }
+}
+
+/// One picture window. With a [crop] it shows just that part of the image,
+/// placed from the stored fractions (no need to load the image first).
+class _PostPicture extends StatelessWidget {
+  final String url;
+  final PostCrop? crop;
+  final double width;
+  const _PostPicture({required this.url, required this.crop, required this.width});
 
   @override
   Widget build(BuildContext context) {
-    if (urls.length == 1) {
-      return SizedBox(
-        width: double.infinity,
-        height: 190,
-        child: _image(context, 0, width: double.infinity),
+    final height = width / kPostImageAspect;
+    Widget grey() => Container(width: width, height: height, color: AppColors.surfaceHighest);
+    Widget broken() => Container(
+          width: width,
+          height: height,
+          color: AppColors.surfaceHighest,
+          child: const Icon(Icons.broken_image_outlined, color: AppColors.textMuted),
+        );
+    final c = crop;
+    final Widget image;
+    if (c == null) {
+      image = CachedNetworkImage(
+        imageUrl: url,
+        width: width,
+        height: height,
+        fit: BoxFit.cover,
+        placeholder: (_, __) => grey(),
+        errorWidget: (_, __, ___) => broken(),
+      );
+    } else {
+      // Scale the whole picture so the chosen part fills the window, then
+      // slide it into place; everything outside the window is clipped.
+      final fullW = width / c.w;
+      final fullH = fullW / c.ar;
+      image = SizedBox(
+        width: width,
+        height: height,
+        child: Stack(
+          clipBehavior: Clip.hardEdge,
+          children: [
+            Positioned(
+              left: -c.x * fullW,
+              top: -c.y * fullH,
+              width: fullW,
+              height: fullH,
+              child: CachedNetworkImage(
+                imageUrl: url,
+                fit: BoxFit.fill,
+                placeholder: (_, __) => grey(),
+                errorWidget: (_, __, ___) => broken(),
+              ),
+            ),
+          ],
+        ),
       );
     }
-    return SizedBox(
-      height: 190,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        itemCount: urls.length,
-        separatorBuilder: (_, __) => const SizedBox(width: 8),
-        itemBuilder: (context, i) => _image(context, i, width: 220),
-      ),
-    );
+    return ClipRRect(borderRadius: BorderRadius.circular(14), child: image);
   }
 }
 

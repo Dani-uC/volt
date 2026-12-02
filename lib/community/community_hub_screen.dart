@@ -69,7 +69,7 @@ class _CommunityHubScreenState extends State<CommunityHubScreen> {
   }
 }
 
-enum _FeedChip { myCourses, unanswered, topHelpful, spaces }
+enum _FeedChip { myCourses, unanswered, topHelpful, saved, spaces }
 
 class _FeedTab extends StatefulWidget {
   const _FeedTab();
@@ -86,12 +86,14 @@ class _FeedTabState extends State<_FeedTab> {
     _FeedChip.myCourses: 'My Courses',
     _FeedChip.unanswered: 'Unanswered',
     _FeedChip.topHelpful: 'Top Helpful',
+    _FeedChip.saved: 'Saved',
     _FeedChip.spaces: 'Spaces',
   };
 
   FeedSort get _sort => switch (_chip) {
         _FeedChip.unanswered => FeedSort.unanswered,
         _FeedChip.topHelpful => FeedSort.topHelpful,
+        _FeedChip.saved => FeedSort.saved,
         _ => FeedSort.myCourses,
       };
 
@@ -134,6 +136,8 @@ class _FeedTabState extends State<_FeedTab> {
                           'No unanswered questions. Nice work, everyone.',
                         _FeedChip.myCourses =>
                           'Nothing here yet. Ask a question or start a discussion in your course.',
+                        _FeedChip.saved =>
+                          'Nothing saved yet. Tap the bookmark on a post to keep it here.',
                         _ => 'No posts yet.',
                       },
                     ),

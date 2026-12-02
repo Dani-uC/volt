@@ -3,7 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// The app's sound effects (simulator + lesson/badge celebrations).
-enum Sfx { add, remove, load, save, error, blown, complete, badge }
+enum Sfx { add, remove, load, save, error, blown, complete, badge, correct, wrong }
 
 /// Plays short effects (assets/sounds/*.wav). Every failure is swallowed:
 /// a platform without audio support must never break the app.
@@ -59,6 +59,11 @@ class SoundService {
       final player = _players.putIfAbsent(sfx, () {
         final p = AudioPlayer();
         p.setReleaseMode(ReleaseMode.stop);
+        // Answer feedback must land the instant you tap Check: low-latency
+        // mode is made for very short effects like these.
+        if (sfx == Sfx.correct || sfx == Sfx.wrong) {
+          p.setPlayerMode(PlayerMode.lowLatency);
+        }
         return p;
       });
       await player.stop();

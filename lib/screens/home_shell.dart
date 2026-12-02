@@ -14,11 +14,14 @@ class HomeShell extends StatefulWidget {
 class _HomeShellState extends State<HomeShell> {
   int _index = 0;
 
-  static const _screens = [
-    PathScreen(),
-    LabScreen(),
-    CommunityHubScreen(),
-    ProfileScreen(),
+  // Not const: Profile is told when it is the visible tab, so it can refetch
+  // XP, streak and badges every time the learner opens it (the tabs stay
+  // alive in the IndexedStack, so they would otherwise keep their first load).
+  List<Widget> get _screens => [
+    const PathScreen(),
+    const LabScreen(),
+    const CommunityHubScreen(),
+    ProfileScreen(active: _index == 3),
   ];
 
   static const List<NavigationDestination> _destinations = [

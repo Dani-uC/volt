@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kDebugMode, debugPrint;
 import 'package:material_ui/material_ui.dart';
 import '../data/media_repository.dart';
 import '../data/volt_repository.dart';
@@ -51,7 +52,11 @@ String _shortDate(DateTime? d) {
 }
 
 class ProfileScreen extends StatefulWidget {
-  const ProfileScreen({super.key});
+  const ProfileScreen({super.key, this.active = false});
+
+  /// True while the Profile tab is the one on screen. Each time it turns true
+  /// the screen refetches, exactly like reopening the app would.
+  final bool active;
 
   @override
   State<ProfileScreen> createState() => _ProfileScreenState();
@@ -75,7 +80,17 @@ class _ProfileScreenState extends State<ProfileScreen> {
     super.dispose();
   }
 
+  @override
+  void didUpdateWidget(ProfileScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.active && !oldWidget.active) {
+      if (kDebugMode) debugPrint('[volt-refresh] Profile tab opened -> reloading');
+      _future = _load(); // build() follows, so no setState needed here
+    }
+  }
+
   void _onProgress() {
+    if (kDebugMode) debugPrint('[volt-refresh] lesson saved -> Profile reloading');
     if (mounted) setState(() => _future = _load());
   }
 

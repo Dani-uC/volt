@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/app_theme.dart';
@@ -194,29 +196,102 @@ class ChoiceTile extends StatelessWidget {
   }
 }
 
-/// Rounded dark card with the design's 1.5px border.
+/// Rounded dark card with the design's 1.5px border ([bordered] false drops it).
 class LessonCard extends StatelessWidget {
   const LessonCard({
     super.key,
     required this.child,
     this.padding = const EdgeInsets.all(14),
     this.borderColor = LessonColors.line,
+    this.bordered = true,
+    this.color = LessonColors.panel,
   });
 
   final Widget child;
   final EdgeInsets padding;
   final Color borderColor;
+  final bool bordered;
+  final Color color;
 
   @override
   Widget build(BuildContext context) => Container(
     padding: padding,
     decoration: BoxDecoration(
-      color: LessonColors.panel,
+      color: color,
       borderRadius: BorderRadius.circular(16),
-      border: Border.all(color: borderColor, width: 1.5),
+      border: bordered ? Border.all(color: borderColor, width: 1.5) : null,
     ),
     child: child,
   );
+}
+
+/// The lesson player's progress bar: slim, glossy and smoothly animated.
+/// [hot] swaps the teal for the amber of an on-fire answer streak.
+class LessonProgressBar extends StatelessWidget {
+  const LessonProgressBar({super.key, required this.fraction, this.hot = false});
+
+  final double fraction;
+  final bool hot;
+
+  static const double _h = 10;
+
+  @override
+  Widget build(BuildContext context) {
+    final base = hot ? LessonColors.streak : AppColors.accent;
+    final light = Color.lerp(base, Colors.white, 0.32)!;
+    return LayoutBuilder(
+      builder: (context, c) {
+        return TweenAnimationBuilder<double>(
+          tween: Tween<double>(end: fraction.clamp(0.0, 1.0)),
+          duration: const Duration(milliseconds: 550),
+          curve: Curves.easeOutCubic,
+          builder: (context, v, _) {
+            // Never narrower than the bar is tall, so the rounded end stays round.
+            final w = v <= 0 ? 0.0 : math.max(_h, c.maxWidth * v);
+            return Container(
+              height: _h,
+              width: double.infinity,
+              decoration: BoxDecoration(
+                color: LessonColors.deep,
+                borderRadius: BorderRadius.circular(_h / 2),
+              ),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Container(
+                  width: w,
+                  height: _h,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(_h / 2),
+                    gradient: LinearGradient(colors: [base, light]),
+                    boxShadow: [
+                      BoxShadow(
+                        color: base.withValues(alpha: 0.38),
+                        blurRadius: 9,
+                      ),
+                    ],
+                  ),
+                  // Soft highlight along the top edge of the fill.
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(5, 2, 5, 0),
+                    child: Align(
+                      alignment: Alignment.topCenter,
+                      child: Container(
+                        height: 2.5,
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.34),
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
 }
 
 /// Renders text with **bold** spans (white) inside secondary-coloured prose.

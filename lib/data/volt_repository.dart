@@ -573,6 +573,7 @@ class VoltRepository {
     final res =
         await supabase.rpc('complete_lesson', params: {'p_lesson_id': lessonId});
     progressRevision.value++;
+    if (kDebugMode) debugPrint('[volt-refresh] complete_lesson done -> progress #${progressRevision.value}');
     if (res is Map) return LessonReward.fromMap(Map<String, dynamic>.from(res));
     return null;
   }

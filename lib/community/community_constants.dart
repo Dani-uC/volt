@@ -16,3 +16,7 @@ const kTargetImageBytes = 400 * 1024; // < 400 KB after compression
 
 /// Signed URLs for credential documents live this long (seconds).
 const kSignedUrlSeconds = 120;
+
+/// Shape (width / height) of the picture window in a post card. The crop
+/// editor uses the same shape, so the frame you drag is exactly what the feed shows.
+const double kPostImageAspect = 4 / 3;

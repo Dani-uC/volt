@@ -124,6 +124,11 @@ class _PostListViewState extends State<PostListView> {
   void _replace(VoltPost updated) {
     final i = _posts.indexWhere((p) => p.id == updated.id);
     if (i < 0) return;
+    // Un-saving inside the Saved list takes the card out right away.
+    if (widget.sort == FeedSort.saved && !updated.isBookmarked) {
+      setState(() => _posts = _posts.where((p) => p.id != updated.id).toList());
+      return;
+    }
     setState(() => _posts = [..._posts]..[i] = updated);
   }
 

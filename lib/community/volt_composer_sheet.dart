@@ -8,6 +8,8 @@ import 'community_models.dart';
 import 'community_repository.dart';
 import 'community_widgets.dart';
 import 'image_tools.dart';
+import 'post_image_crop_screen.dart';
+import 'shared_progress_card.dart';
 
 /// Bottom sheet to write a post. Pre-fill [initialSpace] / [initialLessonId]
 /// to open it already tagged (used by "Ask in Community" on a lesson).
@@ -17,11 +19,15 @@ class VoltComposerSheet extends StatefulWidget {
   final int? initialLessonId;
   final PostType initialType;
 
+  /// Set to start a "share my progress" post (lesson, module or course).
+  final ShareDraft? share;
+
   const VoltComposerSheet({
     super.key,
     this.initialSpace,
     this.initialLessonId,
     this.initialType = PostType.question,
+    this.share,
   });
 
   static Future<bool> show(
@@ -29,6 +35,7 @@ class VoltComposerSheet extends StatefulWidget {
     CourseSpace? space,
     int? lessonId,
     PostType type = PostType.question,
+    ShareDraft? share,
   }) async {
     final created = await showModalBottomSheet<bool>(
       context: context,
@@ -42,6 +49,7 @@ class VoltComposerSheet extends StatefulWidget {
         initialSpace: space,
         initialLessonId: lessonId,
         initialType: type,
+        share: share,
       ),
     );
     return created == true;
@@ -59,11 +67,14 @@ class _VoltComposerSheetState extends State<VoltComposerSheet> {
   List<SpaceLesson> _lessons = [];
   CourseSpace? _space;
   int? _lessonId;
-  late PostType _type = widget.initialType == PostType.milestone
+  late PostType _type = widget.share != null
+      ? PostType.milestone
+      : widget.initialType == PostType.milestone
       ? PostType.discussion
       : widget.initialType;
   bool _anonymous = false;
   final List<Uint8List> _images = [];
+  final List<PostCrop?> _crops = []; // one per image; null = centre
   bool _loadingSpaces = true;
   bool _compressing = false;
   bool _posting = false;
@@ -72,6 +83,11 @@ class _VoltComposerSheetState extends State<VoltComposerSheet> {
   @override
   void initState() {
     super.initState();
+    final share = widget.share;
+    if (share != null) {
+      _title.text = share.suggestedTitle;
+      _body.text = share.suggestedBody;
+    }
     _loadSpaces();
   }
 
@@ -164,12 +180,26 @@ class _VoltComposerSheetState extends State<VoltComposerSheet> {
       if (!mounted) return;
       setState(() {
         _images.add(small);
+        _crops.add(null);
         _compressing = false;
       });
     } catch (e) {
       if (!mounted) return;
       setState(() => _compressing = false);
       showSnack(context, friendlyError(e));
+    }
+  }
+
+  /// Opens the crop editor for photo [i]. The photo itself is kept whole.
+  Future<void> _editCrop(int i) async {
+    final res = await Navigator.of(context).push<PostCrop>(
+      MaterialPageRoute<PostCrop>(
+        fullscreenDialog: true,
+        builder: (_) => PostImageCropScreen(bytes: _images[i], initial: _crops[i]),
+      ),
+    );
+    if (res != null && mounted && i < _crops.length) {
+      setState(() => _crops[i] = res);
     }
   }
 
@@ -204,9 +234,20 @@ class _VoltComposerSheetState extends State<VoltComposerSheet> {
         mediaUrls: urls,
         anonymous: _anonymous,
       );
+      // Crops and the shared lesson/module/course ride along as a second step.
+      final extrasOk = await CommunityRepository.savePostExtras(
+        result.postId,
+        crops: _crops,
+        share: widget.share,
+      );
       if (!mounted) return;
       // Posted, or accepted into the review queue: either way tell the author.
-      showSnack(context, result.message);
+      showSnack(
+        context,
+        extrasOk
+            ? result.message
+            : '${result.message} (The crop or shared card could not be attached.)',
+      );
       Navigator.of(context).pop(true);
     } catch (e) {
       if (mounted) {
@@ -248,7 +289,8 @@ class _VoltComposerSheetState extends State<VoltComposerSheet> {
             Row(
               children: [
                 Expanded(
-                  child: Text('New post',
+                  child: Text(
+                      widget.share != null ? 'Share your progress' : 'New post',
                       style: Theme.of(context).textTheme.titleLarge),
                 ),
                 IconButton(
@@ -277,6 +319,15 @@ class _VoltComposerSheetState extends State<VoltComposerSheet> {
                 onTap: _lessons.isEmpty ? null : _pickLesson,
               ),
               const SizedBox(height: 14),
+              if (widget.share != null) ...[
+                SharedProgressCard(
+                  kind: widget.share!.kind,
+                  title: widget.share!.title,
+                  subtitle: widget.share!.subtitle,
+                ),
+                const SizedBox(height: 14),
+              ],
+              if (widget.share == null)
               Wrap(
                 spacing: 8,
                 children: [
@@ -330,7 +381,12 @@ class _VoltComposerSheetState extends State<VoltComposerSheet> {
                         padding: const EdgeInsets.only(right: 8),
                         child: _Thumb(
                           bytes: _images[i],
-                          onRemove: () => setState(() => _images.removeAt(i)),
+                          cropped: _crops[i] != null,
+                          onCrop: () => _editCrop(i),
+                          onRemove: () => setState(() {
+                            _images.removeAt(i);
+                            _crops.removeAt(i);
+                          }),
                         ),
                       ),
                     if (_images.length < kMaxPostImages)
@@ -369,7 +425,7 @@ class _VoltComposerSheetState extends State<VoltComposerSheet> {
               ),
               const SizedBox(height: 4),
               Text(
-                'Images only (JPEG, PNG, WebP). They are compressed on your device.',
+                'Tap a photo to choose the part shown in the feed. Everyone can still open the full picture.',
                 style: Theme.of(context).textTheme.labelSmall,
               ),
               const SizedBox(height: 8),
@@ -413,16 +469,26 @@ class _VoltComposerSheetState extends State<VoltComposerSheet> {
 
 class _Thumb extends StatelessWidget {
   final Uint8List bytes;
+  final bool cropped;
+  final VoidCallback onCrop;
   final VoidCallback onRemove;
-  const _Thumb({required this.bytes, required this.onRemove});
+  const _Thumb({
+    required this.bytes,
+    required this.cropped,
+    required this.onCrop,
+    required this.onRemove,
+  });
 
   @override
   Widget build(BuildContext context) {
     return Stack(
       children: [
-        ClipRRect(
-          borderRadius: BorderRadius.circular(14),
-          child: Image.memory(bytes, width: 84, height: 84, fit: BoxFit.cover),
+        GestureDetector(
+          onTap: onCrop,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(14),
+            child: Image.memory(bytes, width: 84, height: 84, fit: BoxFit.cover),
+          ),
         ),
         Positioned(
           top: 2,
@@ -441,15 +507,35 @@ class _Thumb extends StatelessWidget {
           ),
         ),
         Positioned(
+          right: 4,
+          bottom: 4,
+          child: IgnorePointer(
+            child: Container(
+              padding: const EdgeInsets.all(4),
+              decoration: BoxDecoration(
+                color: cropped ? AppColors.accent : Colors.black54,
+                shape: BoxShape.circle,
+              ),
+              child: Icon(
+                Icons.crop_rounded,
+                size: 14,
+                color: cropped ? AppColors.background : Colors.white,
+              ),
+            ),
+          ),
+        ),
+        Positioned(
           left: 6,
           bottom: 4,
-          child: Text(
-            '${(bytes.length / 1024).round()} KB',
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 10,
-              fontWeight: FontWeight.w700,
-              shadows: [Shadow(blurRadius: 4)],
+          child: IgnorePointer(
+            child: Text(
+              '${(bytes.length / 1024).round()} KB',
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 10,
+                fontWeight: FontWeight.w700,
+                shadows: [Shadow(blurRadius: 4)],
+              ),
             ),
           ),
         ),

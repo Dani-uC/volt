@@ -7,6 +7,7 @@ import '../badges/badge_earned_screen.dart';
 import '../data/volt_repository.dart';
 import '../theme/app_theme.dart';
 import '../volt_badges.dart';
+import '../community/share_progress.dart';
 import '../voltSim/sound_service.dart';
 import '../voltSim/voltsim_screen.dart';
 import '../widget/confetti_burst.dart';
@@ -282,6 +283,63 @@ class _LessonCompleteScreenState extends State<LessonCompleteScreen>
                 ),
               ),
             ),
+            // Share this lesson with the community. A small pill in the corner,
+            // so it never competes with the main buttons for space.
+            if (!widget.preview &&
+                widget.saveError == null &&
+                widget.lesson.id != null)
+              Positioned(
+                top: 0,
+                right: 0,
+                child: SafeArea(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(0, 8, 14, 0),
+                    child: _reveal(
+                      0.55,
+                      0.72,
+                      Material(
+                        color: LessonColors.card,
+                        borderRadius: BorderRadius.circular(20),
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(20),
+                          onTap: () => shareProgress(
+                            context,
+                            kind: 'lesson',
+                            refId: '${widget.lesson.id}',
+                            title: widget.lesson.title,
+                            lessonId: widget.lesson.id,
+                          ),
+                          child: const Padding(
+                            padding: EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 8,
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.ios_share_rounded,
+                                  size: 16,
+                                  color: AppColors.accent,
+                                ),
+                                SizedBox(width: 6),
+                                Text(
+                                  'Share',
+                                  style: TextStyle(
+                                    color: AppColors.accent,
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             // Confetti pops out of the mascot when XP lands.
             if (celebrate)
               const Positioned.fill(
@@ -333,6 +391,8 @@ class _LessonCompleteScreenState extends State<LessonCompleteScreen>
     return SizedBox(
       width: double.infinity,
       child: LessonCard(
+        bordered: false,
+        color: LessonColors.card,
         padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 8),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -369,6 +429,8 @@ class _LessonCompleteScreenState extends State<LessonCompleteScreen>
         final base = p == null ? 0 : ((p.xp % 600) / 50).floor();
         final filled = base.clamp(0, segments - earned);
         return LessonCard(
+          bordered: false,
+          color: LessonColors.card,
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
           child: Column(
             children: [
