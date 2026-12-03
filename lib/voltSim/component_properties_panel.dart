@@ -25,6 +25,7 @@ class ComponentPropertiesPanel extends StatefulWidget {
     this.onDial,
     this.onToggleDetails,
     this.detailsShown = false,
+    this.onSlide,
   }) : assert(
          (component == null) != (wire == null),
          'Provide either a component or a wire.',
@@ -42,6 +43,10 @@ class ComponentPropertiesPanel extends StatefulWidget {
   /// canvas beside the part.
   final VoidCallback? onToggleDetails;
   final bool detailsShown;
+
+  /// Called with the vertical drag delta while the user drags the handle, so
+  /// the host can slide the panel down to reveal the canvas.
+  final ValueChanged<double>? onSlide;
 
   /// Close the panel and adjust [key] with the on-canvas dial instead.
   /// [unit] is the parameter's display unit ('' if none).
@@ -436,6 +441,29 @@ class _ComponentPropertiesPanelState extends State<ComponentPropertiesPanel> {
     );
   }
 
+  Widget _buildHandle() {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onVerticalDragUpdate: widget.onSlide == null
+          ? null
+          : (d) => widget.onSlide!(d.delta.dy),
+      child: SizedBox(
+        height: 30,
+        width: double.infinity,
+        child: Center(
+          child: Container(
+            width: 44,
+            height: 5,
+            decoration: BoxDecoration(
+              color: ComponentPropertiesPanel._border,
+              borderRadius: BorderRadius.circular(3),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildWirePanel() {
     final wire = widget.wire!;
 
@@ -450,22 +478,17 @@ class _ComponentPropertiesPanelState extends State<ComponentPropertiesPanel> {
         child: SafeArea(
           top: false,
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
-            child: Column(
+            padding: const EdgeInsets.fromLTRB(20, 6, 20, 20),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.sizeOf(context).height * 0.7,
+              ),
+              child: SingleChildScrollView(
+              child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Center(
-                  child: Container(
-                    width: 36,
-                    height: 4,
-                    margin: const EdgeInsets.only(bottom: 14),
-                    decoration: BoxDecoration(
-                      color: ComponentPropertiesPanel._border,
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
-                ),
+                _buildHandle(),
 
                 Row(
                   children: [
@@ -534,6 +557,8 @@ class _ComponentPropertiesPanelState extends State<ComponentPropertiesPanel> {
                 ),
               ],
             ),
+            ),
+            ),
           ),
         ),
       ),
@@ -559,23 +584,17 @@ class _ComponentPropertiesPanelState extends State<ComponentPropertiesPanel> {
         child: SafeArea(
           top: false,
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
-            child: Column(
+            padding: const EdgeInsets.fromLTRB(20, 6, 20, 20),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.sizeOf(context).height * 0.7,
+              ),
+              child: SingleChildScrollView(
+              child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                // Drag handle
-                Center(
-                  child: Container(
-                    width: 36,
-                    height: 4,
-                    margin: const EdgeInsets.only(bottom: 14),
-                    decoration: BoxDecoration(
-                      color: ComponentPropertiesPanel._border,
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
-                ),
+                _buildHandle(),
 
                 // Header
                 Row(
@@ -773,6 +792,8 @@ class _ComponentPropertiesPanelState extends State<ComponentPropertiesPanel> {
                   ],
                 ],
               ],
+            ),
+            ),
             ),
           ),
         ),

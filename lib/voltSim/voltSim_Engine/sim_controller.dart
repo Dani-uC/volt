@@ -95,8 +95,9 @@ class SimController extends SimView {
   ];
 
   double timeScale = 1.0;
-  bool autoTimeStep = true;
-  double manualTimeStep = 1e-5;
+  // Fixed 200 us by default; automatic stepping is opt-in.
+  bool autoTimeStep = false;
+  double manualTimeStep = 2e-4;
   double _loadedDt = 0.0;
 
   /// Integration step actually in force for the next load.

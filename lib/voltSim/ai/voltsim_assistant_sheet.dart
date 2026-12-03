@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'dart:ui' show FontFeature;
 import 'dart:math' as math;
 import 'dart:typed_data';
 
@@ -136,7 +138,11 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
   final stt.SpeechToText _speech = stt.SpeechToText();
   bool _speechReady = false;
   bool _listening = false;
-  String _textBeforeMic = '';
+  String _textBeforeMic = ''; // text before the current recognition segment
+  String _textAtMicStart = ''; // text before the whole recording (for cancel)
+  bool _micWanted = false; // true until the user taps stop / cancel / send
+  DateTime? _micStartedAt;
+  Timer? _micTicker;
 
   // Rolling microphone levels (0..1, newest last) drawn as the waveform.
   static const int _waveBars = 64;
@@ -264,6 +270,7 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
 
   @override
   void dispose() {
+    _micTicker?.cancel();
     _speech.cancel();
     _controller.dispose();
     _scroll.dispose();
@@ -358,12 +365,22 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
         _speechReady = await _speech.initialize(
           onStatus: (status) {
             if (!mounted) return;
-            if (status == 'done' || status == 'notListening') _setListening(false);
+            if (status == 'done' || status == 'notListening') _segmentEnded();
           },
           onError: (e) {
             if (!mounted) return;
-            _setListening(false);
-            final perm = e.errorMsg.contains('permission');
+            final msg = e.errorMsg;
+            // Silence or "no match" just ends a segment: keep recording like
+            // a voice memo until the user taps stop.
+            if (_micWanted &&
+                (msg.contains('no_match') ||
+                    msg.contains('speech_timeout') ||
+                    msg.contains('busy'))) {
+              _segmentEnded();
+              return;
+            }
+            _endRecording();
+            final perm = msg.contains('permission');
             _showSnack(
               perm
                   ? 'Allow microphone access to talk to the assistant.'
@@ -391,8 +408,19 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
     for (var i = 0; i < _waves.length; i++) {
       _waves[i] = 0;
     }
-    _textBeforeMic = _controller.text.trimRight();
+    _textAtMicStart = _controller.text.trimRight();
+    _textBeforeMic = _textAtMicStart;
+    _micWanted = true;
+    _micStartedAt = DateTime.now();
+    _micTicker?.cancel();
+    _micTicker = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted && _listening) setState(() {});
+    });
     _setListening(true);
+    await _beginSegment();
+  }
+
+  Future<void> _beginSegment() async {
     await _speech.listen(
       onResult: (r) {
         // A late result must not refill the box after the message was sent.
@@ -408,14 +436,50 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
         );
       },
       onSoundLevelChange: _onLevel,
-      listenFor: const Duration(seconds: 90),
-      pauseFor: const Duration(seconds: 5),
+      listenFor: const Duration(seconds: 120),
+      pauseFor: const Duration(seconds: 6),
       listenOptions: stt.SpeechListenOptions(
         partialResults: true,
-        cancelOnError: true,
+        cancelOnError: false,
         listenMode: stt.ListenMode.dictation,
       ),
     );
+  }
+
+  /// The recogniser stopped by itself (a pause, or its time limit). While the
+  /// user has not tapped stop, quietly start the next segment so recording
+  /// continues, appending to what has been heard so far.
+  void _segmentEnded() {
+    if (!_micWanted || !_listening) {
+      _endRecording();
+      return;
+    }
+    final since = _micStartedAt;
+    if (since != null &&
+        DateTime.now().difference(since) > const Duration(minutes: 10)) {
+      _endRecording();
+      return;
+    }
+    _textBeforeMic = _controller.text.trimRight();
+    Future<void>.delayed(const Duration(milliseconds: 250), () {
+      if (mounted && _micWanted && _listening && !_speech.isListening) {
+        _beginSegment();
+      }
+    });
+  }
+
+  void _endRecording() {
+    _micWanted = false;
+    _micTicker?.cancel();
+    _micTicker = null;
+    _setListening(false);
+  }
+
+  String get _micClock {
+    final since = _micStartedAt;
+    if (since == null) return '0:00';
+    final secs = DateTime.now().difference(since).inSeconds;
+    return '${secs ~/ 60}:${(secs % 60).toString().padLeft(2, '0')}';
   }
 
   void _onLevel(double level) {
@@ -434,19 +498,21 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
 
   /// Stop and keep what was heard (it stays in the box to edit or send).
   Future<void> _stopMic() async {
+    _micWanted = false;
     await _speech.stop();
-    if (mounted) _setListening(false);
+    if (mounted) _endRecording();
   }
 
   /// Stop and throw away what was heard this time.
   Future<void> _cancelMic() async {
+    _micWanted = false;
     await _speech.cancel();
     if (!mounted) return;
     _controller.value = TextEditingValue(
-      text: _textBeforeMic,
-      selection: TextSelection.collapsed(offset: _textBeforeMic.length),
+      text: _textAtMicStart,
+      selection: TextSelection.collapsed(offset: _textAtMicStart.length),
     );
-    _setListening(false);
+    _endRecording();
   }
 
   void _setListening(bool on) {
@@ -1235,10 +1301,19 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
                   child: CustomPaint(painter: _WavePainter(_waves)),
                 ),
               ),
-              const SizedBox(width: 12),
+              const SizedBox(width: 10),
+              Text(
+                _micClock,
+                style: const TextStyle(
+                  color: Color(0xFF9AA3B2),
+                  fontSize: 13,
+                  fontFeatures: [FontFeature.tabularFigures()],
+                ),
+              ),
+              const SizedBox(width: 10),
               _roundButton(
-                icon: Icons.stop_rounded,
-                tooltip: 'Stop',
+                icon: Icons.check_rounded,
+                tooltip: 'Done',
                 onPressed: _stopMic,
               ),
               const SizedBox(width: 8),

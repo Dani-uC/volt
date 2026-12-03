@@ -20,7 +20,6 @@ import 'sim_view.dart';
 import 'ai/ai_circuit_builder.dart';
 import 'ai/ai_context.dart';
 import 'ai/voltsim_assistant_sheet.dart';
-import '../widget/volt_mascot.dart';
 import '../digitalSim/digital_palette.dart' show kDigitalCategories;
 import '../digitalSim/digital_sim_controller.dart';
 import '../digitalSim/logic_analyzer_panel.dart';
@@ -512,11 +511,10 @@ class _VoltSimScreenState extends State<VoltSimScreen> {
                         child: const SizedBox(
                           width: 48,
                           height: 48,
-                          child: Center(
-                            child: VoltMascot(
-                              size: 40,
-                              emotion: VoltEmotion.engineering,
-                            ),
+                          child: Icon(
+                            Icons.auto_awesome,
+                            color: Color(0xFF06281A),
+                            size: 24,
                           ),
                         ),
                       ),

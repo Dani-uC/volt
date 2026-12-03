@@ -316,6 +316,15 @@ class CircuitCanvasState extends State<CircuitCanvas> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) fitToContent();
       });
+    } else {
+      // Open on the middle of the canvas (where new parts are dropped), not
+      // the top-left corner.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        centerOnGrid(
+          Offset(CircuitBoard.gridExtent / 2, CircuitBoard.gridExtent / 2),
+        );
+      });
     }
   }
 
@@ -853,8 +862,11 @@ class CircuitCanvasState extends State<CircuitCanvas> {
           right: 0,
           bottom: panelComponent != null || panelWire != null ? 0 : -260,
           child: panelComponent != null
-              ? ComponentPropertiesPanel(
+              ? _SlideHost(
+                  key: ValueKey('slide-${panelComponent.id}'),
+                  builder: (onSlide) => ComponentPropertiesPanel(
                   key: ValueKey(panelComponent.id),
+                  onSlide: onSlide,
                   board: widget.board,
                   component: panelComponent,
                   sim: widget.sim,
@@ -869,10 +881,14 @@ class CircuitCanvasState extends State<CircuitCanvas> {
                           if (!_detailCards.remove(id)) _detailCards.add(id);
                         })
                       : null,
+                  ),
                 )
               : panelWire != null
-              ? ComponentPropertiesPanel(
+              ? _SlideHost(
+                  key: ValueKey('slide-${panelWire.id}'),
+                  builder: (onSlide) => ComponentPropertiesPanel(
                   key: ValueKey(panelWire.id),
+                  onSlide: onSlide,
                   board: widget.board,
                   wire: panelWire,
                   sim: widget.sim,
@@ -884,6 +900,7 @@ class CircuitCanvasState extends State<CircuitCanvas> {
                   },
                   onDelete: _deleteSelectedWire,
                   onRotate: _rotateSelectedComponent,
+                  ),
                 )
               : const SizedBox.shrink(),
         ),
@@ -2150,6 +2167,37 @@ class _TransistorCard extends StatelessWidget {
           );
         },
       ),
+    );
+  }
+}
+
+
+/// Lets the bottom properties panel be pulled down by its handle so the
+/// canvas behind it can be seen. Keeps the handle on screen.
+class _SlideHost extends StatefulWidget {
+  const _SlideHost({super.key, required this.builder});
+  final Widget Function(ValueChanged<double> onSlide) builder;
+
+  @override
+  State<_SlideHost> createState() => _SlideHostState();
+}
+
+class _SlideHostState extends State<_SlideHost> {
+  final GlobalKey _panelKey = GlobalKey();
+  double _dy = 0;
+
+  void _slide(double delta) {
+    final h = _panelKey.currentContext?.size?.height ?? 200.0;
+    final maxDy = (h - 44.0).clamp(0.0, double.infinity);
+    final next = (_dy + delta).clamp(0.0, maxDy).toDouble();
+    if (next != _dy) setState(() => _dy = next);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Transform.translate(
+      offset: Offset(0, _dy),
+      child: KeyedSubtree(key: _panelKey, child: widget.builder(_slide)),
     );
   }
 }
