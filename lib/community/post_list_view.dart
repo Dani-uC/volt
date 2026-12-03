@@ -23,7 +23,7 @@ class PostListView extends StatefulWidget {
     this.courseId,
     this.lessonId,
     this.reloadToken = 0,
-    this.padding = const EdgeInsets.fromLTRB(16, 8, 16, 96),
+    this.padding = const EdgeInsets.fromLTRB(0, 8, 0, 96),
     this.emptyMessage = 'No posts yet. Be the first to start a discussion.',
   });
 
@@ -156,7 +156,7 @@ class _PostListViewState extends State<PostListView> {
       child: _posts.isEmpty
           ? ListView(
               physics: const AlwaysScrollableScrollPhysics(),
-              padding: widget.padding,
+              padding: widget.padding.copyWith(left: 24, right: 24),
               children: [
                 const SizedBox(height: 60),
                 const Icon(Icons.forum_outlined,
@@ -174,7 +174,7 @@ class _PostListViewState extends State<PostListView> {
               physics: const AlwaysScrollableScrollPhysics(),
               padding: widget.padding,
               itemCount: _posts.length + (_hasMore ? 1 : 0),
-              separatorBuilder: (_, __) => const SizedBox(height: 12),
+              separatorBuilder: (_, __) => const SizedBox(height: 8),
               itemBuilder: (context, i) {
                 if (i >= _posts.length) {
                   return const Padding(
