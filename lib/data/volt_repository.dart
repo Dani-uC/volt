@@ -67,9 +67,9 @@ class Profile {
 
   factory Profile.fromMap(Map<String, dynamic> m) => Profile(
         id: m['id'] as String,
-        displayName: (m['display_name'] as String?) ??
-            (m['username'] as String?) ??
-            'Learner',
+        displayName: _nonEmpty(m['display_name']) ??
+            _nonEmpty(m['username']) ??
+            VoltRepository.fallbackName(),
         username: (m['username'] as String?) ?? '',
         xp: (m['xp'] as num?)?.toInt() ?? 0,
         streak: _liveStreak(m),
@@ -302,6 +302,17 @@ class VoltRepository {
       ? DevSession.userId
       : supabase.auth.currentUser?.id;
 
+  /// Best name we can show without the profiles row: the name given at
+  /// sign-up (or by Google), else the part of the email before the @.
+  static String fallbackName() {
+    final u = supabase.auth.currentUser;
+    final meta = u?.userMetadata ?? const <String, dynamic>{};
+    return _nonEmpty(meta['full_name']) ??
+        _nonEmpty(meta['name']) ??
+        _nonEmpty(u?.email?.split('@').first) ??
+        'Learner';
+  }
+
   /// Bumped after something changes the learner's progress (a lesson was
   /// completed). The Learn and Profile tabs listen and reload, because the
   /// tabs stay alive in the bottom navigation.
@@ -324,7 +335,21 @@ class VoltRepository {
     if (uid == null) return null;
     final row =
         await supabase.from('profiles').select().eq('id', uid).maybeSingle();
-    return row == null ? null : Profile.fromMap(row);
+    if (row == null) {
+      // No profiles row (the sign-up trigger didn't run for this account).
+      // Still show the learner's own name; volt_profile_names_fix.sql
+      // creates the missing row.
+      if (kDebugMode) debugPrint('[volt-profile] no profiles row for $uid');
+      return Profile(
+        id: uid,
+        displayName: fallbackName(),
+        username: '',
+        xp: 0,
+        streak: 0,
+        level: 1,
+      );
+    }
+    return Profile.fromMap(row);
   }
 
   // ---- leaderboard -------------------------------------------------
@@ -554,6 +579,28 @@ class VoltRepository {
     await supabase.from('lessons').delete().eq('id', id);
   }
 
+  /// Records one assessment attempt (score is checked against the lesson's
+  /// pass mark on the server). A passed attempt is what lets
+  /// `complete_lesson` accept an assessment.
+  static Future<bool> recordAssessmentAttempt(
+    int lessonId, {
+    required int correct,
+    required int total,
+  }) async {
+    if (DevSession.active.value) return true;
+    final res = await supabase.rpc('record_assessment_attempt', params: {
+      'p_lesson_id': lessonId,
+      'p_correct': correct,
+      'p_total': total,
+    });
+    return res == true;
+  }
+
+  /// Lessons this app session saw `complete_lesson` succeed for, per user.
+  /// Merged into [fetchCompletedLessonIds] so the Learn screen shows a lesson
+  /// as done straight away, even if a read races the write.
+  static final Map<String, Set<int>> _justCompleted = {};
+
   static Future<Set<int>> fetchCompletedLessonIds() async {
     if (DevSession.active.value) return {1, 2, 3};
     final uid = currentUserId;
@@ -562,7 +609,10 @@ class VoltRepository {
         .from('lesson_progress')
         .select('lesson_id')
         .eq('user_id', uid);
-    return rows.map((r) => (r['lesson_id'] as num).toInt()).toSet();
+    return {
+      ...rows.map((r) => (r['lesson_id'] as num).toInt()),
+      ...?_justCompleted[uid],
+    };
   }
 
   /// Marks a lesson complete. The server awards the lesson's own XP (capped
@@ -572,6 +622,8 @@ class VoltRepository {
     if (DevSession.active.value) return null; // dev session: nothing is saved
     final res =
         await supabase.rpc('complete_lesson', params: {'p_lesson_id': lessonId});
+    final uid = currentUserId;
+    if (uid != null) (_justCompleted[uid] ??= <int>{}).add(lessonId);
     progressRevision.value++;
     if (kDebugMode) debugPrint('[volt-refresh] complete_lesson done -> progress #${progressRevision.value}');
     if (res is Map) return LessonReward.fromMap(Map<String, dynamic>.from(res));
@@ -683,4 +735,11 @@ class VoltRepository {
       'data': data,
     });
   }
+}
+
+/// The value as trimmed text, or null when it is missing or blank.
+String? _nonEmpty(Object? v) {
+  if (v is! String) return null;
+  final t = v.trim();
+  return t.isEmpty ? null : t;
 }

@@ -16,6 +16,7 @@ import '../theme/app_theme.dart';
 import '../voltSim/voltsim_screen.dart';
 import 'admin_lessons_screen.dart' show adminSegmented;
 import 'admin_widgets.dart';
+import 'circuit_task_editor.dart';
 import 'lesson_rich_field.dart';
 import 'image_crop_screen.dart';
 
@@ -60,6 +61,9 @@ class _StepEditorScreenState extends State<StepEditorScreen> {
     super.initState();
     if (_s.type == StepType.voltsim && _s.window == null) {
       _s.window = _presetWindow();
+    }
+    if (_s.type == StepType.circuitTask && _s.task == null) {
+      _s.task = LessonStep.blank(StepType.circuitTask).task;
     }
     _loadOpts();
   }
@@ -292,10 +296,9 @@ class _StepEditorScreenState extends State<StepEditorScreen> {
         const AdminLabel('Step title (shown in the editor only)'),
         AdminField(initial: s.title, onChanged: (v) => s.title = v),
         ..._typeFields(),
-        if (s.type != StepType.recap) ...[
-          _imageEditor(),
+        if (s.type != StepType.recap) _imageEditor(),
+        if (s.type != StepType.recap && s.type != StepType.circuitTask)
           _windowEditor(),
-        ],
         if (s.type.isQuestion) ...[
           const AdminLabel('Explanation (used by Check with AI)'),
           LessonRichField(
@@ -481,6 +484,21 @@ class _StepEditorScreenState extends State<StepEditorScreen> {
             placeholder: 'Choose the correct tile',
             items: {for (final t in s.tokens) t: t},
             onChanged: (v) => setState(() => s.answer = v),
+          ),
+        ];
+      case StepType.circuitTask:
+        return [
+          const AdminLabel('What should the learner build?'),
+          LessonRichField(
+            initial: s.prompt,
+            minLines: 2,
+            maxLines: 6,
+            onChanged: (v) => s.prompt = v,
+          ),
+          CircuitTaskEditor(
+            task: s.task ??= CircuitTaskSpec(),
+            lessonTitle: widget.lesson.title,
+            onChanged: () {},
           ),
         ];
       case StepType.recap:
@@ -926,6 +944,8 @@ class _StepEditorScreenState extends State<StepEditorScreen> {
       order: widget.lesson.order,
       xp: widget.lesson.xp,
       published: true,
+      assessment: widget.lesson.assessment,
+      passMark: widget.lesson.passMark,
       steps: [copy],
     );
     final outcomes = _s.type.isQuestion

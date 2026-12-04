@@ -52,14 +52,24 @@ class _PathData {
 }
 
 class PathScreen extends StatefulWidget {
-  const PathScreen({super.key});
+  const PathScreen({super.key, this.active = true});
+
+  /// True while Learn is the visible tab; it reloads each time it becomes
+  /// visible again.
+  final bool active;
 
   @override
   State<PathScreen> createState() => _PathScreenState();
 }
 
-class _PathScreenState extends State<PathScreen> {
+class _PathScreenState extends State<PathScreen> with WidgetsBindingObserver {
   late Future<_PathData> _future = _load();
+
+  /// Last loaded data, kept on screen while a reload runs in the background
+  /// (no spinner flash), and a counter so an older, slower load can never
+  /// overwrite a newer one.
+  _PathData? _data;
+  int _loadSeq = 0;
 
   /// Course shown below the course strip, and the modules folded open.
   String? _courseKey;
@@ -69,12 +79,25 @@ class _PathScreenState extends State<PathScreen> {
   void initState() {
     super.initState();
     VoltRepository.progressRevision.addListener(_onProgress);
+    WidgetsBinding.instance.addObserver(this);
   }
 
   @override
   void dispose() {
     VoltRepository.progressRevision.removeListener(_onProgress);
+    WidgetsBinding.instance.removeObserver(this);
     super.dispose();
+  }
+
+  @override
+  void didUpdateWidget(PathScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.active && !oldWidget.active) _refresh();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) _refresh();
   }
 
   void _onProgress() {
@@ -167,6 +190,10 @@ class _PathScreenState extends State<PathScreen> {
         ),
       );
       if (mounted) _refresh(); // progress / XP may have changed
+      // And once more a moment later, in case the save was still landing.
+      Future.delayed(const Duration(milliseconds: 1200), () {
+        if (mounted) _refresh();
+      });
     } catch (_) {
       messenger.showSnackBar(
         const SnackBar(content: Text("Couldn't open the lesson. Try again.")),
@@ -175,12 +202,23 @@ class _PathScreenState extends State<PathScreen> {
   }
 
   Future<void> _refresh() async {
+    final seq = ++_loadSeq;
     final f = _load();
-    setState(() => _future = f);
+    // First load (or after an error): show the loader / error via the
+    // FutureBuilder. Later loads swap the data in silently when they finish.
+    if (_data == null) setState(() => _future = f);
     try {
-      await f;
+      final d = await f;
+      if (!mounted || seq != _loadSeq) return;
+      setState(() {
+        _data = d;
+        _future = Future.value(d);
+      });
     } catch (_) {
-      // FutureBuilder shows the error state.
+      if (!mounted || seq != _loadSeq) return;
+      // Keep showing the last good data; only surface the error if there is
+      // nothing to show.
+      if (_data == null) setState(() => _future = f);
     }
   }
 
@@ -204,6 +242,7 @@ class _PathScreenState extends State<PathScreen> {
         if (snapshot.hasError) return ErrorView(onRetry: _refresh);
         if (!snapshot.hasData) return const LoadingView();
         final data = snapshot.data!;
+        _data = data;
 
         // Courses in display order.
         final courses = <_CourseInfo>[];
@@ -403,10 +442,8 @@ class _CourseTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final fraction = course.total == 0 ? 0.0 : course.done / course.total;
-    // Selected course: solid green (like the XP chip) with dark ink.
-    const ink = AppColors.background;
     return Material(
-      color: selected ? AppColors.accent : AppColors.surfaceElevated,
+      color: selected ? AppColors.accentTint : AppColors.surfaceElevated,
       borderRadius: BorderRadius.circular(20),
       child: InkWell(
         borderRadius: BorderRadius.circular(20),
@@ -423,7 +460,7 @@ class _CourseTile extends StatelessWidget {
                     Icon(
                       Icons.school_rounded,
                       size: 20,
-                      color: selected ? ink : AppColors.textMuted,
+                      color: selected ? AppColors.accent : AppColors.textMuted,
                     ),
                     const Spacer(),
                     if (onShare != null) ...[
@@ -432,12 +469,12 @@ class _CourseTile extends StatelessWidget {
                         child: InkResponse(
                           onTap: onShare,
                           radius: 20,
-                          child: Padding(
-                            padding: const EdgeInsets.all(2),
+                          child: const Padding(
+                            padding: EdgeInsets.all(2),
                             child: Icon(
                               Icons.ios_share_rounded,
                               size: 18,
-                              color: selected ? ink : AppColors.accent,
+                              color: AppColors.accent,
                             ),
                           ),
                         ),
@@ -447,7 +484,9 @@ class _CourseTile extends StatelessWidget {
                     Text(
                       '${(fraction * 100).round()}%',
                       style: TextStyle(
-                        color: selected ? ink : AppColors.textSecondary,
+                        color: selected
+                            ? AppColors.accent
+                            : AppColors.textSecondary,
                         fontWeight: FontWeight.w800,
                         fontSize: 12,
                       ),
@@ -460,11 +499,11 @@ class _CourseTile extends StatelessWidget {
                     course.name,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
+                    style: const TextStyle(
                       fontWeight: FontWeight.w800,
                       fontSize: 15,
                       height: 1.2,
-                      color: selected ? ink : AppColors.textPrimary,
+                      color: AppColors.textPrimary,
                     ),
                   ),
                 ),
@@ -475,20 +514,16 @@ class _CourseTile extends StatelessWidget {
                     value: fraction,
                     minHeight: 5,
                     backgroundColor: AppColors.background.withValues(
-                      alpha: selected ? 0.25 : 0.55,
+                      alpha: 0.55,
                     ),
-                    valueColor: AlwaysStoppedAnimation(
-                      selected ? ink : AppColors.accent,
-                    ),
+                    valueColor: const AlwaysStoppedAnimation(AppColors.accent),
                   ),
                 ),
                 const SizedBox(height: 5),
                 Text(
                   '${course.done} of ${course.total} lessons',
-                  style: TextStyle(
-                    color: selected
-                        ? ink.withValues(alpha: 0.72)
-                        : AppColors.textMuted,
+                  style: const TextStyle(
+                    color: AppColors.textMuted,
                     fontSize: 11,
                   ),
                 ),
@@ -692,17 +727,21 @@ class _LessonTile extends StatelessWidget {
 
     return VoltItemCard(
       leading: VoltDisc(
-        color: done || current ? AppColors.accent : AppColors.surfaceHighest,
+        color: done
+            ? AppColors.accent
+            : current
+            ? AppColors.accent.withValues(alpha: 0.22)
+            : AppColors.surfaceHighest,
         child: done
             ? const Icon(Icons.check_rounded, size: 20, color: AppColors.background)
             : locked
             ? const Icon(Icons.lock_rounded, size: 16, color: AppColors.textMuted)
             : Text(
                 '${lesson.number}',
-                style: TextStyle(
+                style: const TextStyle(
                   fontWeight: FontWeight.w800,
                   fontSize: 14,
-                  color: current ? AppColors.background : AppColors.accent,
+                  color: AppColors.accent,
                 ),
               ),
       ),

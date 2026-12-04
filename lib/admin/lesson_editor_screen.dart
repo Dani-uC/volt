@@ -507,6 +507,12 @@ class _LessonEditorScreenState extends State<LessonEditorScreen> {
                       ),
                     ],
                   ),
+                  const SizedBox(height: 14),
+                  _AssessmentBox(
+                    key: ValueKey('assess-$_fieldsRev'),
+                    lesson: _lesson,
+                    onChanged: () => _touch(() {}),
+                  ),
                   const SizedBox(height: 22),
                   Text(
                     'STEPS · ${_lesson.steps.length}',
@@ -722,6 +728,84 @@ class _StepRow extends StatelessWidget {
   }
 }
 
+/// "Module assessment" switch and pass mark.
+class _AssessmentBox extends StatefulWidget {
+  const _AssessmentBox({
+    super.key,
+    required this.lesson,
+    required this.onChanged,
+  });
+
+  final Lesson lesson;
+  final VoidCallback onChanged;
+
+  @override
+  State<_AssessmentBox> createState() => _AssessmentBoxState();
+}
+
+class _AssessmentBoxState extends State<_AssessmentBox> {
+  @override
+  Widget build(BuildContext context) {
+    final l = widget.lesson;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 6, 8, 10),
+      decoration: BoxDecoration(
+        color: LessonColors.card,
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            value: l.assessment,
+            title: const Text(
+              'Module assessment',
+              style: TextStyle(fontWeight: FontWeight.w800),
+            ),
+            subtitle: const Text(
+              'Scored test: no hints or hearts. Learners must reach the pass '
+              'mark to complete it, otherwise they retry.',
+              style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
+            ),
+            onChanged: (v) {
+              setState(() => l.assessment = v);
+              widget.onChanged();
+            },
+          ),
+          if (l.assessment)
+            Row(
+              children: [
+                const Text('Pass mark'),
+                Expanded(
+                  child: Slider(
+                    value: l.passMark.toDouble(),
+                    min: 10,
+                    max: 100,
+                    divisions: 18,
+                    label: '${l.passMark}%',
+                    onChanged: (v) {
+                      setState(() => l.passMark = v.round());
+                      widget.onChanged();
+                    },
+                  ),
+                ),
+                SizedBox(
+                  width: 48,
+                  child: Text(
+                    '${l.passMark}%',
+                    textAlign: TextAlign.right,
+                    style: const TextStyle(fontWeight: FontWeight.w800),
+                  ),
+                ),
+              ],
+            ),
+        ],
+      ),
+    );
+  }
+}
+
 /// What each step type is for, shown in the "Add step" picker.
 const Map<StepType, (IconData, String)> _stepInfo = {
   StepType.intro: (Icons.notes_rounded, 'Explain an idea: text, picture, formatting'),
@@ -729,6 +813,7 @@ const Map<StepType, (IconData, String)> _stepInfo = {
   StepType.multiSelect: (Icons.check_box_outlined, 'Several correct answers'),
   StepType.fillBlank: (Icons.space_bar_rounded, 'Drag the right tile into a line of working'),
   StepType.voltsim: (Icons.electric_bolt_rounded, 'A live circuit the learner can change'),
+  StepType.circuitTask: (Icons.construction_rounded, 'Learner builds a circuit; it is checked automatically'),
   StepType.recap: (Icons.flag_outlined, 'Wrap up: what they can now do, up next'),
 };
 

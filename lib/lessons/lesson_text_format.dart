@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'demo_lesson.dart' show ohmsLawCircuit;
 import 'lesson_models.dart';
+import 'unit_format.dart';
 
 /// Volt's plain-text lesson format: much quicker to write than JSON (on a
 /// phone, in a notes app, or by asking an AI), and converted to the same
@@ -42,6 +43,15 @@ import 'lesson_models.dart';
 /// ## voltsim: Try it live
 /// Drag the resistor slider and watch the current.
 ///
+/// ## build: Light the LED
+/// Build a circuit that lights the LED without burning it out.
+/// need: DC voltage source        <- part type (or a label like R1)
+/// need: 2 x Resistor
+/// current: LED | 5m..20m         <- amps; "5m.." = at least, "..20m" = at most
+/// voltage: R1 | 1..3
+/// safe: yes                      <- nothing may burn out
+/// start: {…}                     <- optional starting circuit (JSON)
+///
 /// ## recap: Your toolkit so far
 /// subtitle: Three things you can now do
 /// formula: V = I × R
@@ -49,6 +59,9 @@ import 'lesson_models.dart';
 /// - Spot the trade-off | More resistance, less current.
 /// next: Voltage divider
 /// ```
+///
+/// A header line `assessment: 70` makes the lesson a module assessment with
+/// a 70% pass mark (`assessment: yes` = 70%).
 ///
 /// Any step may also have `image: https://…` and `caption: …`. A VoltSim
 /// step gets a ready-made Ohm's-law window; change it in the editor (the
@@ -86,6 +99,15 @@ tiles: 3, 27, 0.33
 answer: 3
 why: 9 divided by 3 is 3.
 
+## build: Light the LED
+Build a circuit that lights the LED without burning it out.
+need: DC voltage source
+need: Resistor
+need: LED
+current: LED | 5m..20m
+safe: yes
+why: A resistor in series limits the LED current.
+
 ## recap: Your toolkit so far
 subtitle: Things you can now do
 - Skill one | One line about it. | Try it
@@ -113,6 +135,10 @@ const Map<String, StepType> _typeWords = {
   'voltsim': StepType.voltsim,
   'sim': StepType.voltsim,
   'live': StepType.voltsim,
+  'build': StepType.circuitTask,
+  'task': StepType.circuitTask,
+  'circuit task': StepType.circuitTask,
+  'circuit_task': StepType.circuitTask,
   'recap': StepType.recap,
   'summary': StepType.recap,
 };
@@ -123,8 +149,38 @@ const Map<StepType, String> _typeOut = {
   StepType.multiSelect: 'multi',
   StepType.fillBlank: 'blank',
   StepType.voltsim: 'voltsim',
+  StepType.circuitTask: 'build',
   StepType.recap: 'recap',
 };
+
+/// "LED" (a part type) or "R1" (a label) → (target, byType).
+(String, bool) _taskTarget(String raw) {
+  final t = raw.trim();
+  final type = matchPartType(t);
+  return type != null ? (type, true) : (t, false);
+}
+
+/// "5m..20m" / "5m.." / "..20m" / "12m" (exactly ±5%).
+(double?, double?)? _taskRange(String raw) {
+  final r = raw.replaceAll(' ', '');
+  if (r.isEmpty) return (null, null);
+  final dots = r.indexOf('..');
+  if (dots < 0) {
+    final v = parseEng(r);
+    return v == null ? null : (v * 0.95, v * 1.05);
+  }
+  final a = r.substring(0, dots), b = r.substring(dots + 2);
+  final lo = a.isEmpty ? null : parseEng(a);
+  final hi = b.isEmpty ? null : parseEng(b);
+  if ((a.isNotEmpty && lo == null) || (b.isNotEmpty && hi == null)) return null;
+  return (lo, hi);
+}
+
+String _rangeOut(TaskCheck c) {
+  String f(double? v) =>
+      v == null ? '' : formatEng(v, '', trim: true).replaceAll(' ', '');
+  return '${f(c.min)}..${f(c.max)}';
+}
 
 final RegExp _keyLine = RegExp(r'^([a-zA-Z]+)\s*:\s?(.*)$');
 final RegExp _stepHead = RegExp(r'^##\s+([^:]+?)\s*(?::\s*(.*))?$');
@@ -174,6 +230,18 @@ bool looksLikeLessonText(String text) {
       case 'order':
         final n = int.tryParse(val);
         if (n != null) lesson.order = n;
+      case 'assessment' || 'test' || 'exam':
+        final v = val.toLowerCase().replaceAll('%', '').trim();
+        if (v == 'no' || v == 'false' || v == 'off') {
+          lesson.assessment = false;
+        } else {
+          lesson.assessment = true;
+          final n = int.tryParse(v);
+          if (n != null) lesson.passMark = n.clamp(1, 100).toInt();
+        }
+      case 'pass' || 'passmark':
+        final n = int.tryParse(val.replaceAll('%', '').trim());
+        if (n != null) lesson.passMark = n.clamp(1, 100).toInt();
       default:
         checks.add(LessonCheck(CheckLevel.warning,
             'Line ${i + 1}: ignored "$line" (before the first "## step").'));
@@ -198,7 +266,7 @@ bool looksLikeLessonText(String text) {
       checks.add(LessonCheck(
         CheckLevel.error,
         'Line $headLine: unknown step type "$word". Use intro, mcq, multi, '
-        'blank, voltsim or recap.',
+        'blank, voltsim, build or recap.',
       ));
       continue;
     }
@@ -247,6 +315,7 @@ LessonStep _parseStep(
   final correct = <int>[];
   final work = <String>[];
   final items = <RecapItem>[];
+  final task = CircuitTaskSpec();
 
   for (var k = 0; k < lines.length; k++) {
     final raw = lines[k];
@@ -310,6 +379,43 @@ LessonStep _parseStep(
         s.subtitle = val;
       case 'next' || 'upnext' when type == StepType.recap:
         s.upNext = val;
+      case 'need' || 'part' || 'uses' when type == StepType.circuitTask:
+        final m2 = RegExp(r'^(\d+)\s*[x×]?\s+(.+)$').firstMatch(val);
+        final count = m2 == null ? 1 : int.parse(m2.group(1)!);
+        final (target, byType) = _taskTarget(m2?.group(2) ?? val);
+        task.checks.add(TaskCheck(
+          kind: TaskCheckKind.part,
+          target: target,
+          byType: byType,
+          count: count,
+        ));
+      case 'current' || 'voltage' when type == StepType.circuitTask:
+        final parts = val.split('|');
+        final (target, byType) = _taskTarget(parts.first);
+        final range = _taskRange(parts.length > 1 ? parts[1] : '');
+        if (range == null) {
+          checks.add(LessonCheck(CheckLevel.error,
+              'Line $n: couldn\'t read the range. Write it like 5m..20m.'));
+        }
+        task.checks.add(TaskCheck(
+          kind: key == 'current' ? TaskCheckKind.current : TaskCheckKind.voltage,
+          target: target,
+          byType: byType,
+          min: range?.$1,
+          max: range?.$2,
+        ));
+      case 'safe' || 'noblown' when type == StepType.circuitTask:
+        final v = val.toLowerCase();
+        if (v != 'no' && v != 'false') {
+          task.checks.add(TaskCheck(kind: TaskCheckKind.noBlown));
+        }
+      case 'start' when type == StepType.circuitTask:
+        try {
+          task.start = Map<String, dynamic>.from(jsonDecode(val) as Map);
+        } catch (_) {
+          checks.add(LessonCheck(CheckLevel.error,
+              'Line $n: the starting circuit is not valid JSON.'));
+        }
       case 'window' when type == StepType.voltsim:
         try {
           final raw = jsonDecode(val);
@@ -368,6 +474,9 @@ LessonStep _parseStep(
           ReadoutSpec(kind: ReadoutKind.voltage, component: 'R1', label: 'V(R)'),
         ],
       );
+    case StepType.circuitTask:
+      s.prompt = text;
+      s.task = task;
     case StepType.recap:
       s.items = items;
       if (text.isNotEmpty && s.subtitle.isEmpty) s.subtitle = text;
@@ -382,6 +491,7 @@ String lessonToText(Lesson lesson) {
     ..writeln('# ${lesson.title}');
   if (lesson.path.isNotEmpty) b.writeln('path: ${lesson.path}');
   b.writeln('xp: ${lesson.xp}');
+  if (lesson.assessment) b.writeln('assessment: ${lesson.passMark}');
 
   for (final s in lesson.steps) {
     b
@@ -416,6 +526,25 @@ String lessonToText(Lesson lesson) {
       case StepType.voltsim:
         if (s.prompt.isNotEmpty) b.writeln(s.prompt);
         if (s.window != null) kv('window', jsonEncode(s.window!.toJson()));
+      case StepType.circuitTask:
+        if (s.prompt.isNotEmpty) b.writeln(s.prompt);
+        final t = s.task;
+        if (t != null) {
+          for (final c in t.checks) {
+            switch (c.kind) {
+              case TaskCheckKind.part:
+                kv('need', c.count > 1 ? '${c.count} x ${c.target}' : c.target);
+              case TaskCheckKind.current:
+                kv('current', '${c.target} | ${_rangeOut(c)}');
+              case TaskCheckKind.voltage:
+                kv('voltage', '${c.target} | ${_rangeOut(c)}');
+              case TaskCheckKind.noBlown:
+                kv('safe', 'yes');
+            }
+          }
+          final json = t.toJson();
+          if (json['start'] != null) kv('start', jsonEncode(json['start']));
+        }
       case StepType.recap:
         kv('subtitle', s.subtitle);
         for (final f in (s.formula ?? '').split('\n')) {

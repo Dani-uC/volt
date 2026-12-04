@@ -12,6 +12,10 @@
 /// recap. Any step may carry a `window` (the live VoltSim window).
 library;
 
+import 'circuit_task.dart';
+
+export 'circuit_task.dart';
+
 const int kLessonSchema = 1;
 
 enum StepType {
@@ -20,14 +24,19 @@ enum StepType {
   fillBlank('fill_blank', 'Fill in the blank'),
   multiSelect('multi_select', 'Multi-select'),
   voltsim('voltsim', 'VoltSim window'),
+  circuitTask('circuit_task', 'Build a circuit'),
   recap('recap', 'Recap');
 
   const StepType(this.key, this.label);
   final String key;
   final String label;
 
+  /// Scored steps (they count towards the lesson / assessment score).
   bool get isQuestion =>
-      this == multipleChoice || this == fillBlank || this == multiSelect;
+      this == multipleChoice ||
+      this == fillBlank ||
+      this == multiSelect ||
+      this == circuitTask;
 
   static StepType? fromKey(String? key) {
     for (final t in values) {
@@ -207,6 +216,7 @@ class LessonStep {
     this.upNext = '',
     this.image,
     this.imageCaption = '',
+    this.task,
   });
 
   StepType type;
@@ -250,6 +260,9 @@ class LessonStep {
   String? image;
   String imageCaption;
 
+  /// circuit_task: what to build and how it is checked.
+  CircuitTaskSpec? task;
+
   factory LessonStep.fromJson(Map<String, dynamic> m) {
     final type = StepType.fromKey(m['type'] as String?) ?? StepType.intro;
     final win = m['window'];
@@ -283,6 +296,9 @@ class LessonStep {
           ? null
           : m['image'] as String?,
       imageCaption: (m['imageCaption'] as String?) ?? '',
+      task: m['task'] is Map
+          ? CircuitTaskSpec.fromJson(Map<String, dynamic>.from(m['task'] as Map))
+          : null,
     );
   }
 
@@ -310,6 +326,7 @@ class LessonStep {
     if (upNext.isNotEmpty) 'upNext': upNext,
     if (image != null && image!.isNotEmpty) 'image': image,
     if (imageCaption.isNotEmpty) 'imageCaption': imageCaption,
+    if (type == StepType.circuitTask && task != null) 'task': task!.toJson(),
   };
 
   /// A blank step of [type] with sensible placeholder content.
@@ -345,6 +362,26 @@ class LessonStep {
         );
       case StepType.voltsim:
         return LessonStep(type: type, title: 'Try it live', prompt: 'Change a value and watch what happens.');
+      case StepType.circuitTask:
+        return LessonStep(
+          type: type,
+          title: 'Build it',
+          prompt: 'Build a circuit that lights the LED safely.',
+          task: CircuitTaskSpec(
+            checks: [
+              TaskCheck(kind: TaskCheckKind.part, target: 'DC voltage source'),
+              TaskCheck(kind: TaskCheckKind.part, target: 'Resistor'),
+              TaskCheck(kind: TaskCheckKind.part, target: 'LED'),
+              TaskCheck(
+                kind: TaskCheckKind.current,
+                target: 'LED',
+                min: 0.005,
+                max: 0.02,
+              ),
+              TaskCheck(kind: TaskCheckKind.noBlown),
+            ],
+          ),
+        );
       case StepType.recap:
         return LessonStep(
           type: type,
@@ -364,6 +401,8 @@ class Lesson {
     this.order = 1,
     this.xp = 10,
     this.published = false,
+    this.assessment = false,
+    this.passMark = 70,
     List<LessonStep>? steps,
   }) : steps = steps ?? [];
 
@@ -375,6 +414,13 @@ class Lesson {
   int xp;
   bool published;
   List<LessonStep> steps;
+
+  /// A module assessment: scored, needs [passMark]% of the scored steps
+  /// right to count as complete; otherwise the learner retries.
+  bool assessment;
+
+  /// Percent (1-100) needed to pass when [assessment] is on.
+  int passMark;
 
   /// Where the lesson lives. These are database columns, not part of the
   /// content JSON. A lesson cannot be saved without a course and a module.
@@ -394,7 +440,11 @@ class Lesson {
   int get minutes {
     var seconds = 0;
     for (final s in steps) {
-      seconds += s.type.isQuestion ? 40 : 25;
+      seconds += s.type == StepType.circuitTask
+          ? 150
+          : s.type.isQuestion
+          ? 40
+          : 25;
     }
     return (seconds / 60).ceil().clamp(1, 60);
   }
@@ -416,6 +466,8 @@ class Lesson {
     'path': path,
     'order': order,
     'xp': xp,
+    if (assessment) 'assessment': true,
+    if (assessment) 'passMark': passMark,
     'steps': [for (final s in steps) s.toJson()],
   };
 
@@ -432,6 +484,8 @@ class Lesson {
       order: (m['order'] as num?)?.toInt() ?? 1,
       xp: (m['xp'] as num?)?.toInt() ?? 10,
       published: published,
+      assessment: m['assessment'] == true,
+      passMark: ((m['passMark'] as num?)?.toInt() ?? 70).clamp(1, 100),
       steps: [
         for (final s in (m['steps'] as List? ?? const []))
           LessonStep.fromJson(Map<String, dynamic>.from(s as Map)),
@@ -465,6 +519,12 @@ List<LessonCheck> validateLesson(Lesson lesson) {
     out.add(
       const LessonCheck(CheckLevel.error, 'XP must be between 0 and 100.'),
     );
+  }
+  if (lesson.assessment && lesson.questionCount == 0) {
+    out.add(const LessonCheck(
+      CheckLevel.error,
+      'An assessment needs at least one question or build task.',
+    ));
   }
   if (lesson.steps.isEmpty) {
     out.add(const LessonCheck(CheckLevel.error, 'The lesson has no steps.'));
@@ -523,6 +583,32 @@ List<LessonCheck> validateLesson(Lesson lesson) {
         if (s.body.isEmpty) warn('the intro has no text.');
       case StepType.voltsim:
         if (s.window == null) err('a VoltSim step needs a window.');
+      case StepType.circuitTask:
+        final t = s.task;
+        if (s.prompt.trim().isEmpty) err('say what the learner should build.');
+        if (t == null || t.checks.isEmpty) {
+          err('a build task needs at least one check.');
+        } else {
+          for (final c in t.checks) {
+            if (c.kind == TaskCheckKind.noBlown) continue;
+            if (c.target.trim().isEmpty) {
+              err('a check has no part.');
+            } else if (c.byType && matchPartType(c.target) == null) {
+              err('"${c.target}" is not a VoltSim part type.');
+            }
+            if (c.isMeasurement) {
+              if (c.min == null && c.max == null) {
+                warn('"${c.describe()}" has no range, so any reading passes.');
+              }
+              if (c.min != null && c.max != null && c.max! < c.min!) {
+                err('"${c.describe()}" has max below min.');
+              }
+            }
+          }
+          if (!t.checks.any((c) => c.isMeasurement)) {
+            warn('no current/voltage check: only the parts are counted.');
+          }
+        }
       case StepType.recap:
         if (s.items.isEmpty) warn('the recap lists nothing.');
     }

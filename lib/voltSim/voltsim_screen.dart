@@ -45,6 +45,7 @@ class VoltSimScreen extends StatefulWidget {
     this.lessonTitle,
     this.lessonHint,
     this.onSaveToLesson,
+    this.saveToLessonLabel = 'Save to lesson',
     this.autoRun = false,
   });
 
@@ -60,6 +61,9 @@ class VoltSimScreen extends StatefulWidget {
   /// Author mode (admin): shows a "Save to lesson" button. It is called with
   /// the current circuit as JSON.
   final void Function(Map<String, dynamic> circuit)? onSaveToLesson;
+
+  /// Text on the [onSaveToLesson] button ("Submit circuit" for learners).
+  final String saveToLessonLabel;
 
   /// Start the simulation as soon as the circuit has loaded.
   final bool autoRun;
@@ -502,7 +506,7 @@ class _VoltSimScreenState extends State<VoltSimScreen> {
                         Navigator.of(context).maybePop();
                       },
                       icon: const Icon(Icons.check_rounded, size: 18),
-                      label: const Text('Save to lesson'),
+                      label: Text(widget.saveToLessonLabel),
                     ),
                   ),
 

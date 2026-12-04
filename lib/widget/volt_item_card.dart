@@ -70,15 +70,8 @@ class VoltItemCard extends StatelessWidget {
         button: onTap != null,
         label: semanticLabel ?? (subtitle == null ? title : '$title, $subtitle'),
         child: Material(
-          // "Next up" cards get a solid green outline rather than a faded
-          // green fill, so the text and Volt stay easy to read.
-          color: AppColors.surface,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
-            side: highlighted
-                ? const BorderSide(color: AppColors.accent, width: 2)
-                : BorderSide.none,
-          ),
+          color: highlighted ? AppColors.accentTint : AppColors.surface,
+          borderRadius: BorderRadius.circular(16),
           child: InkWell(
             borderRadius: BorderRadius.circular(16),
             onTap: onTap,

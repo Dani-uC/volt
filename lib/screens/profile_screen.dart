@@ -94,17 +94,42 @@ class _ProfileScreenState extends State<ProfileScreen> {
     if (mounted) setState(() => _future = _load());
   }
 
+  /// One failing piece (badges, circuits, ...) used to fail the whole
+  /// profile, which showed "Learner" instead of the name. Now each piece
+  /// falls back on its own and logs why in debug builds.
+  Future<T> _safe<T>(Future<T> f, T fallback, String what) =>
+      f.catchError((Object e) {
+        if (kDebugMode) debugPrint('[volt-profile] $what failed: $e');
+        return fallback;
+      });
+
   Future<_ProfileData> _load() async {
     final (profile, badges, circuits, doneIds, completed, access) = await (
-      VoltRepository.fetchOwnProfile(),
-      VoltRepository.fetchBadges(),
-      VoltRepository.fetchCircuitCount(),
-      VoltRepository.fetchCompletedLessonIds(),
-      // The lesson list is a nicety: if it fails, the rest still loads.
-      VoltRepository.fetchCompletedLessons().catchError(
-        (_) => <CompletedLesson>[],
+      // The name must always show: if the row can't be read, use the
+      // sign-up name / email from the session.
+      _safe<Profile?>(
+        VoltRepository.fetchOwnProfile(),
+        VoltRepository.currentUserId == null
+            ? null
+            : Profile(
+                id: VoltRepository.currentUserId!,
+                displayName: VoltRepository.fallbackName(),
+                username: '',
+                xp: 0,
+                streak: 0,
+                level: 1,
+              ),
+        'profile',
       ),
-      Access.fetch(),
+      _safe(VoltRepository.fetchBadges(), <BadgeItem>[], 'badges'),
+      _safe(VoltRepository.fetchCircuitCount(), 0, 'circuit count'),
+      _safe(VoltRepository.fetchCompletedLessonIds(), <int>{}, 'lesson ids'),
+      _safe(
+        VoltRepository.fetchCompletedLessons(),
+        <CompletedLesson>[],
+        'completed lessons',
+      ),
+      _safe(Access.fetch(), const Access(), 'access'),
     ).wait;
     return _ProfileData(
       profile,
@@ -396,7 +421,7 @@ class _ProfileCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = profile;
-    final name = p?.displayName ?? 'Learner';
+    final name = p?.displayName ?? VoltRepository.fallbackName();
     String stat(String? v) => loading ? '–' : (v ?? '0');
 
     // No card: avatar and name sit straight on the screen background.

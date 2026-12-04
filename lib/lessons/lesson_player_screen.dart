@@ -69,6 +69,13 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
   final Set<int> _multi = {};
   String? _placed;
 
+  // Build-a-circuit steps: the checked result of the learner's last
+  // submitted circuit, and whether it is being checked right now.
+  CircuitTaskResult? _taskResult;
+  bool _grading = false;
+
+  bool get _assessment => widget.lesson.assessment;
+
   LessonStep get _step => widget.lesson.steps[_idx];
   int get _total => widget.lesson.steps.length;
 
@@ -89,6 +96,8 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
     _choice = null;
     _multi.clear();
     _placed = null;
+    _taskResult = null;
+    _grading = false;
     _phase = _Phase.answering;
   }
 
@@ -119,6 +128,11 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
           _placed = correct
               ? s.answer
               : s.tokens.firstWhere((t) => t != s.answer, orElse: () => '');
+        case StepType.circuitTask:
+          _taskResult = CircuitTaskResult.fake(
+            s.task ?? CircuitTaskSpec(),
+            pass: correct,
+          );
         default:
           break;
       }
@@ -133,6 +147,8 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
         return _multi.isNotEmpty;
       case StepType.fillBlank:
         return _placed != null && _placed!.isNotEmpty;
+      case StepType.circuitTask:
+        return _taskResult != null && !_grading;
       default:
         return true;
     }
@@ -148,6 +164,8 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
             _multi.containsAll(s.correct);
       case StepType.fillBlank:
         return (_placed ?? '').trim() == s.answer.trim();
+      case StepType.circuitTask:
+        return _taskResult?.passed ?? false;
       default:
         return true;
     }
@@ -166,7 +184,7 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
         _phase = _Phase.correct;
       } else {
         _streak = 0;
-        if (_hearts > 0) _hearts--;
+        if (_hearts > 0 && !_assessment) _hearts--;
         _phase = _Phase.wrong;
       }
     });
@@ -272,18 +290,72 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
     );
     if (!mounted) return;
     if (retry == true) {
-      setState(() {
-        _idx = 0;
-        _hearts = kStartingHearts;
-        _answered = 0;
-        _correctCount = 0;
-        _streak = 0;
-        _bestStreak = 0;
-        _startedAt = DateTime.now();
-        _completed.clear();
-        _reviewing = false;
-        _resetStepState();
-      });
+      _restart();
+    } else {
+      Navigator.of(context).pop();
+    }
+  }
+
+  void _restart() {
+    setState(() {
+      _idx = 0;
+      _hearts = kStartingHearts;
+      _answered = 0;
+      _correctCount = 0;
+      _streak = 0;
+      _bestStreak = 0;
+      _startedAt = DateTime.now();
+      _completed.clear();
+      _reviewing = false;
+      _slideDir = -1;
+      _resetStepState();
+    });
+  }
+
+  /// Assessment below the pass mark: show the score and offer a retry.
+  Future<void> _assessmentFailed(int percent) async {
+    final retry = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: LessonColors.panel,
+        title: const Text('Not passed yet'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '$percent%',
+              style: const TextStyle(
+                fontSize: 40,
+                fontWeight: FontWeight.w900,
+                color: LessonColors.wrong,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'You got $_correctCount of ${widget.lesson.questionCount} right. '
+              'You need ${widget.lesson.passMark}% to pass this assessment. '
+              'Review the module and try again.',
+              style: const TextStyle(color: AppColors.textSecondary),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Leave'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Try again'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted) return;
+    if (retry == true) {
+      _restart();
     } else {
       Navigator.of(context).pop();
     }
@@ -292,6 +364,29 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
   Future<void> _finish() async {
     if (widget.embedded) return;
     final lesson = widget.lesson;
+    if (lesson.assessment) {
+      final total = lesson.questionCount;
+      final percent =
+          total == 0 ? 100 : (_correctCount * 100 / total).round();
+      final passed = percent >= lesson.passMark;
+      if (!widget.preview && lesson.id != null) {
+        try {
+          await VoltRepository.recordAssessmentAttempt(
+            lesson.id!,
+            correct: _correctCount,
+            total: total,
+          );
+        } catch (_) {
+          // Not fatal for a fail; a pass that can't be recorded shows up as
+          // a save error from complete_lesson below.
+        }
+      }
+      if (!mounted) return;
+      if (!passed) {
+        await _assessmentFailed(percent);
+        return;
+      }
+    }
     LessonReward? reward;
     String? saveError;
     List<VoltBadge> newBadges = const [];
@@ -329,6 +424,10 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
     if (s.contains('previous lessons are not complete')) {
       return 'Finish the earlier lessons in this course first, then replay '
           'this one to earn its XP.';
+    }
+    if (s.contains('assessment not passed')) {
+      return "Your pass couldn't be recorded. Check your connection and "
+          'take the assessment again.';
     }
     if (s.contains('not published')) {
       return 'This lesson is not published yet, so it earns no XP.';
@@ -491,11 +590,15 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
     final done = _idx + (_phase == _Phase.correct ? 1 : 0);
     final fraction = _total == 0 ? 0.0 : (done / _total).clamp(0.0, 1.0);
     final onStreak = _streak >= 3;
-    final showHint =
-        _step.hint.trim().isNotEmpty && _phase == _Phase.answering;
+    // No hints during an assessment.
+    final showHint = !_assessment &&
+        _step.hint.trim().isNotEmpty &&
+        _phase == _Phase.answering;
     // Real learners only: not the admin preview / step-editor player.
-    final showAsk =
-        !widget.preview && !widget.embedded && widget.lesson.id != null;
+    final showAsk = !_assessment &&
+        !widget.preview &&
+        !widget.embedded &&
+        widget.lesson.id != null;
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 18, 20, 0),
       child: Column(
@@ -593,20 +696,42 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
                       ),
                     ),
                   ),
-                const Icon(
-                  Icons.favorite_rounded,
-                  size: 24,
-                  color: LessonColors.heart,
-                ),
-                const SizedBox(width: 6),
-                Text(
-                  '$_hearts',
-                  style: const TextStyle(
+                if (_assessment)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 6,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppColors.blue,
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    child: Text(
+                      'ASSESSMENT · PASS ${widget.lesson.passMark}%',
+                      style: const TextStyle(
+                        color: AppColors.background,
+                        fontWeight: FontWeight.w800,
+                        fontSize: 12,
+                        letterSpacing: 0.5,
+                      ),
+                    ),
+                  )
+                else ...[
+                  const Icon(
+                    Icons.favorite_rounded,
+                    size: 24,
                     color: LessonColors.heart,
-                    fontWeight: FontWeight.w800,
-                    fontSize: 18,
                   ),
-                ),
+                  const SizedBox(width: 6),
+                  Text(
+                    '$_hearts',
+                    style: const TextStyle(
+                      color: LessonColors.heart,
+                      fontWeight: FontWeight.w800,
+                      fontSize: 18,
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
@@ -702,6 +827,9 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
       case StepType.fillBlank:
         children.add(_pad(RichLessonText(s.prompt)));
         children.add(_workingCard(s));
+      case StepType.circuitTask:
+        children.add(_pad(RichLessonText(s.prompt)));
+        children.add(_pad(_taskCard(s)));
       case StepType.recap:
         break;
     }
@@ -714,6 +842,166 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
           if (i != children.length - 1) const SizedBox(height: 20),
         ],
       ],
+    );
+  }
+
+  // ---- build-a-circuit ------------------------------------------------
+
+  Future<void> _openBuilder() async {
+    final s = _step;
+    final spec = s.task ?? CircuitTaskSpec();
+    Map<String, dynamic>? submitted;
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => VoltSimScreen(
+          initialCircuit: _taskResult?.circuit ?? spec.start,
+          lessonTitle: widget.lesson.title,
+          saveToLessonLabel: 'Submit circuit',
+          onSaveToLesson: (json) => submitted = json,
+        ),
+      ),
+    );
+    final circuit = submitted;
+    if (circuit == null || !mounted) return;
+    setState(() => _grading = true);
+    final result = await gradeCircuit(spec, circuit);
+    if (!mounted) return;
+    setState(() {
+      _taskResult = result;
+      _grading = false;
+    });
+  }
+
+  /// The task list, the learner's submission and the build button. Results
+  /// per requirement are only revealed after CHECK.
+  Widget _taskCard(LessonStep s) {
+    final spec = s.task ?? CircuitTaskSpec();
+    final r = _taskResult;
+    final revealed = _phase != _Phase.answering && r != null;
+    final canEdit = _phase == _Phase.answering && !_reviewing;
+
+    Widget row(TaskCheck c, TaskCheckOutcome? o) {
+      final IconData icon;
+      final Color color;
+      if (!revealed || o == null) {
+        icon = Icons.radio_button_unchecked_rounded;
+        color = AppColors.textMuted;
+      } else if (o.passed) {
+        icon = Icons.check_circle_rounded;
+        color = AppColors.accent;
+      } else {
+        icon = Icons.cancel_rounded;
+        color = LessonColors.wrong;
+      }
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(icon, size: 22, color: color),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    c.describe(),
+                    style: const TextStyle(
+                      fontSize: 15,
+                      height: 1.35,
+                      color: AppColors.textPrimary,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  if (revealed && o != null && o.detail.isNotEmpty)
+                    Text(
+                      o.detail,
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: o.passed
+                            ? AppColors.textSecondary
+                            : LessonColors.wrong,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+      decoration: BoxDecoration(
+        color: LessonColors.card,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text(
+            'YOUR CIRCUIT MUST',
+            style: TextStyle(
+              fontSize: 12,
+              letterSpacing: 1,
+              fontWeight: FontWeight.w800,
+              color: AppColors.textMuted,
+            ),
+          ),
+          const SizedBox(height: 4),
+          for (var i = 0; i < spec.checks.length; i++)
+            row(
+              spec.checks[i],
+              r != null && i < r.outcomes.length ? r.outcomes[i] : null,
+            ),
+          if (revealed && r?.problem != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                r!.problem!,
+                style: const TextStyle(color: LessonColors.wrong, fontSize: 13),
+              ),
+            ),
+          const SizedBox(height: 12),
+          if (_grading)
+            const Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+                SizedBox(width: 10),
+                Text(
+                  'Running your circuit…',
+                  style: TextStyle(color: AppColors.textSecondary),
+                ),
+              ],
+            )
+          else if (canEdit)
+            OutlinedButton.icon(
+              onPressed: _openBuilder,
+              icon: Icon(
+                r == null ? Icons.construction_rounded : Icons.edit_rounded,
+              ),
+              label: Text(
+                r == null
+                    ? 'BUILD IN VOLTSIM'
+                    : 'EDIT CIRCUIT (${r.partCount} parts submitted)',
+              ),
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size.fromHeight(48),
+                foregroundColor: AppColors.blue,
+                side: const BorderSide(color: AppColors.blue, width: 2),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+              ),
+            ),
+        ],
+      ),
     );
   }
 
@@ -1152,6 +1440,14 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
           ].join(', ');
         case StepType.fillBlank:
           return s.answer;
+        case StepType.circuitTask:
+          final r = _taskResult;
+          if (r == null) return '';
+          if (r.problem != null) return r.problem!;
+          return [
+            for (final o in r.outcomes)
+              if (!o.passed) o.check.describe(),
+          ].join('; ');
         default:
           return '';
       }
@@ -1225,7 +1521,9 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
             const SizedBox(height: 12),
             Text.rich(
               TextSpan(
-                text: 'Correct answer: ',
+                text: s.type == StepType.circuitTask
+                    ? 'Not met: '
+                    : 'Correct answer: ',
                 children: [
                   TextSpan(
                     text: correctAnswerText(),

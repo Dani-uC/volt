@@ -18,7 +18,7 @@ class _HomeShellState extends State<HomeShell> {
   // XP, streak and badges every time the learner opens it (the tabs stay
   // alive in the IndexedStack, so they would otherwise keep their first load).
   List<Widget> get _screens => [
-    const PathScreen(),
+    PathScreen(active: _index == 0),
     const LabScreen(),
     const CommunityHubScreen(),
     ProfileScreen(active: _index == 3),
