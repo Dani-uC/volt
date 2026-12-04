@@ -84,6 +84,7 @@ Map<String, dynamic> circuitToJson(
           'x': c.gridPosition.dx,
           'y': c.gridPosition.dy,
           'rotation': c.rotationQuarterTurns % 4,
+          if (c.flipped) 'flipped': true,
           'label': c.label,
           'params': _encodeValue(c.params),
         },
@@ -262,6 +263,7 @@ CircuitDocument decodeCircuit(
       def: def,
       gridPosition: Offset(x.toDouble(), y.toDouble()),
       rotationQuarterTurns: rotation % 4,
+      flipped: raw['flipped'] == true,
       label: label is String && label.isNotEmpty ? label : id,
       params: params,
     );

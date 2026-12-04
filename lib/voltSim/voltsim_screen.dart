@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:google_nav_bar/google_nav_bar.dart';
 import 'package:flutter/services.dart';
 
+import 'canvas_capture.dart';
 import 'circuit_canvas.dart';
 import 'circuit_model.dart';
 import 'parts_drawer.dart';
@@ -96,6 +97,9 @@ class _VoltSimScreenState extends State<VoltSimScreen> {
       GlobalKey<CircuitCanvasState>();
   final GlobalKey<SimOutputPanelState> _outputKey =
       GlobalKey<SimOutputPanelState>();
+
+  // Canvas picture capture for "Share to community".
+  final GlobalKey _captureKey = GlobalKey(debugLabel: 'voltsim-capture');
 
   String? _selectedComponentId;
 
@@ -373,7 +377,12 @@ class _VoltSimScreenState extends State<VoltSimScreen> {
               _closeDrawers();
             }
           },
-          child: Scaffold(
+          child: CanvasCaptureScope(
+            boundaryKey: _captureKey,
+            closeDrawers: () {
+              if (_partsOpen || _settingsOpen) _closeDrawers();
+            },
+            child: Scaffold(
             backgroundColor: const Color(0xFF232A35),
 
             // --------------------------------------------------
@@ -408,7 +417,9 @@ class _VoltSimScreenState extends State<VoltSimScreen> {
                 // added/deleted INSIDE the canvas (not on drags).
                 // ----------------------------------------------
                 Positioned.fill(
-                  child: CircuitCanvas(
+                  child: RepaintBoundary(
+                    key: _captureKey,
+                    child: CircuitCanvas(
                     key: _canvasKey,
                     board: board,
                     sim: sim,
@@ -422,6 +433,7 @@ class _VoltSimScreenState extends State<VoltSimScreen> {
                     },
                     onTopologyChanged: () => sim.rebuild(board),
                     onInspect: _inspectOnScope,
+                  ),
                   ),
                 ),
                 if (s is SimController)
@@ -622,6 +634,7 @@ class _VoltSimScreenState extends State<VoltSimScreen> {
                 ),
               ),
             ),
+          ),
           ),
         ),
       ),

@@ -22,6 +22,7 @@ class ComponentPropertiesPanel extends StatefulWidget {
     required this.onClose,
     required this.onDelete,
     required this.onRotate,
+    this.onMirror,
     this.onDial,
     this.onToggleDetails,
     this.detailsShown = false,
@@ -38,6 +39,9 @@ class ComponentPropertiesPanel extends StatefulWidget {
   final VoidCallback onClose;
   final VoidCallback onDelete;
   final VoidCallback onRotate;
+
+  /// Non-null for transistors: mirrors the part left-to-right.
+  final VoidCallback? onMirror;
 
   /// Non-null for transistors: shows / hides the operating-point card on the
   /// canvas beside the part.
@@ -632,6 +636,16 @@ class _ComponentPropertiesPanelState extends State<ComponentPropertiesPanel> {
                       tooltip: 'Rotate 90°',
                       onPressed: widget.onRotate,
                     ),
+
+                    if (widget.onMirror != null)
+                      IconButton(
+                        icon: const Icon(
+                          Icons.flip,
+                          color: ComponentPropertiesPanel._accent,
+                        ),
+                        tooltip: 'Flip horizontally',
+                        onPressed: widget.onMirror,
+                      ),
 
                     IconButton(
                       icon: const Icon(

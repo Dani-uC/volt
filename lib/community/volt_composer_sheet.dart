@@ -28,6 +28,10 @@ class VoltComposerSheet extends StatefulWidget {
   final String initialTitle;
   final String initialBody;
 
+  /// Pictures to start with (already compressed), e.g. a cropped picture of
+  /// the VoltSim canvas.
+  final List<Uint8List> initialImages;
+
   const VoltComposerSheet({
     super.key,
     this.initialSpace,
@@ -37,6 +41,7 @@ class VoltComposerSheet extends StatefulWidget {
     this.sharedCircuitId,
     this.initialTitle = '',
     this.initialBody = '',
+    this.initialImages = const [],
   });
 
   static Future<bool> show(
@@ -48,6 +53,7 @@ class VoltComposerSheet extends StatefulWidget {
     String? sharedCircuitId,
     String initialTitle = '',
     String initialBody = '',
+    List<Uint8List> initialImages = const [],
   }) async {
     final created = await showModalBottomSheet<bool>(
       context: context,
@@ -65,6 +71,7 @@ class VoltComposerSheet extends StatefulWidget {
         sharedCircuitId: sharedCircuitId,
         initialTitle: initialTitle,
         initialBody: initialBody,
+        initialImages: initialImages,
       ),
     );
     return created == true;
@@ -105,6 +112,10 @@ class _VoltComposerSheetState extends State<VoltComposerSheet> {
     } else {
       _title.text = widget.initialTitle;
       _body.text = widget.initialBody;
+    }
+    for (final im in widget.initialImages.take(kMaxPostImages)) {
+      _images.add(im);
+      _crops.add(null);
     }
     _loadSpaces();
   }

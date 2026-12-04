@@ -440,27 +440,35 @@ class _VerifiedAnswerCard extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: AppColors.accentTint,
+        color: AppColors.surface,
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: AppColors.accent.withValues(alpha: 0.6)),
+        border: Border.all(color: AppColors.accent, width: 2),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Row(
-            children: [
-              Icon(Icons.check_circle_rounded,
-                  color: AppColors.accent, size: 20),
-              SizedBox(width: 8),
-              Text(
-                'Verified Answer',
-                style: TextStyle(
-                  color: AppColors.accent,
-                  fontWeight: FontWeight.w800,
-                  fontSize: 15,
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+            decoration: BoxDecoration(
+              color: AppColors.accent,
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: const Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.check_circle_rounded,
+                    color: AppColors.background, size: 18),
+                SizedBox(width: 6),
+                Text(
+                  'Verified Answer',
+                  style: TextStyle(
+                    color: AppColors.background,
+                    fontWeight: FontWeight.w800,
+                    fontSize: 14,
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
           const SizedBox(height: 10),
           Text(comment.body, style: Theme.of(context).textTheme.bodyLarge),
@@ -510,7 +518,11 @@ class _VerifiedAnswerCard extends StatelessWidget {
 class _CNode {
   final VoltComment c;
   final List<_CNode> kids = [];
-  _CNode(this.c);
+
+  /// Set on flattened replies that answer another reply (not the top
+  /// comment), so the body can start with "@name" like YouTube.
+  final String? replyingTo;
+  _CNode(this.c, {this.replyingTo});
 
   /// This comment and everything below it.
   int get total => 1 + kids.fold<int>(0, (a, k) => a + k.total);
@@ -518,28 +530,30 @@ class _CNode {
   /// Replies below this comment, at any depth.
   int get replyCount => total - 1;
 
-  /// Every descendant as a flat, childless list (oldest first).
+  /// Every descendant as a flat, childless list (oldest first). Replies to
+  /// replies remember who they answered.
   List<_CNode> flatDescendants() {
     final out = <_CNode>[];
-    void walk(_CNode n) {
+    void walk(_CNode n, {required bool isRoot}) {
       for (final k in n.kids) {
-        out.add(_CNode(k.c));
-        walk(k);
+        out.add(_CNode(k.c, replyingTo: isRoot ? null : n.c.authorName));
+        walk(k, isRoot: false);
       }
     }
 
-    walk(this);
+    walk(this, isRoot: true);
     out.sort((a, b) => a.c.createdAt.compareTo(b.c.createdAt));
     return out;
   }
 }
 
-/// LinkedIn-style comment: picture on the left, a thread line running down
-/// to the replies and curling into each reply's picture. Nesting stops
-/// growing at depth 3; anything deeper is listed flat under that comment.
-class _CommentThread extends StatelessWidget {
+/// YouTube-style thread: a top-level comment, then ONE level of replies
+/// behind a "N replies" toggle. Replies to replies stay at that same indent
+/// and start with "@name", so the layout never drifts off the right edge
+/// however deep the conversation goes.
+class _CommentThread extends StatefulWidget {
   final _CNode node;
-  final int depth;
+  final int depth; // kept for call-site compatibility; only 0 is used
   final bool canAccept;
   final ValueChanged<VoltComment> onReply;
   final ValueChanged<VoltComment> onAccept;
@@ -554,80 +568,64 @@ class _CommentThread extends StatelessWidget {
     required this.onMenu,
   });
 
-  static double _avatar(int depth) => depth == 0 ? 40.0 : 32.0;
+  @override
+  State<_CommentThread> createState() => _CommentThreadState();
+}
+
+class _CommentThreadState extends State<_CommentThread> {
+  static const double _rootAvatar = 40;
+  static const double _replyAvatar = 28;
   static const double _gap = 10;
+
+  bool? _open; // null = decide automatically
 
   @override
   Widget build(BuildContext context) {
-    final c = node.c;
-    final d = _avatar(depth);
-    final kids = depth >= 3 ? node.flatDescendants() : node.kids;
-    final hasKids = kids.isNotEmpty;
-    final childAvatar = _avatar(depth + 1);
+    final node = widget.node;
+    final replies = node.flatDescendants();
+    // Open by default if the accepted answer is hidden inside, otherwise
+    // collapsed like YouTube.
+    final open =
+        _open ?? replies.any((r) => r.c.isAcceptedAnswer);
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          IntrinsicHeight(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                SizedBox(
-                  width: d,
-                  child: Column(
-                    children: [
-                      UserAvatar(
-                        name: c.authorName,
-                        url: c.avatarUrl,
-                        radius: d / 2,
-                        anonymous: c.authorId == null,
-                      ),
-                      if (hasKids)
-                        Expanded(
-                          child: Center(
-                            child: Container(
-                              width: 2,
-                              color: AppColors.border,
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: _gap),
-                Expanded(
-                  child: _CommentBody(
-                    comment: c,
-                    replyCount: node.replyCount,
-                    canAccept: canAccept,
-                    onReply: () => onReply(c),
-                    onAccept: () => onAccept(c),
-                    onMenu: (a) => onMenu(c, a),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          if (hasKids)
+          _row(node, _rootAvatar),
+          if (replies.isNotEmpty)
             Padding(
-              padding: EdgeInsets.only(left: d + _gap, top: 10),
+              padding: const EdgeInsets.only(left: _rootAvatar + _gap - 8),
+              child: TextButton.icon(
+                onPressed: () => setState(() => _open = !open),
+                style: TextButton.styleFrom(
+                  foregroundColor: AppColors.accent,
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                ),
+                icon: Icon(
+                  open
+                      ? Icons.keyboard_arrow_up_rounded
+                      : Icons.keyboard_arrow_down_rounded,
+                  size: 20,
+                ),
+                label: Text(
+                  '${replies.length} ${replies.length == 1 ? 'reply' : 'replies'}',
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+              ),
+            ),
+          if (open && replies.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(left: _rootAvatar + _gap, top: 4),
               child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  for (var i = 0; i < kids.length; i++)
-                    _ReplyConnector(
-                      reachX: d / 2 + _gap,
-                      avatarCenterY: childAvatar / 2,
-                      isLast: i == kids.length - 1,
-                      child: _CommentThread(
-                        node: kids[i],
-                        depth: depth + 1,
-                        canAccept: canAccept,
-                        onReply: onReply,
-                        onAccept: onAccept,
-                        onMenu: onMenu,
-                      ),
+                  for (final r in replies)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: _row(r, _replyAvatar),
                     ),
                 ],
               ),
@@ -636,87 +634,40 @@ class _CommentThread extends StatelessWidget {
       ),
     );
   }
-}
 
-/// Paints the thread line to the left of a reply: straight down for replies
-/// that have a sibling after them, and a rounded elbow into the avatar.
-class _ReplyConnector extends StatelessWidget {
-  final double reachX; // distance from the reply's left edge to the line
-  final double avatarCenterY;
-  final bool isLast;
-  final Widget child;
-
-  const _ReplyConnector({
-    required this.reachX,
-    required this.avatarCenterY,
-    required this.isLast,
-    required this.child,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Stack(
-      clipBehavior: Clip.none,
+  Widget _row(_CNode n, double avatar) {
+    final c = n.c;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Positioned(
-          left: -reachX,
-          top: -10, // meet the line coming down from the parent
-          bottom: 0,
-          width: reachX,
-          child: CustomPaint(
-            painter: _ElbowPainter(
-              cy: avatarCenterY + 10,
-              isLast: isLast,
-              color: AppColors.border,
-            ),
+        UserAvatar(
+          name: c.authorName,
+          url: c.avatarUrl,
+          radius: avatar / 2,
+          anonymous: c.authorId == null,
+        ),
+        const SizedBox(width: _gap),
+        Expanded(
+          child: _CommentBody(
+            comment: c,
+            replyingTo: n.replyingTo,
+            canAccept: widget.canAccept,
+            onReply: () {
+              setState(() => _open = true);
+              widget.onReply(c);
+            },
+            onAccept: () => widget.onAccept(c),
+            onMenu: (a) => widget.onMenu(c, a),
           ),
         ),
-        child,
       ],
     );
   }
 }
 
-class _ElbowPainter extends CustomPainter {
-  final double cy;
-  final bool isLast;
-  final Color color;
-  const _ElbowPainter({
-    required this.cy,
-    required this.isLast,
-    required this.color,
-  });
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = color
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2
-      ..strokeCap = StrokeCap.round;
-    const r = 12.0;
-    final x = 1.0;
-    // Line down to the elbow, curling right into the avatar.
-    final elbow = Path()
-      ..moveTo(x, 0)
-      ..lineTo(x, cy - r)
-      ..quadraticBezierTo(x, cy, x + r, cy)
-      ..lineTo(size.width, cy);
-    canvas.drawPath(elbow, paint);
-    // Replies that have a sibling below keep the line going.
-    if (!isLast) {
-      canvas.drawLine(Offset(x, cy - r), Offset(x, size.height), paint);
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _ElbowPainter old) =>
-      old.cy != cy || old.isLast != isLast || old.color != color;
-}
-
 class _CommentBody extends StatelessWidget {
   final VoltComment comment;
-  final int replyCount;
+  final String? replyingTo;
   final bool canAccept;
   final VoidCallback onReply;
   final VoidCallback onAccept;
@@ -724,7 +675,7 @@ class _CommentBody extends StatelessWidget {
 
   const _CommentBody({
     required this.comment,
-    required this.replyCount,
+    this.replyingTo,
     required this.canAccept,
     required this.onReply,
     required this.onAccept,
@@ -736,6 +687,7 @@ class _CommentBody extends StatelessWidget {
     final c = comment;
     final accepted = c.isAcceptedAnswer;
     final title = c.authorProfessionalTitle ?? '';
+    final bodyStyle = Theme.of(context).textTheme.bodyLarge;
 
     final body = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -753,6 +705,8 @@ class _CommentBody extends StatelessWidget {
                     runSpacing: 2,
                     children: [
                       Text(c.authorName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
                               fontWeight: FontWeight.w800, fontSize: 14.5)),
                       if (c.authorIsVerifiedPro) const VerifiedBadge(size: 14),
@@ -773,6 +727,9 @@ class _CommentBody extends StatelessWidget {
                             ),
                           ),
                         ),
+                      Text(timeAgo(c.createdAt),
+                          style: const TextStyle(
+                              color: AppColors.textMuted, fontSize: 12)),
                     ],
                   ),
                   if (title.isNotEmpty)
@@ -785,13 +742,6 @@ class _CommentBody extends StatelessWidget {
                     ),
                 ],
               ),
-            ),
-            const SizedBox(width: 6),
-            Padding(
-              padding: const EdgeInsets.only(top: 2),
-              child: Text(timeAgo(c.createdAt),
-                  style: const TextStyle(
-                      color: AppColors.textMuted, fontSize: 12)),
             ),
             PopupMenuButton<String>(
               tooltip: 'More',
@@ -814,10 +764,26 @@ class _CommentBody extends StatelessWidget {
             ),
           ],
         ),
-        const SizedBox(height: 4),
-        Text(c.body, style: Theme.of(context).textTheme.bodyLarge),
         const SizedBox(height: 2),
-        Row(
+        Text.rich(
+          TextSpan(children: [
+            if (replyingTo != null)
+              TextSpan(
+                text: '@$replyingTo ',
+                style: const TextStyle(
+                    color: AppColors.blue, fontWeight: FontWeight.w600),
+              ),
+            TextSpan(text: c.body),
+          ]),
+          style: bodyStyle,
+        ),
+        const SizedBox(height: 2),
+        // Wrap (not Row + Spacer): on a narrow width "Accept Answer" drops
+        // to the next line instead of overflowing the screen.
+        Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 12,
+          runSpacing: 0,
           children: [
             InkWell(
               onTap: onReply,
@@ -834,39 +800,42 @@ class _CommentBody extends StatelessWidget {
                 ),
               ),
             ),
-            if (replyCount > 0) ...[
-              const SizedBox(width: 8),
-              Text(
-                '· $replyCount ${replyCount == 1 ? 'reply' : 'replies'}',
-                style: const TextStyle(
-                    color: AppColors.textMuted, fontSize: 13),
-              ),
-            ],
             if (accepted)
-              const Padding(
-                padding: EdgeInsets.only(left: 8),
-                child: TagPill(
-                  label: 'Verified',
-                  icon: Icons.check_circle_rounded,
-                  color: AppColors.accent,
-                  background: AppColors.accentTint,
-                ),
+              const TagPill(
+                label: 'Verified',
+                icon: Icons.check_circle_rounded,
+                color: AppColors.background,
+                background: AppColors.accent,
               ),
-            const Spacer(),
             if (canAccept)
-              TextButton.icon(
-                onPressed: onAccept,
-                style: TextButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                  padding: const EdgeInsets.symmetric(horizontal: 6),
+              InkWell(
+                onTap: onAccept,
+                borderRadius: BorderRadius.circular(6),
+                child: Padding(
+                  padding:
+                      const EdgeInsets.symmetric(vertical: 8, horizontal: 2),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        accepted
+                            ? Icons.remove_done_rounded
+                            : Icons.check_circle_outline_rounded,
+                        size: 17,
+                        color: AppColors.accent,
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        accepted ? 'Remove' : 'Accept Answer',
+                        style: const TextStyle(
+                          color: AppColors.accent,
+                          fontWeight: FontWeight.w700,
+                          fontSize: 13,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-                icon: Icon(
-                  accepted
-                      ? Icons.remove_done_rounded
-                      : Icons.check_circle_outline_rounded,
-                  size: 18,
-                ),
-                label: Text(accepted ? 'Remove' : 'Accept Answer'),
               ),
           ],
         ),
@@ -877,9 +846,9 @@ class _CommentBody extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.fromLTRB(10, 8, 4, 0),
       decoration: BoxDecoration(
-        color: AppColors.accentTint,
+        color: AppColors.surface,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppColors.accent.withValues(alpha: 0.6)),
+        border: Border.all(color: AppColors.accent, width: 2),
       ),
       child: body,
     );

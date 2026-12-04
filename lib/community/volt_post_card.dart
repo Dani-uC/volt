@@ -222,8 +222,8 @@ class VoltPostCard extends StatelessWidget {
                       children: [
                         TagPill(
                           label: post.postType.label,
-                          color: AppColors.accent,
-                          background: AppColors.accentTint,
+                          color: AppColors.background,
+                          background: AppColors.accent,
                         ),
                         if (post.courseTitle.isNotEmpty)
                           TagPill(
@@ -247,8 +247,8 @@ class VoltPostCard extends StatelessWidget {
                           const TagPill(
                             label: 'Solved',
                             icon: Icons.check_circle_rounded,
-                            color: AppColors.accent,
-                            background: AppColors.accentTint,
+                            color: AppColors.background,
+                            background: AppColors.accent,
                           ),
                       ],
                     ),
@@ -258,12 +258,6 @@ class VoltPostCard extends StatelessWidget {
                         kind: post.shared!.kind,
                         title: post.shared!.title,
                         subtitle: post.shared!.subtitle,
-                      ),
-                    ],
-                    if (sharedCircuitIdIn(post.body) != null) ...[
-                      const SizedBox(height: 10),
-                      SharedCircuitCard(
-                        circuitId: sharedCircuitIdIn(post.body)!,
                       ),
                     ],
                   ],
@@ -278,6 +272,18 @@ class VoltPostCard extends StatelessWidget {
                   crops: post.mediaCrops,
                 ),
               ],
+
+              // ---- shared circuit: "Open in VoltSim" under the picture -
+              if (sharedCircuitIdIn(post.body) != null)
+                Padding(
+                  padding: post.mediaUrls.isEmpty
+                      ? const EdgeInsets.fromLTRB(16, 10, 16, 0)
+                      : EdgeInsets.zero,
+                  child: SharedCircuitCard(
+                    circuitId: sharedCircuitIdIn(post.body)!,
+                    attachedToMedia: post.mediaUrls.isNotEmpty,
+                  ),
+                ),
               const SizedBox(height: 4),
 
               // ---- actions ----------------------------------------
@@ -429,114 +435,220 @@ class _ActionButton extends StatelessWidget {
   }
 }
 
-/// Edge-to-edge picture block whose frame adapts to the pictures:
-///  * 1 picture  -> full width, height from the picture's own shape
-///                  (clamped between 4:5 portrait and 1.91:1 landscape);
-///                  an author crop is shown as chosen;
-///  * 2 pictures -> two tiles side by side;
-///  * 3 pictures -> one large tile + two stacked;
-///  * 4 pictures -> 2 x 2 grid.
+/// Edge-to-edge picture block laid out like LinkedIn's feed:
+///  * 1 picture  -> full width at the picture's own shape (clamped between
+///                  3:4 portrait and 1.91:1 landscape); an author crop is
+///                  shown as chosen;
+///  * 2 pictures -> landscape first picture: stacked; otherwise side by side;
+///  * 3 pictures -> one large + two small (large on top for landscape,
+///                  on the left for portrait);
+///  * 4+         -> one large + three small, the last tile shows "+N".
+/// The first picture's shape decides the orientation, as on LinkedIn.
 /// Tapping any tile opens the FULL, uncropped pictures in a zoomable viewer.
-class PostImageGallery extends StatelessWidget {
+class PostImageGallery extends StatefulWidget {
   final List<String> urls;
   final List<PostCrop?> crops;
-  const PostImageGallery({super.key, required this.urls, this.crops = const []});
+  const PostImageGallery({
+    super.key,
+    required this.urls,
+    this.crops = const [],
+  });
 
   static const double _gap = 2;
-  static const double _minAspect = 0.8; // 4:5 portrait
+  static const double _minAspect = 0.75; // 3:4 portrait
   static const double _maxAspect = 1.91; // wide landscape
 
-  PostCrop? _crop(int i) => i < crops.length ? crops[i] : null;
+  /// Picture shapes (width / height) already measured, shared by every card
+  /// so scrolling a post back into view never re-jumps its size.
+  static final Map<String, double> aspects = {};
+
+  @override
+  State<PostImageGallery> createState() => _PostImageGalleryState();
+}
+
+class _PostImageGalleryState extends State<PostImageGallery> {
+  ImageStream? _stream;
+  ImageStreamListener? _listener;
+
+  List<String> get _display => widget.urls;
+
+  PostCrop? _crop(int i) => i < widget.crops.length ? widget.crops[i] : null;
+
+  @override
+  void initState() {
+    super.initState();
+    _measureFirst();
+  }
+
+  @override
+  void didUpdateWidget(covariant PostImageGallery old) {
+    super.didUpdateWidget(old);
+    if (old.urls.firstOrNull != widget.urls.firstOrNull) _measureFirst();
+  }
+
+  /// The first picture's shape picks the multi-picture layout.
+  void _measureFirst() {
+    _detach();
+    if (widget.urls.length < 2 || _crop(0) != null) return;
+    final url = widget.urls.first;
+    if (PostImageGallery.aspects.containsKey(url)) return;
+    final stream =
+        CachedNetworkImageProvider(url).resolve(ImageConfiguration.empty);
+    final listener = ImageStreamListener((info, _) {
+      final h = info.image.height;
+      if (h <= 0) return;
+      PostImageGallery.aspects[url] = info.image.width / h;
+      if (mounted) setState(() {});
+    }, onError: (_, __) {});
+    stream.addListener(listener);
+    _stream = stream;
+    _listener = listener;
+  }
+
+  void _detach() {
+    final l = _listener;
+    if (l != null) _stream?.removeListener(l);
+    _stream = null;
+    _listener = null;
+  }
+
+  @override
+  void dispose() {
+    _detach();
+    super.dispose();
+  }
+
+  double? get _firstAspect {
+    final c = _crop(0);
+    if (c != null) return (c.w * c.ar) / c.h;
+    return PostImageGallery.aspects[widget.urls.first];
+  }
 
   void _open(BuildContext context, int index) {
     Navigator.of(context).push(
       MaterialPageRoute<void>(
         fullscreenDialog: true,
-        builder: (_) => _FullScreenImages(urls: urls, initial: index),
+        builder: (_) => _FullScreenImages(urls: _display, initial: index),
       ),
     );
   }
 
-  Widget _tile(BuildContext context, int i, double w, double h) {
+  Widget _tile(BuildContext context, int i, double w, double h,
+      {int moreCount = 0}) {
     return GestureDetector(
       onTap: () => _open(context, i),
-      child: _CoverPicture(url: urls[i], crop: _crop(i), width: w, height: h),
+      child: SizedBox(
+        width: w,
+        height: h,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            _CoverPicture(
+              url: _display[i],
+              crop: _crop(i),
+              width: w,
+              height: h,
+            ),
+            if (moreCount > 0)
+              Container(
+                color: Colors.black54,
+                alignment: Alignment.center,
+                child: Text(
+                  '+$moreCount',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 26,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    if (urls.isEmpty) return const SizedBox.shrink();
+    if (widget.urls.isEmpty) return const SizedBox.shrink();
+    const gap = PostImageGallery._gap;
     return LayoutBuilder(
       builder: (context, box) {
         final w = box.maxWidth;
-        final n = math.min(urls.length, 4);
+        final count = widget.urls.length;
 
-        if (n == 1) {
+        // ---- one picture: as big as its own shape allows -------------
+        if (count == 1) {
           final c = _crop(0);
           if (c != null) {
-            final a = ((c.w * c.ar) / c.h).clamp(_minAspect, _maxAspect);
+            final a = ((c.w * c.ar) / c.h).clamp(
+                PostImageGallery._minAspect, PostImageGallery._maxAspect);
             return _tile(context, 0, w, w / a);
           }
           return GestureDetector(
             onTap: () => _open(context, 0),
-            child: _AdaptivePicture(url: urls[0], width: w),
+            child: _AdaptivePicture(url: _display[0], width: w),
           );
         }
 
-        if (n == 2) {
-          final cw = (w - _gap) / 2;
-          final h = cw * 1.15;
-          return Row(
-            children: [
-              _tile(context, 0, cw, h),
-              const SizedBox(width: _gap),
-              _tile(context, 1, cw, h),
-            ],
-          );
+        // Unknown shape yet: treat as landscape (the commonest photo).
+        final landscape = (_firstAspect ?? 4 / 3) >= 1.0;
+
+        // ---- two pictures ------------------------------------------
+        if (count == 2) {
+          if (landscape) {
+            final h = w / 1.91 * 1.1;
+            return Column(children: [
+              _tile(context, 0, w, h),
+              const SizedBox(height: gap),
+              _tile(context, 1, w, h),
+            ]);
+          }
+          final cw = (w - gap) / 2;
+          final h = cw / 0.8;
+          return Row(children: [
+            _tile(context, 0, cw, h),
+            const SizedBox(width: gap),
+            _tile(context, 1, cw, h),
+          ]);
         }
 
-        if (n == 3) {
-          final total = w * 0.8;
-          final bigW = (w - _gap) * 0.62;
-          final smallW = w - _gap - bigW;
-          final smallH = (total - _gap) / 2;
-          return Row(
-            children: [
-              _tile(context, 0, bigW, total),
-              const SizedBox(width: _gap),
-              Column(
-                children: [
-                  _tile(context, 1, smallW, smallH),
-                  const SizedBox(height: _gap),
-                  _tile(context, 2, smallW, smallH),
-                ],
-              ),
-            ],
-          );
-        }
+        // ---- three or more: one large + a strip of small -----------
+        final small = math.min(count - 1, 3);
+        final more = count - 1 - small;
 
-        final cw = (w - _gap) / 2;
-        final ch = cw * 0.8;
-        return Column(
-          children: [
-            Row(
-              children: [
-                _tile(context, 0, cw, ch),
-                const SizedBox(width: _gap),
-                _tile(context, 1, cw, ch),
+        if (landscape) {
+          final bigH = w * 9 / 16;
+          final sw = (w - gap * (small - 1)) / small;
+          final sh = small == 2 ? sw * 0.75 : sw;
+          return Column(children: [
+            _tile(context, 0, w, bigH),
+            const SizedBox(height: gap),
+            Row(children: [
+              for (var i = 0; i < small; i++) ...[
+                if (i > 0) const SizedBox(width: gap),
+                _tile(context, i + 1, sw, sh,
+                    moreCount: i == small - 1 ? more : 0),
               ],
-            ),
-            const SizedBox(height: _gap),
-            Row(
-              children: [
-                _tile(context, 2, cw, ch),
-                const SizedBox(width: _gap),
-                _tile(context, 3, cw, ch),
-              ],
-            ),
-          ],
-        );
+            ]),
+          ]);
+        }
+
+        final totalH = w / 0.9;
+        final bigW = (w - gap) * 2 / 3;
+        final sw = w - gap - bigW;
+        final sh = (totalH - gap * (small - 1)) / small;
+        return Row(children: [
+          _tile(context, 0, bigW, totalH),
+          const SizedBox(width: gap),
+          Column(children: [
+            for (var i = 0; i < small; i++) ...[
+              if (i > 0) const SizedBox(height: gap),
+              _tile(context, i + 1, sw, sh,
+                  moreCount: i == small - 1 ? more : 0),
+            ],
+          ]),
+        ]);
       },
     );
   }
@@ -623,8 +735,7 @@ class _AdaptivePicture extends StatefulWidget {
 }
 
 class _AdaptivePictureState extends State<_AdaptivePicture> {
-  // Remembered so scrolling a post back into view never re-jumps its size.
-  static final Map<String, double> _aspects = {};
+  static Map<String, double> get _aspects => PostImageGallery.aspects;
 
   double? _aspect;
   ImageStream? _stream;

@@ -1,10 +1,15 @@
+import 'dart:typed_data';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../community/community_models.dart' show PostType;
+import '../community/image_tools.dart' show compressCircuitPicture;
 import '../community/shared_circuit.dart';
 import '../community/volt_composer_sheet.dart';
+import 'canvas_capture.dart';
 import 'circuit_cloud.dart';
+import 'circuit_crop_screen.dart';
 import 'circuit_file_io.dart';
 import 'circuit_model.dart';
 import 'circuit_serializer.dart';
@@ -271,8 +276,9 @@ class _CircuitFileSectionState extends State<CircuitFileSection> {
     }
   }
 
-  /// Uploads a snapshot of the circuit and opens the community composer with
-  /// it attached, so other students can open and run it from the post.
+  /// Shares the circuit: the learner crops a picture of the canvas (or shares
+  /// just the link), then the community composer opens with the picture, the
+  /// "Open in VoltSim" link and a description.
   Future<void> _shareToCommunity() async {
     final blocked = SharedCircuits.unavailableReason;
     if (blocked != null) {
@@ -288,8 +294,44 @@ class _CircuitFileSectionState extends State<CircuitFileSection> {
       builder: (_) => _NameDialog(initialName: _source?.name ?? 'My circuit'),
     );
     if (name == null || !mounted) return;
+    final kind = await showModalBottomSheet<_ShareMedia>(
+      context: context,
+      backgroundColor: const Color(0xFF1A1F29),
+      builder: (_) => const _ShareMediaSheet(),
+    );
+    if (kind == null || !mounted) return;
+
     final messenger = ScaffoldMessenger.of(context);
     final navigator = Navigator.of(context);
+    final scope = CanvasCaptureScope.maybeOf(context);
+
+    // ---- picture first, so a cancelled crop uploads nothing ----
+    var images = <Uint8List>[];
+    if (kind == _ShareMedia.picture) {
+      if (scope == null) {
+        _toast("The canvas can't be captured here.", via: messenger);
+        return;
+      }
+      scope.closeDrawers();
+      // Let the drawer slide away so the learner sees what is captured.
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      final png = await captureCanvasPng(scope.boundaryKey);
+      if (png == null || !navigator.mounted) return;
+      final cropped = await navigator.push<Uint8List>(
+        MaterialPageRoute<Uint8List>(
+          fullscreenDialog: true,
+          builder: (_) => CircuitCropScreen(png: png),
+        ),
+      );
+      if (cropped == null) return;
+      try {
+        images = [await compressCircuitPicture(cropped)];
+      } catch (e) {
+        _toast("Couldn't prepare the picture: $e", via: messenger);
+        return;
+      }
+    }
+
     String id;
     try {
       id = await SharedCircuits.share(
@@ -307,8 +349,9 @@ class _CircuitFileSectionState extends State<CircuitFileSection> {
       type: PostType.discussion,
       sharedCircuitId: id,
       initialTitle: name,
-      initialBody: 'Here is my circuit. Tap the card below to open it in '
-          'VoltSim and run it. What would you improve?',
+      initialBody: 'Here is my circuit. Open it in VoltSim from the post and '
+          'run it. What would you improve?',
+      initialImages: images,
     );
     if (posted) {
       _toast('Shared with the community.', via: messenger);
@@ -615,6 +658,55 @@ class _CloudListDialogState extends State<_CloudListDialog> {
           child: const Text('Close'),
         ),
       ],
+    );
+  }
+}
+
+
+enum _ShareMedia { picture, linkOnly }
+
+/// "What goes in the post?" — a cropped picture, or the link only.
+class _ShareMediaSheet extends StatelessWidget {
+  const _ShareMediaSheet();
+
+  @override
+  Widget build(BuildContext context) {
+    Widget option(_ShareMedia v, IconData icon, String title, String sub) =>
+        ListTile(
+          leading: Icon(icon, color: CircuitFileSection._phosphor),
+          title: Text(title,
+              style: const TextStyle(
+                  color: CircuitFileSection._text,
+                  fontWeight: FontWeight.w700)),
+          subtitle: Text(sub,
+              style: const TextStyle(color: CircuitFileSection._textDim)),
+          onTap: () => Navigator.of(context).pop(v),
+        );
+    return SafeArea(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Padding(
+            padding: EdgeInsets.fromLTRB(20, 18, 20, 6),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                'Add to your post',
+                style: TextStyle(
+                  color: CircuitFileSection._text,
+                  fontSize: 17,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+          ),
+          option(_ShareMedia.picture, Icons.crop_rounded, 'Picture',
+              'Crop a picture of your circuit on the canvas'),
+          option(_ShareMedia.linkOnly, Icons.link_rounded, 'Link only',
+              'Just the "Open in VoltSim" link'),
+          const SizedBox(height: 8),
+        ],
+      ),
     );
   }
 }

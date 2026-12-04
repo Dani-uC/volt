@@ -1,9 +1,15 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/course_repository.dart';
 import '../data/volt_repository.dart';
 import '../lessons/lesson_models.dart';
 import '../lessons/lesson_player_screen.dart';
+import '../lessons/lesson_text_format.dart';
 import '../lessons/lesson_ui.dart';
 import '../theme/app_theme.dart';
 import 'admin_widgets.dart';
@@ -11,7 +17,8 @@ import 'course_module_picker.dart';
 import 'step_editor_screen.dart';
 
 /// A2 · Lesson editor. Works on a private copy of the lesson; nothing reaches
-/// the database until SAVE DRAFT or PUBLISH.
+/// the database until SAVE DRAFT or PUBLISH. Unsaved work is autosaved on the
+/// device and offered back the next time this lesson is opened.
 class LessonEditorScreen extends StatefulWidget {
   const LessonEditorScreen({super.key, required this.lesson});
   final Lesson lesson;
@@ -36,11 +43,156 @@ class _LessonEditorScreenState extends State<LessonEditorScreen> {
   bool _dirty = false;
   bool _saving = false;
   int _orderRev = 0; // bumps to refresh the Order field after a course change
+  int _fieldsRev = 0; // bumps to rebuild title/path/xp after a restore
 
-  void _touch(VoidCallback change) => setState(() {
-    change();
-    _dirty = true;
-  });
+  // ---- autosave (on this device) --------------------------------------
+  Timer? _autosave;
+  Map<String, dynamic>? _restorable; // a newer local draft, offered once
+
+  String get _draftKey => 'volt_lesson_draft_${widget.lesson.id ?? 'new'}';
+
+  @override
+  void initState() {
+    super.initState();
+    _loadLocalDraft();
+  }
+
+  @override
+  void dispose() {
+    _autosave?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _loadLocalDraft() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_draftKey);
+      if (raw == null) return;
+      final m = Map<String, dynamic>.from(jsonDecode(raw) as Map);
+      final content = Map<String, dynamic>.from(m['content'] as Map);
+      if (jsonEncode(content) == jsonEncode(_lesson.toContentJson())) {
+        await prefs.remove(_draftKey);
+        return;
+      }
+      if (mounted) setState(() => _restorable = m);
+    } catch (_) {
+      // A broken draft is just ignored.
+    }
+  }
+
+  void _scheduleAutosave() {
+    _autosave?.cancel();
+    _autosave = Timer(const Duration(milliseconds: 1200), () async {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString(
+          _draftKey,
+          jsonEncode({
+            'savedAt': DateTime.now().toIso8601String(),
+            'content': _lesson.toContentJson(),
+            'order': _lesson.order,
+            'courseId': _lesson.courseId,
+            'moduleId': _lesson.moduleId,
+            'courseTitle': _lesson.courseTitle,
+            'moduleTitle': _lesson.moduleTitle,
+          }),
+        );
+      } catch (_) {}
+    });
+  }
+
+  Future<void> _clearLocalDraft() async {
+    _autosave?.cancel();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_draftKey);
+    } catch (_) {}
+  }
+
+  void _restore() {
+    final m = _restorable;
+    if (m == null) return;
+    final l = Lesson.fromContentJson(Map<String, dynamic>.from(m['content'] as Map));
+    _touch(() {
+      _lesson
+        ..title = l.title
+        ..path = l.path
+        ..xp = l.xp
+        ..steps = l.steps
+        ..order = (m['order'] as num?)?.toInt() ?? _lesson.order
+        ..courseId = (m['courseId'] as String?) ?? _lesson.courseId
+        ..moduleId = (m['moduleId'] as String?) ?? _lesson.moduleId
+        ..courseTitle = (m['courseTitle'] as String?) ?? _lesson.courseTitle
+        ..moduleTitle = (m['moduleTitle'] as String?) ?? _lesson.moduleTitle;
+      _restorable = null;
+      _fieldsRev++;
+      _orderRev++;
+    });
+  }
+
+  void _touch(VoidCallback change) {
+    setState(() {
+      change();
+      _dirty = true;
+    });
+    _scheduleAutosave();
+  }
+
+  // ---- text / JSON round trip ------------------------------------------
+
+  Future<void> _copy(String text, String what) async {
+    await Clipboard.setData(ClipboardData(text: text));
+    _toast('$what copied.');
+  }
+
+  Future<void> _replaceFromText() async {
+    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    if (!mounted) return;
+    final ctrl = TextEditingController(text: data?.text ?? '');
+    final src = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: LessonColors.panel,
+        title: const Text('Replace from text'),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: TextField(
+            controller: ctrl,
+            minLines: 8,
+            maxLines: 16,
+            style: const TextStyle(fontFamily: kMono, fontSize: 12),
+            decoration: adminDecoration(hint: '# Title\n\n## intro: …'),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, ctrl.text),
+            child: const Text('Replace'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (src == null || src.trim().isEmpty) return;
+    final r = looksLikeLessonText(src)
+        ? parseLessonText(src)
+        : parseLessonJson(src, jsonDecode);
+    final l = r.lesson;
+    if (l == null) {
+      _toast(r.checks.first.message);
+      return;
+    }
+    _touch(() {
+      _lesson
+        ..title = l.title.isEmpty ? _lesson.title : l.title
+        ..path = l.path
+        ..xp = l.xp
+        ..steps = l.steps;
+      _fieldsRev++;
+    });
+    _toast('Replaced with ${l.steps.length} steps. Undo by not saving.');
+  }
 
   void _toast(String m) =>
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
@@ -83,32 +235,20 @@ class _LessonEditorScreenState extends State<LessonEditorScreen> {
     if (result != null) _touch(() => _lesson.steps[index] = result);
   }
 
-  Future<void> _addStep() async {
-    final type = await showModalBottomSheet<StepType>(
-      context: context,
-      backgroundColor: LessonColors.panel,
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Padding(
-              padding: EdgeInsets.all(16),
-              child: Text('Add step', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
-            ),
-            for (final t in StepType.values)
-              ListTile(
-                title: Text(t.label),
-                trailing: const Icon(Icons.chevron_right_rounded),
-                onTap: () => Navigator.pop(ctx, t),
-              ),
-          ],
-        ),
-      ),
-    );
+  /// Adds a new step at [at] (default: the end) and opens it.
+  Future<void> _addStep({int? at}) async {
+    final type = await pickStepType(context);
     if (type == null) return;
     final step = LessonStep.blank(type);
-    _touch(() => _lesson.steps.add(step));
-    _editStep(_lesson.steps.length - 1);
+    final i = (at ?? _lesson.steps.length).clamp(0, _lesson.steps.length);
+    _touch(() => _lesson.steps.insert(i, step));
+    _editStep(i);
+  }
+
+  void _duplicateStep(int i) {
+    final copy = LessonStep.fromJson(_lesson.steps[i].toJson())
+      ..title = '${_lesson.steps[i].title} (copy)';
+    _touch(() => _lesson.steps.insert(i + 1, copy));
   }
 
   void _deleteStep(int i) {
@@ -169,6 +309,7 @@ class _LessonEditorScreenState extends State<LessonEditorScreen> {
       await VoltRepository.saveLesson(_lesson);
       if (!mounted) return;
       setState(() => _dirty = false);
+      await _clearLocalDraft();
       _toast(publish ? 'Published.' : 'Saved as draft.');
       if (publish) Navigator.of(context).pop();
     } catch (e) {
@@ -187,7 +328,8 @@ class _LessonEditorScreenState extends State<LessonEditorScreen> {
         backgroundColor: LessonColors.panel,
         title: const Text('Discard changes?'),
         content: const Text(
-          'You have unsaved changes to this lesson.',
+          'You have unsaved changes to this lesson. (They are also kept on '
+          'this device until you discard them.)',
           style: TextStyle(color: AppColors.textSecondary),
         ),
         actions: [
@@ -205,12 +347,25 @@ class _LessonEditorScreenState extends State<LessonEditorScreen> {
   @override
   Widget build(BuildContext context) {
     final pub = _lesson.published;
+    final checks = validateLesson(_lesson);
+    CheckLevel levelOf(int i) {
+      var l = CheckLevel.ok;
+      for (final c in checks) {
+        if (c.stepIndex != i) continue;
+        if (c.level == CheckLevel.error) return CheckLevel.error;
+        l = CheckLevel.warning;
+      }
+      return l;
+    }
     return PopScope(
       canPop: !_dirty,
       onPopInvokedWithResult: (didPop, _) async {
         if (didPop) return;
         final nav = Navigator.of(context);
-        if (await _confirmDiscard()) nav.pop();
+        if (await _confirmDiscard()) {
+          await _clearLocalDraft();
+          nav.pop();
+        }
       },
       child: Scaffold(
         appBar: AppBar(
@@ -234,6 +389,30 @@ class _LessonEditorScreenState extends State<LessonEditorScreen> {
                 ),
               ),
             ),
+            PopupMenuButton<String>(
+              tooltip: 'More',
+              color: LessonColors.panel,
+              onSelected: (v) {
+                switch (v) {
+                  case 'text':
+                    _copy(lessonToText(_lesson), 'Lesson text');
+                  case 'json':
+                    _copy(
+                      const JsonEncoder.withIndent('  ')
+                          .convert(_lesson.toContentJson()),
+                      'Lesson JSON',
+                    );
+                  case 'replace':
+                    _replaceFromText();
+                }
+              },
+              itemBuilder: (_) => const [
+                PopupMenuItem(value: 'text', child: Text('Copy as text')),
+                PopupMenuItem(value: 'json', child: Text('Copy as JSON')),
+                PopupMenuItem(
+                    value: 'replace', child: Text('Replace from text / JSON…')),
+              ],
+            ),
           ],
         ),
         body: Column(
@@ -242,6 +421,23 @@ class _LessonEditorScreenState extends State<LessonEditorScreen> {
               child: ListView(
                 padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
                 children: [
+                  if (_restorable != null) ...[
+                    const SizedBox(height: 8),
+                    _RestoreBanner(
+                      savedAt: DateTime.tryParse(
+                          '${_restorable!['savedAt']}'),
+                      onRestore: _restore,
+                      onDiscard: () {
+                        setState(() => _restorable = null);
+                        _clearLocalDraft();
+                      },
+                    ),
+                  ],
+                  const SizedBox(height: 8),
+                  _IssuesBar(
+                    checks: checks,
+                    onOpenStep: _editStep,
+                  ),
                   const SizedBox(height: 8),
                   CourseModulePicker(
                     courseId: _lesson.courseId,
@@ -252,6 +448,7 @@ class _LessonEditorScreenState extends State<LessonEditorScreen> {
                   ),
                   const AdminLabel('Title'),
                   AdminField(
+                    key: ValueKey('title-$_fieldsRev'),
                     initial: _lesson.title,
                     onChanged: (v) => _touch(() => _lesson.title = v),
                   ),
@@ -265,6 +462,7 @@ class _LessonEditorScreenState extends State<LessonEditorScreen> {
                           children: [
                             const AdminLabel('Path'),
                             AdminField(
+                              key: ValueKey('path-$_fieldsRev'),
                               initial: _lesson.path,
                               onChanged: (v) => _touch(() => _lesson.path = v),
                             ),
@@ -297,6 +495,7 @@ class _LessonEditorScreenState extends State<LessonEditorScreen> {
                           children: [
                             const AdminLabel('XP'),
                             AdminField(
+                              key: ValueKey('xp-$_fieldsRev'),
                               initial: '${_lesson.xp}',
                               number: true,
                               onChanged: (v) => _touch(
@@ -334,14 +533,17 @@ class _LessonEditorScreenState extends State<LessonEditorScreen> {
                           child: _StepRow(
                             index: i,
                             step: _lesson.steps[i],
+                            level: levelOf(i),
                             onTap: () => _editStep(i),
                             onDelete: () => _deleteStep(i),
+                            onDuplicate: () => _duplicateStep(i),
+                            onInsertAfter: () => _addStep(at: i + 1),
                           ),
                         ),
                     ],
                   ),
                   const SizedBox(height: 4),
-                  AdminAddButton(label: '+ ADD STEP', onTap: _addStep),
+                  AdminAddButton(label: '+ ADD STEP', onTap: () => _addStep()),
                 ],
               ),
             ),
@@ -381,66 +583,338 @@ class _StepRow extends StatelessWidget {
   const _StepRow({
     required this.index,
     required this.step,
+    required this.level,
     required this.onTap,
     required this.onDelete,
+    required this.onDuplicate,
+    required this.onInsertAfter,
   });
 
   final int index;
   final LessonStep step;
+  final CheckLevel level;
   final VoidCallback onTap;
   final VoidCallback onDelete;
+  final VoidCallback onDuplicate;
+  final VoidCallback onInsertAfter;
+
+  /// First line of what the learner reads in this step.
+  String get _snippet {
+    final raw = switch (step.type) {
+      StepType.intro => step.body.isEmpty ? '' : step.body.first,
+      StepType.recap => step.subtitle,
+      _ => step.prompt,
+    };
+    return raw
+        .replaceAll(RegExp(r'\*\*|__|~~|==|`|\{[a-z]+:|\}|^#+ ', multiLine: true), '')
+        .split('\n')
+        .first
+        .trim();
+  }
 
   @override
-  Widget build(BuildContext context) => Material(
-    color: Colors.transparent,
-    child: InkWell(
-      borderRadius: BorderRadius.circular(14),
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.fromLTRB(6, 6, 6, 6),
-        decoration: BoxDecoration(
-          color: LessonColors.panel,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: LessonColors.line, width: 1.5),
+  Widget build(BuildContext context) {
+    final dot = switch (level) {
+      CheckLevel.ok => null,
+      CheckLevel.warning => AppColors.amber,
+      CheckLevel.error => LessonColors.wrong,
+    };
+    final snippet = _snippet;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(6, 6, 0, 6),
+          decoration: BoxDecoration(
+            color: LessonColors.panel,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: dot?.withValues(alpha: 0.6) ?? LessonColors.line,
+              width: 1.5,
+            ),
+          ),
+          child: Row(
+            children: [
+              ReorderableDragStartListener(
+                index: index,
+                child: const Padding(
+                  padding: EdgeInsets.all(8),
+                  child: Icon(Icons.drag_indicator_rounded,
+                      size: 20, color: AppColors.textMuted),
+                ),
+              ),
+              SizedBox(
+                width: 20,
+                child: Text(
+                  '${index + 1}',
+                  style: const TextStyle(color: AppColors.textMuted, fontSize: 13),
+                ),
+              ),
+              const SizedBox(width: 4),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        if (dot != null) ...[
+                          Container(
+                            width: 8,
+                            height: 8,
+                            decoration:
+                                BoxDecoration(color: dot, shape: BoxShape.circle),
+                          ),
+                          const SizedBox(width: 6),
+                        ],
+                        Expanded(
+                          child: Text(
+                            step.title.isEmpty ? '(untitled)' : step.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                                fontWeight: FontWeight.w800, fontSize: 15),
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (snippet.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 2),
+                        child: Text(
+                          snippet,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                              color: AppColors.textMuted, fontSize: 12.5),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 6),
+              AdminTag(step.type.label),
+              PopupMenuButton<String>(
+                icon: const Icon(Icons.more_vert_rounded,
+                    size: 18, color: AppColors.textMuted),
+                onSelected: (v) {
+                  switch (v) {
+                    case 'insert':
+                      onInsertAfter();
+                    case 'duplicate':
+                      onDuplicate();
+                    case 'delete':
+                      onDelete();
+                  }
+                },
+                itemBuilder: (_) => const [
+                  PopupMenuItem(value: 'insert', child: Text('Insert step after')),
+                  PopupMenuItem(value: 'duplicate', child: Text('Duplicate')),
+                  PopupMenuItem(value: 'delete', child: Text('Delete step')),
+                ],
+              ),
+            ],
+          ),
         ),
-        child: Row(
+      ),
+    );
+  }
+}
+
+/// What each step type is for, shown in the "Add step" picker.
+const Map<StepType, (IconData, String)> _stepInfo = {
+  StepType.intro: (Icons.notes_rounded, 'Explain an idea: text, picture, formatting'),
+  StepType.multipleChoice: (Icons.radio_button_checked_rounded, 'One correct answer'),
+  StepType.multiSelect: (Icons.check_box_outlined, 'Several correct answers'),
+  StepType.fillBlank: (Icons.space_bar_rounded, 'Drag the right tile into a line of working'),
+  StepType.voltsim: (Icons.electric_bolt_rounded, 'A live circuit the learner can change'),
+  StepType.recap: (Icons.flag_outlined, 'Wrap up: what they can now do, up next'),
+};
+
+/// Bottom sheet listing the step types with an icon and a one-line purpose.
+Future<StepType?> pickStepType(BuildContext context) =>
+    showModalBottomSheet<StepType>(
+      context: context,
+      backgroundColor: LessonColors.panel,
+      isScrollControlled: true,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            ReorderableDragStartListener(
-              index: index,
-              child: const Padding(
-                padding: EdgeInsets.all(8),
-                child: Icon(Icons.drag_indicator_rounded, size: 20, color: AppColors.textMuted),
+            const Padding(
+              padding: EdgeInsets.fromLTRB(20, 18, 20, 8),
+              child: Text('Add step',
+                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+            ),
+            for (final t in StepType.values)
+              ListTile(
+                leading: Container(
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(
+                    color: LessonColors.raised,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Icon(_stepInfo[t]!.$1, color: AppColors.accent, size: 22),
+                ),
+                title: Text(t.label,
+                    style: const TextStyle(fontWeight: FontWeight.w700)),
+                subtitle: Text(_stepInfo[t]!.$2,
+                    style: const TextStyle(
+                        color: AppColors.textMuted, fontSize: 12.5)),
+                onTap: () => Navigator.pop(ctx, t),
               ),
-            ),
-            SizedBox(
-              width: 18,
-              child: Text(
-                '${index + 1}',
-                style: const TextStyle(color: AppColors.textMuted, fontSize: 13),
-              ),
-            ),
-            const SizedBox(width: 6),
-            Expanded(
-              child: Text(
-                step.title.isEmpty ? '(untitled)' : step.title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
-              ),
-            ),
-            AdminTag(step.type.label),
-            PopupMenuButton<String>(
-              icon: const Icon(Icons.more_vert_rounded, size: 18, color: AppColors.textMuted),
-              onSelected: (v) {
-                if (v == 'delete') onDelete();
-              },
-              itemBuilder: (_) => const [
-                PopupMenuItem(value: 'delete', child: Text('Delete step')),
-              ],
-            ),
+            const SizedBox(height: 8),
           ],
         ),
       ),
-    ),
-  );
+    );
+
+/// "3 errors · 1 warning" at the top of the editor; tap to see them and jump
+/// to the step.
+class _IssuesBar extends StatelessWidget {
+  const _IssuesBar({required this.checks, required this.onOpenStep});
+
+  final List<LessonCheck> checks;
+  final ValueChanged<int> onOpenStep;
+
+  @override
+  Widget build(BuildContext context) {
+    final errors = checks.where((c) => c.level == CheckLevel.error).toList();
+    final warnings = checks.where((c) => c.level == CheckLevel.warning).toList();
+    final ok = errors.isEmpty && warnings.isEmpty;
+    final color = errors.isNotEmpty
+        ? LessonColors.wrong
+        : warnings.isNotEmpty
+            ? AppColors.amber
+            : AppColors.accent;
+    final label = ok
+        ? 'Ready to publish'
+        : [
+            if (errors.isNotEmpty)
+              '${errors.length} error${errors.length == 1 ? '' : 's'}',
+            if (warnings.isNotEmpty)
+              '${warnings.length} warning${warnings.length == 1 ? '' : 's'}',
+          ].join(' · ');
+    return InkWell(
+      borderRadius: BorderRadius.circular(12),
+      onTap: ok
+          ? null
+          : () => showModalBottomSheet<void>(
+                context: context,
+                backgroundColor: LessonColors.panel,
+                isScrollControlled: true,
+                builder: (ctx) => SafeArea(
+                  child: ListView(
+                    shrinkWrap: true,
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    children: [
+                      for (final c in [...errors, ...warnings])
+                        ListTile(
+                          leading: Icon(
+                            c.level == CheckLevel.error
+                                ? Icons.close_rounded
+                                : Icons.warning_amber_rounded,
+                            color: c.level == CheckLevel.error
+                                ? LessonColors.wrong
+                                : AppColors.amber,
+                          ),
+                          title: Text(c.message, style: const TextStyle(fontSize: 14)),
+                          trailing: c.stepIndex == null
+                              ? null
+                              : const Icon(Icons.chevron_right_rounded),
+                          onTap: c.stepIndex == null
+                              ? null
+                              : () {
+                                  Navigator.pop(ctx);
+                                  onOpenStep(c.stepIndex!);
+                                },
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.12),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Row(
+          children: [
+            Icon(
+              ok ? Icons.check_circle_rounded : Icons.error_outline_rounded,
+              size: 18,
+              color: color,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(label,
+                  style: TextStyle(color: color, fontWeight: FontWeight.w700)),
+            ),
+            if (!ok)
+              Text('See all',
+                  style: TextStyle(color: color, fontSize: 12.5)),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _RestoreBanner extends StatelessWidget {
+  const _RestoreBanner({
+    required this.savedAt,
+    required this.onRestore,
+    required this.onDiscard,
+  });
+
+  final DateTime? savedAt;
+  final VoidCallback onRestore;
+  final VoidCallback onDiscard;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = savedAt?.toLocal();
+    final when = t == null
+        ? ''
+        : ' from ${t.day}/${t.month} ${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 10, 6, 6),
+      decoration: BoxDecoration(
+        color: AppColors.amber.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.restore_rounded, color: AppColors.amber, size: 20),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Unsaved changes$when were found on this device.',
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+              ),
+            ],
+          ),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              TextButton(onPressed: onDiscard, child: const Text('Discard')),
+              TextButton(
+                onPressed: onRestore,
+                child: const Text('RESTORE',
+                    style: TextStyle(fontWeight: FontWeight.w800)),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
 }

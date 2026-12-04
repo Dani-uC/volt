@@ -14,6 +14,9 @@ const kMaxPostImages = 4;
 const kMaxImageWidth = 1080;
 const kTargetImageBytes = 400 * 1024; // < 400 KB after compression
 
+/// Canvas pictures stay PNG (sharp lines) up to this size, else JPEG.
+const kTargetCircuitPngBytes = 600 * 1024;
+
 /// Signed URLs for credential documents live this long (seconds).
 const kSignedUrlSeconds = 120;
 

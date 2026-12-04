@@ -235,14 +235,17 @@ class _SimulatorCard extends StatelessWidget {
       leading: VoltDisc(
         rounded: true,
         size: 44,
-        color: AppColors.accent.withValues(alpha: 0.22),
-        child: const Icon(Icons.add_rounded, color: AppColors.accent, size: 26),
+        color: AppColors.accent,
+        child: const Icon(
+          Icons.add_rounded,
+          color: AppColors.background,
+          size: 26,
+        ),
       ),
       title: 'Circuit simulator',
       subtitle: 'New circuit · build, test and explore',
       subtitleColor: AppColors.accent,
       subtitleBold: true,
-      highlighted: true,
       mascot: VoltEmotion.engineering,
       trailing: const Icon(
         Icons.arrow_forward_rounded,

@@ -571,6 +571,12 @@ class CircuitCanvasState extends State<CircuitCanvas> {
     widget.board.rotateComponent(id);
   }
 
+  void _mirrorSelectedComponent() {
+    final id = _selectedComponentId;
+    if (id == null) return;
+    widget.board.flipComponent(id);
+  }
+
   // ============================================================
   // COMPONENT MOVEMENT
   // ============================================================
@@ -873,6 +879,9 @@ class CircuitCanvasState extends State<CircuitCanvas> {
                   onClose: _deselectComponent,
                   onDelete: _deleteSelectedComponent,
                   onRotate: _rotateSelectedComponent,
+                  onMirror: isTransistorPart(panelComponent)
+                      ? _mirrorSelectedComponent
+                      : null,
                   onDial: _openDial,
                   detailsShown: _detailCards.contains(panelComponent.id),
                   onToggleDetails: isTransistorPart(panelComponent)
@@ -1174,6 +1183,7 @@ class _AnimatedComponentSymbolState extends State<_AnimatedComponentSymbol>
             (widget.component.params['position'] as num?)?.toDouble() ?? 0.5,
         pinLevels: pinLevels,
         rotationQuarterTurns: widget.component.rotationQuarterTurns,
+        flipped: widget.component.flipped,
       ),
     );
     final rotor = _rotor;
@@ -1258,7 +1268,8 @@ class _PlacedComponentWidget extends StatelessWidget {
 
     // Calculate pin positions after rotation.
     Offset rotatedPinPosition(Offset pin) {
-      final x = pin.dx * cellSize;
+      final x =
+          (component.flipped ? def.size.width - pin.dx : pin.dx) * cellSize;
       final y = pin.dy * cellSize;
 
       final dx = x - width / 2;
@@ -1316,7 +1327,9 @@ class _PlacedComponentWidget extends StatelessWidget {
                       clipBehavior: Clip.none,
                       children: [
                         // COMPONENT SYMBOL
-                        SizedBox(
+                        Transform.flip(
+                          flipX: component.flipped,
+                          child: SizedBox(
                           width: width,
                           height: height,
                           child: _AnimatedComponentSymbol(
@@ -1329,6 +1342,7 @@ class _PlacedComponentWidget extends StatelessWidget {
                                 ? const Color(0xFF5B93FF)
                                 : const Color(0xFFB8C4D0),
                           ),
+                        ),
                         ),
 
                         // Destroyed part: big red cross over the symbol.

@@ -76,6 +76,7 @@ class PlacedComponent {
     required this.def,
     required this.gridPosition, // top-left cell
     this.rotationQuarterTurns = 2,
+    this.flipped = false,
     String? label,
     Map<String, dynamic>? params,
   }) : label = label ?? id,
@@ -85,6 +86,10 @@ class PlacedComponent {
   final ComponentDef def;
   Offset gridPosition;
   int rotationQuarterTurns; // 0..3, each = 90°
+
+  /// Mirrored left-to-right (before rotation). Used for transistors so a
+  /// part can face the other way without changing which pin is which.
+  bool flipped;
 
   /// User-facing handle (e.g. "R1") — matches ComponentSpec.label /
   /// SetValueCmd.label in circuit_isolate.dart, so a properties-panel
@@ -97,7 +102,8 @@ class PlacedComponent {
 
   /// World position (grid units) of pin [index], accounting for rotation.
   Offset pinWorldPosition(int index) {
-    final local = def.pins[index];
+    var local = def.pins[index];
+    if (flipped) local = Offset(def.size.width - local.dx, local.dy);
 
     final center = Offset(def.size.width / 2, def.size.height / 2);
 
@@ -335,6 +341,7 @@ class CircuitBoard extends ChangeNotifier {
     def: component.def,
     gridPosition: component.gridPosition,
     rotationQuarterTurns: component.rotationQuarterTurns,
+    flipped: component.flipped,
     label: component.label,
     params: Map<String, dynamic>.of(component.params),
   );
@@ -747,6 +754,17 @@ class CircuitBoard extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Mirrors a placed component left-to-right. The footprint doesn't
+  /// change, so no collision check is needed; attached wires follow the
+  /// mirrored pins on the next repaint.
+  void flipComponent(String id) {
+    final component = components[id];
+    if (component == null) return;
+    _recordBeforeMutation();
+    component.flipped = !component.flipped;
+    notifyListeners();
+  }
+
   void removeComponent(String id) {
     if (!components.containsKey(id)) return;
     _recordBeforeMutation();
@@ -830,6 +848,7 @@ class CircuitBoard extends ChangeNotifier {
       def: source.def,
       gridPosition: freePosition,
       rotationQuarterTurns: source.rotationQuarterTurns,
+      flipped: source.flipped,
       label: newLabel,
       params: Map<String, dynamic>.of(source.params),
     );
@@ -898,6 +917,7 @@ class _BoardState {
           a.def != b.def ||
           a.gridPosition != b.gridPosition ||
           a.rotationQuarterTurns != b.rotationQuarterTurns ||
+          a.flipped != b.flipped ||
           a.label != b.label ||
           !_mapsEqual(a.params, b.params)) {
         return false;

@@ -403,8 +403,10 @@ class _CourseTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final fraction = course.total == 0 ? 0.0 : course.done / course.total;
+    // Selected course: solid green (like the XP chip) with dark ink.
+    const ink = AppColors.background;
     return Material(
-      color: selected ? AppColors.accentTint : AppColors.surfaceElevated,
+      color: selected ? AppColors.accent : AppColors.surfaceElevated,
       borderRadius: BorderRadius.circular(20),
       child: InkWell(
         borderRadius: BorderRadius.circular(20),
@@ -421,7 +423,7 @@ class _CourseTile extends StatelessWidget {
                     Icon(
                       Icons.school_rounded,
                       size: 20,
-                      color: selected ? AppColors.accent : AppColors.textMuted,
+                      color: selected ? ink : AppColors.textMuted,
                     ),
                     const Spacer(),
                     if (onShare != null) ...[
@@ -430,12 +432,12 @@ class _CourseTile extends StatelessWidget {
                         child: InkResponse(
                           onTap: onShare,
                           radius: 20,
-                          child: const Padding(
-                            padding: EdgeInsets.all(2),
+                          child: Padding(
+                            padding: const EdgeInsets.all(2),
                             child: Icon(
                               Icons.ios_share_rounded,
                               size: 18,
-                              color: AppColors.accent,
+                              color: selected ? ink : AppColors.accent,
                             ),
                           ),
                         ),
@@ -445,9 +447,7 @@ class _CourseTile extends StatelessWidget {
                     Text(
                       '${(fraction * 100).round()}%',
                       style: TextStyle(
-                        color: selected
-                            ? AppColors.accent
-                            : AppColors.textSecondary,
+                        color: selected ? ink : AppColors.textSecondary,
                         fontWeight: FontWeight.w800,
                         fontSize: 12,
                       ),
@@ -460,11 +460,11 @@ class _CourseTile extends StatelessWidget {
                     course.name,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontWeight: FontWeight.w800,
                       fontSize: 15,
                       height: 1.2,
-                      color: AppColors.textPrimary,
+                      color: selected ? ink : AppColors.textPrimary,
                     ),
                   ),
                 ),
@@ -475,16 +475,20 @@ class _CourseTile extends StatelessWidget {
                     value: fraction,
                     minHeight: 5,
                     backgroundColor: AppColors.background.withValues(
-                      alpha: 0.55,
+                      alpha: selected ? 0.25 : 0.55,
                     ),
-                    valueColor: const AlwaysStoppedAnimation(AppColors.accent),
+                    valueColor: AlwaysStoppedAnimation(
+                      selected ? ink : AppColors.accent,
+                    ),
                   ),
                 ),
                 const SizedBox(height: 5),
                 Text(
                   '${course.done} of ${course.total} lessons',
-                  style: const TextStyle(
-                    color: AppColors.textMuted,
+                  style: TextStyle(
+                    color: selected
+                        ? ink.withValues(alpha: 0.72)
+                        : AppColors.textMuted,
                     fontSize: 11,
                   ),
                 ),
@@ -688,21 +692,17 @@ class _LessonTile extends StatelessWidget {
 
     return VoltItemCard(
       leading: VoltDisc(
-        color: done
-            ? AppColors.accent
-            : current
-            ? AppColors.accent.withValues(alpha: 0.22)
-            : AppColors.surfaceHighest,
+        color: done || current ? AppColors.accent : AppColors.surfaceHighest,
         child: done
             ? const Icon(Icons.check_rounded, size: 20, color: AppColors.background)
             : locked
             ? const Icon(Icons.lock_rounded, size: 16, color: AppColors.textMuted)
             : Text(
                 '${lesson.number}',
-                style: const TextStyle(
+                style: TextStyle(
                   fontWeight: FontWeight.w800,
                   fontSize: 14,
-                  color: AppColors.accent,
+                  color: current ? AppColors.background : AppColors.accent,
                 ),
               ),
       ),

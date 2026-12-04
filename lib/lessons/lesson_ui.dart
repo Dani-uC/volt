@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/app_theme.dart';
+import 'lesson_markup.dart';
 
 /// Colours taken from the lesson-player design that are not in [AppColors].
 class LessonColors {
@@ -112,16 +113,21 @@ class ChoiceTile extends StatelessWidget {
   /// Multi-select draws a square tick box at the left.
   final bool checkbox;
 
+  /// Darker blue for the thick bottom edge of a picked tile.
+  static const _blueEdge = Color(0xFF3F7FD9);
+
   @override
   Widget build(BuildContext context) {
     final border = switch (state) {
       ChoiceState.idle => LessonColors.line,
-      ChoiceState.selected || ChoiceState.correct => AppColors.accent,
+      ChoiceState.selected || ChoiceState.correct => _blueEdge,
       ChoiceState.wrong => LessonColors.wrong,
     };
+    // Picked / correct answers are solid blue with dark text, not a faded
+    // tint.
     final bg = switch (state) {
       ChoiceState.idle => LessonColors.card,
-      ChoiceState.selected || ChoiceState.correct => LessonColors.correctBg,
+      ChoiceState.selected || ChoiceState.correct => AppColors.blue,
       ChoiceState.wrong => LessonColors.wrongBg,
     };
     final ticked =
@@ -159,7 +165,7 @@ class ChoiceTile extends StatelessWidget {
                     width: 32,
                     height: 32,
                     decoration: BoxDecoration(
-                      color: ticked ? AppColors.accent : Colors.transparent,
+                      color: ticked ? AppColors.background : Colors.transparent,
                       borderRadius: BorderRadius.circular(8),
                       border: ticked
                           ? null
@@ -169,7 +175,7 @@ class ChoiceTile extends StatelessWidget {
                         ? const Icon(
                             Icons.check_rounded,
                             size: 22,
-                            color: Color(0xFF04201A),
+                            color: AppColors.blue,
                           )
                         : null,
                   ),
@@ -179,11 +185,13 @@ class ChoiceTile extends StatelessWidget {
                 child: Text(
                   label,
                   textAlign: TextAlign.center,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontFamily: kMono,
                     fontSize: 16,
-                    fontWeight: FontWeight.w500,
-                    color: AppColors.textPrimary,
+                    fontWeight: ticked ? FontWeight.w700 : FontWeight.w500,
+                    color: ticked
+                        ? AppColors.background
+                        : AppColors.textPrimary,
                   ),
                 ),
               ),
@@ -294,7 +302,9 @@ class LessonProgressBar extends StatelessWidget {
   }
 }
 
-/// Renders text with **bold** spans (white) inside secondary-coloured prose.
+/// Lesson prose. Supports the full styling of [LessonMarkup] (bold, italic,
+/// underline, colours, highlight, sub/superscript, headings, lists, tips…);
+/// lessons written with only **bold** look exactly as before.
 class RichLessonText extends StatelessWidget {
   const RichLessonText(this.text, {super.key, this.fontSize = 17});
 
@@ -302,30 +312,5 @@ class RichLessonText extends StatelessWidget {
   final double fontSize;
 
   @override
-  Widget build(BuildContext context) {
-    final spans = <InlineSpan>[];
-    final parts = text.split('**');
-    for (var i = 0; i < parts.length; i++) {
-      if (parts[i].isEmpty) continue;
-      spans.add(
-        TextSpan(
-          text: parts[i],
-          style: i.isOdd
-              ? const TextStyle(
-                  color: Colors.white,
-                  fontWeight: FontWeight.w700,
-                )
-              : null,
-        ),
-      );
-    }
-    return Text.rich(
-      TextSpan(children: spans),
-      style: TextStyle(
-        fontSize: fontSize,
-        height: 1.55,
-        color: AppColors.textSecondary,
-      ),
-    );
-  }
+  Widget build(BuildContext context) => LessonMarkup(text, fontSize: fontSize);
 }

@@ -16,6 +16,7 @@ import '../theme/app_theme.dart';
 import '../voltSim/voltsim_screen.dart';
 import 'admin_lessons_screen.dart' show adminSegmented;
 import 'admin_widgets.dart';
+import 'lesson_rich_field.dart';
 import 'image_crop_screen.dart';
 
 class _Opt {
@@ -239,7 +240,14 @@ class _StepEditorScreenState extends State<StepEditorScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    // Going back keeps the edits (same as SAVE STEP), so nothing is lost by
+    // using the system back button.
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _save();
+      },
+      child: Scaffold(
       appBar: AppBar(
         title: Text('Step ${widget.index + 1} · ${_s.type.label}'),
       ),
@@ -267,6 +275,7 @@ class _StepEditorScreenState extends State<StepEditorScreen> {
           ),
         ],
       ),
+    ),
     );
   }
 
@@ -289,16 +298,19 @@ class _StepEditorScreenState extends State<StepEditorScreen> {
         ],
         if (s.type.isQuestion) ...[
           const AdminLabel('Explanation (used by Check with AI)'),
-          AdminField(
+          LessonRichField(
             initial: s.explanation,
-            maxLines: 5,
             minLines: 2,
+            maxLines: 6,
+            blocks: false,
             onChanged: (v) => s.explanation = v,
           ),
           const AdminLabel('Hint (optional)'),
-          AdminField(
+          LessonRichField(
             initial: s.hint,
+            minLines: 1,
             maxLines: 3,
+            blocks: false,
             onChanged: (v) => s.hint = v,
           ),
         ],
@@ -311,8 +323,8 @@ class _StepEditorScreenState extends State<StepEditorScreen> {
     switch (s.type) {
       case StepType.intro:
         return [
-          const AdminLabel('Text — blank line = new paragraph, **bold** supported'),
-          AdminField(
+          const AdminLabel('Text — blank line = new paragraph; use the toolbar to style'),
+          LessonRichField(
             initial: s.body.join('\n\n'),
             minLines: 5,
             maxLines: 12,
@@ -325,8 +337,8 @@ class _StepEditorScreenState extends State<StepEditorScreen> {
         ];
       case StepType.voltsim:
         return [
-          const AdminLabel('Instruction — **bold** supported'),
-          AdminField(
+          const AdminLabel('Instruction'),
+          LessonRichField(
             initial: s.prompt,
             minLines: 2,
             maxLines: 6,
@@ -338,7 +350,7 @@ class _StepEditorScreenState extends State<StepEditorScreen> {
         final multi = s.type == StepType.multiSelect;
         return [
           const AdminLabel('Question'),
-          AdminField(
+          LessonRichField(
             initial: s.prompt,
             minLines: 2,
             maxLines: 6,
@@ -434,7 +446,7 @@ class _StepEditorScreenState extends State<StepEditorScreen> {
       case StepType.fillBlank:
         return [
           const AdminLabel('Question'),
-          AdminField(
+          LessonRichField(
             initial: s.prompt,
             minLines: 1,
             maxLines: 4,

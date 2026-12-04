@@ -18,6 +18,14 @@ extension PostTypeLabel on PostType {
       };
 }
 
+/// Only an https URL ending in .gif is accepted as a clip.
+String? _clipUrl(dynamic v) {
+  if (v is! String) return null;
+  final u = Uri.tryParse(v);
+  if (u == null || u.scheme != 'https') return null;
+  return u.path.toLowerCase().endsWith('.gif') ? v : null;
+}
+
 DateTime _date(dynamic v) =>
     v is String ? DateTime.parse(v).toLocal() : DateTime.now();
 
@@ -151,6 +159,10 @@ class VoltPost {
   /// One entry per image (null = show the centre). See [PostCrop].
   final List<PostCrop?> mediaCrops;
 
+  /// Short animated GIF of a shared circuit running. When set, it plays in
+  /// place of the first picture (which is its still poster frame).
+  final String? mediaClip;
+
   /// Set when the post shares a completed lesson, module or course.
   final SharedProgress? shared;
 
@@ -187,6 +199,7 @@ class VoltPost {
     this.moderationStatus = 'published',
     this.moderationTier,
     this.mediaCrops = const [],
+    this.mediaClip,
     this.shared,
     this.isBookmarked = false,
   });
@@ -223,6 +236,7 @@ class VoltPost {
           for (final c in (m['media_crops'] as List?) ?? const [])
             PostCrop.tryParse(c),
         ],
+        mediaClip: _clipUrl(m['media_clip']),
         shared: SharedProgress.fromMap(m),
         isBookmarked: m['bookmarked_at'] != null,
       );
@@ -261,6 +275,7 @@ class VoltPost {
         moderationStatus: moderationStatus,
         moderationTier: moderationTier,
         mediaCrops: mediaCrops,
+        mediaClip: mediaClip,
         shared: shared,
         isBookmarked: isBookmarked ?? this.isBookmarked,
       );

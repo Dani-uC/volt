@@ -36,7 +36,7 @@ class SharedProgressCard extends StatelessWidget {
       width: double.infinity,
       padding: const EdgeInsets.fromLTRB(12, 12, 14, 12),
       decoration: BoxDecoration(
-        color: AppColors.accentTint,
+        color: AppColors.accent,
         borderRadius: BorderRadius.circular(16),
       ),
       child: Row(
@@ -45,10 +45,10 @@ class SharedProgressCard extends StatelessWidget {
             width: 44,
             height: 44,
             decoration: const BoxDecoration(
-              color: AppColors.accent,
+              color: AppColors.background,
               shape: BoxShape.circle,
             ),
-            child: Icon(icon, color: AppColors.background, size: 24),
+            child: Icon(icon, color: AppColors.accent, size: 24),
           ),
           const SizedBox(width: 12),
           Expanded(
@@ -57,8 +57,8 @@ class SharedProgressCard extends StatelessWidget {
               children: [
                 Text(
                   label,
-                  style: const TextStyle(
-                    color: AppColors.accent,
+                  style: TextStyle(
+                    color: AppColors.background.withValues(alpha: 0.72),
                     fontSize: 11,
                     fontWeight: FontWeight.w800,
                     letterSpacing: 0.8,
@@ -70,7 +70,7 @@ class SharedProgressCard extends StatelessWidget {
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
-                    color: AppColors.textPrimary,
+                    color: AppColors.background,
                     fontSize: 15,
                     fontWeight: FontWeight.w800,
                     height: 1.2,
@@ -82,8 +82,8 @@ class SharedProgressCard extends StatelessWidget {
                     subtitle!,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: AppColors.textSecondary,
+                    style: TextStyle(
+                      color: AppColors.background.withValues(alpha: 0.72),
                       fontSize: 12,
                     ),
                   ),
@@ -94,7 +94,7 @@ class SharedProgressCard extends StatelessWidget {
           const SizedBox(width: 8),
           const Icon(
             Icons.check_circle_rounded,
-            color: AppColors.accent,
+            color: AppColors.background,
             size: 22,
           ),
         ],

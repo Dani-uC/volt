@@ -7,6 +7,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../data/volt_repository.dart';
 import 'community_constants.dart';
 import 'community_models.dart';
+import 'image_tools.dart' show sniffMime;
 
 /// All Supabase reads/writes for Community, instructor verification and the
 /// owner's admin panel. Same style as [VoltRepository]: static methods, and an
@@ -267,13 +268,18 @@ class CommunityRepository {
   /// `compressImage`. Returns the public URL.
   static Future<String> uploadPostImage(Uint8List jpegBytes) async {
     if (_dev) return 'https://picsum.photos/seed/${_Dev.nextId()}/800/600';
+    // Photos are JPEG; canvas pictures may stay PNG to keep lines sharp.
+    final isPng = sniffMime(jpegBytes) == 'image/png';
     final name =
-        '${DateTime.now().microsecondsSinceEpoch}_${math.Random().nextInt(1 << 32)}.jpg';
+        '${DateTime.now().microsecondsSinceEpoch}_${math.Random().nextInt(1 << 32)}.${isPng ? 'png' : 'jpg'}';
     final path = '$_uid/$name';
     await supabase.storage.from(kAttachmentsBucket).uploadBinary(
           path,
           jpegBytes,
-          fileOptions: const FileOptions(contentType: 'image/jpeg'),
+          fileOptions: FileOptions(
+            contentType: isPng ? 'image/png' : 'image/jpeg',
+            cacheControl: '31536000', // files never change: cache for a year
+          ),
         );
     return supabase.storage.from(kAttachmentsBucket).getPublicUrl(path);
   }

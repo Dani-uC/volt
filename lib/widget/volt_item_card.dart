@@ -70,8 +70,15 @@ class VoltItemCard extends StatelessWidget {
         button: onTap != null,
         label: semanticLabel ?? (subtitle == null ? title : '$title, $subtitle'),
         child: Material(
-          color: highlighted ? AppColors.accentTint : AppColors.surface,
-          borderRadius: BorderRadius.circular(16),
+          // "Next up" cards get a solid green outline rather than a faded
+          // green fill, so the text and Volt stay easy to read.
+          color: AppColors.surface,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: highlighted
+                ? const BorderSide(color: AppColors.accent, width: 2)
+                : BorderSide.none,
+          ),
           child: InkWell(
             borderRadius: BorderRadius.circular(16),
             onTap: onTap,
@@ -109,13 +116,13 @@ class VoltItemCard extends StatelessWidget {
                                   vertical: 2,
                                 ),
                                 decoration: BoxDecoration(
-                                  color: tagColor.withValues(alpha: 0.16),
+                                  color: tagColor,
                                   borderRadius: BorderRadius.circular(6),
                                 ),
                                 child: Text(
                                   badge!,
-                                  style: TextStyle(
-                                    color: tagColor,
+                                  style: const TextStyle(
+                                    color: AppColors.background,
                                     fontSize: 9,
                                     fontWeight: FontWeight.w800,
                                     letterSpacing: 0.6,

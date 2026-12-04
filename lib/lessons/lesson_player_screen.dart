@@ -58,6 +58,12 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
   _Phase _phase = _Phase.answering;
   DateTime _startedAt = DateTime.now();
 
+  // Swipe navigation: steps the learner has finished, whether the current
+  // step is being revisited (read-only), and the last slide direction.
+  final Set<int> _completed = {};
+  bool _reviewing = false;
+  int _slideDir = 1;
+
   // Per-step answer state.
   int? _choice;
   final Set<int> _multi = {};
@@ -86,9 +92,12 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
     _phase = _Phase.answering;
   }
 
-  void _fillAnswer({required bool correct}) {
+  void _fillAnswer({required bool correct}) =>
+      setState(() => _applyAnswer(correct: correct));
+
+  void _applyAnswer({required bool correct}) {
     final s = _step;
-    setState(() {
+    {
       switch (s.type) {
         case StepType.multipleChoice:
           if (correct) {
@@ -113,7 +122,7 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
         default:
           break;
       }
-    });
+    }
   }
 
   bool get _canCheck {
@@ -164,6 +173,12 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
   }
 
   Future<void> _continue() async {
+    if (_reviewing) {
+      // Revisiting a finished step: just move on, nothing is re-scored.
+      if (_idx + 1 >= _total) return;
+      _goTo(_idx + 1);
+      return;
+    }
     if (_phase == _Phase.wrong && _hearts == 0 && !widget.preview) {
       await _outOfHearts();
       return;
@@ -172,10 +187,64 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
       await _finish();
       return;
     }
+    _completed.add(_idx);
+    _goTo(_idx + 1);
+  }
+
+  /// Shows step [i]. A step already finished opens read-only, with its
+  /// correct answer filled in.
+  void _goTo(int i) {
+    if (i < 0 || i >= _total) return;
     setState(() {
-      _idx++;
+      _slideDir = i >= _idx ? 1 : -1;
+      _idx = i;
       _resetStepState();
+      _reviewing = _completed.contains(i);
+      if (_reviewing && _step.type.isQuestion) {
+        _applyAnswer(correct: true);
+        _phase = _Phase.correct;
+      }
     });
+  }
+
+  /// True when the learner has met this step's criteria, so swiping
+  /// forward is allowed: content steps once seen, questions once answered.
+  bool get _canGoForward {
+    if (_reviewing) return _idx + 1 < _total;
+    if (_idx + 1 >= _total || _step.type == StepType.recap) return false;
+    if (_phase == _Phase.wrong && _hearts == 0 && !widget.preview) {
+      return false;
+    }
+    return !_step.type.isQuestion || _phase != _Phase.answering;
+  }
+
+  void _onSwipe(DragEndDetails d) {
+    final v = d.primaryVelocity ?? 0;
+    if (v.abs() < 250) return;
+    if (v < 0) {
+      // Swipe left: next page.
+      if (_canGoForward) {
+        _continue();
+      } else if (!_reviewing &&
+          _step.type.isQuestion &&
+          _phase == _Phase.answering) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(const SnackBar(
+            content: Text('Answer this one to move on.'),
+            duration: Duration(milliseconds: 1400),
+          ));
+      }
+    } else {
+      // Swipe right: previous page.
+      if (_idx == 0) return;
+      if (_phase == _Phase.wrong && _hearts == 0 && !widget.preview) return;
+      // An answered question counts as done, so it is not scored twice.
+      if (_step.type.isQuestion && _phase != _Phase.answering) {
+        _completed.add(_idx);
+      }
+      _goTo(_idx - 1);
+    }
   }
 
   Future<void> _outOfHearts() async {
@@ -211,6 +280,8 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
         _streak = 0;
         _bestStreak = 0;
         _startedAt = DateTime.now();
+        _completed.clear();
+        _reviewing = false;
         _resetStepState();
       });
     } else {
@@ -378,9 +449,32 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
             children: [
               _header(),
               Expanded(
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.only(top: 24, bottom: 16),
-                  child: recap ? _recapBody() : _stepBody(),
+                child: GestureDetector(
+                  behavior: HitTestBehavior.translucent,
+                  onHorizontalDragEnd: widget.embedded ? null : _onSwipe,
+                  child: AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 260),
+                    switchInCurve: Curves.easeOutCubic,
+                    switchOutCurve: Curves.easeInCubic,
+                    transitionBuilder: (child, anim) {
+                      final incoming = child.key == ValueKey('step-$_idx');
+                      final from = Offset(
+                          (incoming ? 1.0 : -1.0) * _slideDir * 0.25, 0);
+                      return FadeTransition(
+                        opacity: anim,
+                        child: SlideTransition(
+                          position: Tween(begin: from, end: Offset.zero)
+                              .animate(anim),
+                          child: child,
+                        ),
+                      );
+                    },
+                    child: SingleChildScrollView(
+                      key: ValueKey('step-$_idx'),
+                      padding: const EdgeInsets.only(top: 24, bottom: 16),
+                      child: recap ? _recapBody() : _stepBody(),
+                    ),
+                  ),
                 ),
               ),
               _bottom(),
@@ -788,6 +882,7 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
           if ((s.formula ?? '').isNotEmpty) ...[
             const SizedBox(height: 14),
             LessonCard(
+              bordered: false,
               padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 18),
               child: Center(
                 child: Text(
@@ -807,6 +902,7 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
           for (final item in s.items) ...[
             const SizedBox(height: 14),
             LessonCard(
+              bordered: false,
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
               child: Row(
                 children: [
@@ -874,6 +970,7 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
           if (s.upNext.isNotEmpty) ...[
             const SizedBox(height: 14),
             LessonCard(
+              bordered: false,
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
               child: Row(
                 children: [
@@ -934,6 +1031,13 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
 
   Widget _bottom() {
     final s = _step;
+
+    if (_reviewing) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
+        child: LessonButton(label: 'CONTINUE', onPressed: _continue),
+      );
+    }
 
     if (_phase != _Phase.answering) return _feedbackSheet();
 

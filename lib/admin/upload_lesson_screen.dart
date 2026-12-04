@@ -1,19 +1,24 @@
 import 'dart:convert';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../data/course_repository.dart';
 import '../data/volt_repository.dart';
 import '../lessons/lesson_models.dart';
+import '../lessons/lesson_player_screen.dart';
+import '../lessons/lesson_text_format.dart';
 import '../lessons/lesson_ui.dart';
 import '../theme/app_theme.dart';
 import 'admin_widgets.dart';
 import 'course_module_picker.dart';
 import 'lesson_editor_screen.dart';
 
-/// A5 · Upload lesson JSON + validation. Paste (or paste from the clipboard)
-/// a lesson file's text; the CHECKS list updates as you type.
+/// A5 · Upload a lesson. Write it in Volt's plain-text lesson format (see
+/// lesson_text_format.dart; TEMPLATE fills in an example) or paste/pick a
+/// lesson JSON file. The steps and CHECKS update as you type, and PREVIEW
+/// plays the lesson before anything is saved.
 class UploadLessonScreen extends StatefulWidget {
   const UploadLessonScreen({super.key});
 
@@ -73,7 +78,9 @@ class _UploadLessonScreenState extends State<UploadLessonScreen> {
       });
       return;
     }
-    final r = parseLessonJson(src, jsonDecode);
+    final r = looksLikeLessonText(src)
+        ? parseLessonText(src)
+        : parseLessonJson(src, jsonDecode);
     _applyPlace(r.lesson);
     setState(() {
       _lesson = r.lesson;
@@ -99,10 +106,68 @@ class _UploadLessonScreenState extends State<UploadLessonScreen> {
     _revalidate();
   }
 
+  Future<void> _pickFile() async {
+    try {
+      final file = await FilePicker.pickFile();
+      if (file == null) return;
+      final bytes = await file.readAsBytes();
+      if (!mounted) return;
+      _text.text = utf8.decode(bytes, allowMalformed: true);
+      _revalidate();
+    } catch (e) {
+      _toast("Couldn't open the file: $e");
+    }
+  }
+
+  Future<void> _useTemplate() async {
+    if (_text.text.trim().isNotEmpty) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: LessonColors.panel,
+          title: const Text('Replace what you wrote?'),
+          content: const Text(
+            'The template replaces the text in the box.',
+            style: TextStyle(color: AppColors.textSecondary),
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Cancel')),
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('Replace')),
+          ],
+        ),
+      );
+      if (ok != true) return;
+    }
+    _text.text = kLessonTextTemplate;
+    _revalidate();
+  }
+
+  void _preview() {
+    final l = _lesson;
+    if (l == null || l.steps.isEmpty) return;
+    Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => LessonPlayerScreen(lesson: l, preview: true),
+    ));
+  }
+
   void _toast(String m) =>
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
 
   int get _errorCount => _checks.where((c) => c.level == CheckLevel.error).length;
+
+  CheckLevel _stepLevel(int i) {
+    var level = CheckLevel.ok;
+    for (final c in _checks) {
+      if (c.stepIndex != i) continue;
+      if (c.level == CheckLevel.error) return CheckLevel.error;
+      level = CheckLevel.warning;
+    }
+    return level;
+  }
 
   Future<void> _save({required bool publish}) async {
     final l = _lesson;
@@ -137,6 +202,7 @@ class _UploadLessonScreenState extends State<UploadLessonScreen> {
   Widget build(BuildContext context) {
     final bytes = utf8.encode(_text.text).length;
     final hasText = _text.text.trim().isNotEmpty;
+    final isText = looksLikeLessonText(_text.text);
     final canPublish = _lesson != null && _errorCount == 0 && _hasPlace;
     return Scaffold(
       appBar: AppBar(title: const Text('Upload lesson')),
@@ -159,43 +225,116 @@ class _UploadLessonScreenState extends State<UploadLessonScreen> {
                     children: [
                       Row(
                         children: [
-                          const Icon(Icons.description_outlined, color: AppColors.accent, size: 30),
+                          const Icon(Icons.edit_note_rounded,
+                              color: AppColors.accent, size: 30),
                           const SizedBox(width: 12),
                           Expanded(
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  _lesson?.title ?? 'Lesson JSON',
-                                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                                  (_lesson?.title ?? '').isNotEmpty
+                                      ? _lesson!.title
+                                      : 'Write or paste a lesson',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                      fontWeight: FontWeight.w800,
+                                      fontSize: 15),
                                 ),
                                 Text(
-                                  hasText
-                                      ? '${(bytes / 1024).toStringAsFixed(1)} KB · schema v$kLessonSchema'
-                                      : 'Paste the file contents below',
-                                  style: const TextStyle(color: AppColors.textSecondary, fontSize: 12),
+                                  !hasText
+                                      ? 'Plain text or JSON · TEMPLATE shows the format'
+                                      : '${isText ? 'Lesson text' : 'JSON · schema v$kLessonSchema'} · ${(bytes / 1024).toStringAsFixed(1)} KB',
+                                  style: const TextStyle(
+                                      color: AppColors.textSecondary,
+                                      fontSize: 12),
                                 ),
                               ],
                             ),
                           ),
-                          OutlinedButton(
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          OutlinedButton.icon(
                             onPressed: _paste,
-                            child: Text(hasText ? 'Replace' : 'Paste'),
+                            icon: const Icon(Icons.content_paste_rounded,
+                                size: 18),
+                            label: const Text('Paste'),
                           ),
+                          OutlinedButton.icon(
+                            onPressed: _pickFile,
+                            icon: const Icon(Icons.upload_file_rounded,
+                                size: 18),
+                            label: const Text('Open file'),
+                          ),
+                          OutlinedButton.icon(
+                            onPressed: _useTemplate,
+                            icon: const Icon(Icons.auto_awesome_outlined,
+                                size: 18),
+                            label: const Text('Template'),
+                          ),
+                          if (hasText)
+                            TextButton.icon(
+                              onPressed: () {
+                                _text.clear();
+                                _revalidate();
+                              },
+                              icon: const Icon(Icons.clear_rounded, size: 18),
+                              label: const Text('Clear'),
+                            ),
                         ],
                       ),
                       const SizedBox(height: 12),
                       TextField(
                         controller: _text,
                         onChanged: (_) => _revalidate(),
-                        minLines: 5,
-                        maxLines: 10,
-                        style: const TextStyle(fontFamily: kMono, fontSize: 12),
-                        decoration: adminDecoration(hint: '{ "schema": 1, "title": "…", "steps": [ … ] }'),
+                        minLines: 8,
+                        maxLines: 18,
+                        keyboardType: TextInputType.multiline,
+                        style: const TextStyle(
+                            fontFamily: kMono, fontSize: 12.5, height: 1.4),
+                        decoration: adminDecoration(
+                          hint: '# Lesson title\n\n## intro: Welcome\n'
+                              'Your text…\n\n## mcq: A question\n'
+                              'Question?\n- wrong\n* right',
+                        ),
                       ),
                     ],
                   ),
                 ),
+                if ((_lesson?.steps ?? const []).isNotEmpty) ...[
+                  const SizedBox(height: 20),
+                  Row(
+                    children: [
+                      Text(
+                        'STEPS · ${_lesson!.steps.length}',
+                        style: const TextStyle(
+                          color: AppColors.textMuted,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 1.2,
+                        ),
+                      ),
+                      const Spacer(),
+                      TextButton.icon(
+                        onPressed: _preview,
+                        icon: const Icon(Icons.play_arrow_rounded, size: 20),
+                        label: const Text('PREVIEW LESSON'),
+                      ),
+                    ],
+                  ),
+                  for (var i = 0; i < _lesson!.steps.length; i++)
+                    _StepSummary(
+                      index: i,
+                      step: _lesson!.steps[i],
+                      level: _stepLevel(i),
+                    ),
+                ],
                 if (_checks.isNotEmpty) ...[
                   const SizedBox(height: 20),
                   const Text(
@@ -272,6 +411,57 @@ class _CheckTile extends StatelessWidget {
           Icon(icon, size: 20, color: color),
           const SizedBox(width: 12),
           Expanded(child: Text(check.message, style: const TextStyle(height: 1.35))),
+        ],
+      ),
+    );
+  }
+}
+
+
+/// One row of the parsed lesson: number, type, title and a status dot.
+class _StepSummary extends StatelessWidget {
+  const _StepSummary({
+    required this.index,
+    required this.step,
+    required this.level,
+  });
+
+  final int index;
+  final LessonStep step;
+  final CheckLevel level;
+
+  @override
+  Widget build(BuildContext context) {
+    final dot = switch (level) {
+      CheckLevel.ok => AppColors.accent,
+      CheckLevel.warning => AppColors.amber,
+      CheckLevel.error => LessonColors.wrong,
+    };
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 24,
+            child: Text('${index + 1}',
+                style: const TextStyle(
+                    color: AppColors.textMuted, fontSize: 13)),
+          ),
+          Container(
+            width: 8,
+            height: 8,
+            decoration: BoxDecoration(color: dot, shape: BoxShape.circle),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              step.title.isEmpty ? '(untitled)' : step.title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontWeight: FontWeight.w700),
+            ),
+          ),
+          AdminTag(step.type.label),
         ],
       ),
     );

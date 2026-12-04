@@ -199,8 +199,9 @@ class _SpacesListState extends State<_SpacesList> {
                 contentPadding:
                     const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
                 leading: const CircleAvatar(
-                  backgroundColor: AppColors.accentTint,
-                  child: Icon(Icons.groups_rounded, color: AppColors.accent),
+                  backgroundColor: AppColors.accent,
+                  child: Icon(Icons.groups_rounded,
+                      color: AppColors.background),
                 ),
                 title: Text(s.name,
                     style: const TextStyle(fontWeight: FontWeight.w800)),
@@ -211,8 +212,8 @@ class _SpacesListState extends State<_SpacesList> {
                 trailing: s.enrolled
                     ? const TagPill(
                         label: 'Enrolled',
-                        color: AppColors.accent,
-                        background: AppColors.accentTint)
+                        color: AppColors.background,
+                        background: AppColors.accent)
                     : const Icon(Icons.chevron_right_rounded),
                 onTap: () => Navigator.of(context).push(
                   MaterialPageRoute<void>(

@@ -85,6 +85,31 @@ Uint8List _compress(_CompressArgs a) {
   return out;
 }
 
+/// For pictures of the VoltSim canvas (thin lines, small text, flat colours):
+/// JPEG smears those, so the picture is kept as a PNG when that is small
+/// enough, and only falls back to a high-quality JPEG when it is not.
+/// Either way it is at most [kMaxImageWidth] px wide.
+Future<Uint8List> compressCircuitPicture(Uint8List png) =>
+    compute(_compressCircuit, png);
+
+Uint8List _compressCircuit(Uint8List input) {
+  var image = img.decodeImage(input);
+  if (image == null) throw const FormatException('Could not read this image.');
+  if (image.width > kMaxImageWidth) {
+    image = img.copyResize(image,
+        width: kMaxImageWidth, interpolation: img.Interpolation.average);
+  }
+  // The canvas is opaque: drop the alpha channel (smaller PNG).
+  final rgb = image.numChannels == 4 ? image.convert(numChannels: 3) : image;
+  final asPng = Uint8List.fromList(img.encodePng(rgb, level: 9));
+  if (asPng.length <= kTargetCircuitPngBytes) return asPng;
+  for (final q in const [92, 88, 82, 75]) {
+    final jpg = Uint8List.fromList(img.encodeJpg(rgb, quality: q));
+    if (jpg.length <= kTargetImageBytes) return jpg;
+  }
+  return _compress(_CompressArgs(input, kMaxImageWidth, kTargetImageBytes));
+}
+
 /// Asks the user for one photo from the gallery. Null if they cancel.
 Future<Uint8List?> pickRawImage() async {
   final file = await ImagePicker().pickImage(source: ImageSource.gallery);

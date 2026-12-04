@@ -129,9 +129,17 @@ class SharedCircuits {
 
 /// "Open in VoltSim" card shown inside a post that carries a circuit.
 class SharedCircuitCard extends StatefulWidget {
-  const SharedCircuitCard({super.key, required this.circuitId});
+  const SharedCircuitCard({
+    super.key,
+    required this.circuitId,
+    this.attachedToMedia = false,
+  });
 
   final String circuitId;
+
+  /// Sits right under the post's picture (LinkedIn link-preview bar):
+  /// edge to edge, square corners, no outline.
+  final bool attachedToMedia;
 
   @override
   State<SharedCircuitCard> createState() => _SharedCircuitCardState();
@@ -167,34 +175,46 @@ class _SharedCircuitCardState extends State<SharedCircuitCard> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final radius = widget.attachedToMedia
+        ? BorderRadius.zero
+        : BorderRadius.circular(14);
     return InkWell(
       onTap: _open,
-      borderRadius: BorderRadius.circular(14),
+      borderRadius: radius,
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         decoration: BoxDecoration(
-          color: AppColors.accentTint,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: AppColors.accent.withOpacity(0.5)),
+          color: AppColors.accent,
+          borderRadius: radius,
         ),
         child: Row(
           children: [
-            const Icon(Icons.electrical_services, color: AppColors.accent),
+            const Icon(Icons.electrical_services, color: AppColors.background),
             const SizedBox(width: 12),
             Expanded(
               child: Text(
-                'Shared VoltSim circuit — tap to open and run it',
-                style: theme.textTheme.bodyMedium,
+                'Open this circuit in VoltSim and run it',
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: AppColors.background,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
             ),
             if (_opening)
               const SizedBox(
                 width: 18,
                 height: 18,
-                child: CircularProgressIndicator(strokeWidth: 2),
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: AppColors.background,
+                ),
               )
             else
-              const Icon(Icons.open_in_new_rounded, size: 18),
+              const Icon(
+                Icons.open_in_new_rounded,
+                size: 18,
+                color: AppColors.background,
+              ),
           ],
         ),
       ),

@@ -23,6 +23,7 @@ class CircuitSymbolPainter extends CustomPainter {
     this.wiperPosition = 0.5,
     this.pinLevels,
     this.rotationQuarterTurns = 0,
+    this.flipped = false,
   });
 
   /// Component definition to draw. This makes the painter usable both
@@ -50,6 +51,10 @@ class CircuitSymbolPainter extends CustomPainter {
 
   /// Used by digital symbols to keep text upright in a rotated component.
   final int rotationQuarterTurns;
+
+  /// The widget mirrors the whole symbol when a part is flipped; pin tags
+  /// undo that mirror so their letters never read backwards.
+  final bool flipped;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -1218,6 +1223,7 @@ class CircuitSymbolPainter extends CustomPainter {
     final c = p(gx, gy);
     canvas.save();
     canvas.translate(c.dx, c.dy);
+    if (flipped) canvas.scale(-1, 1);
     canvas.rotate(-rotationQuarterTurns * math.pi / 2);
     tp.paint(canvas, Offset(-tp.width / 2, -tp.height / 2));
     canvas.restore();
@@ -1395,6 +1401,7 @@ class CircuitSymbolPainter extends CustomPainter {
         oldDelegate.switchPosition != switchPosition ||
         oldDelegate.wiperPosition != wiperPosition ||
         oldDelegate.rotationQuarterTurns != rotationQuarterTurns ||
+        oldDelegate.flipped != flipped ||
         !_sameLevels(oldDelegate.pinLevels, pinLevels);
   }
 
