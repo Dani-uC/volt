@@ -29,9 +29,13 @@ class AiAssistantReply {
     required this.assumptions,
     required this.validationErrors,
     this.sessionId,
+    this.model,
   });
 
   final String reply;
+
+  /// Which Gemini model answered (for feedback records).
+  final String? model;
 
   /// The chat thread this exchange was saved to (null if saving failed).
   final String? sessionId;
@@ -60,6 +64,7 @@ class AiAssistantReply {
       assumptions: strings(m['assumptions']),
       validationErrors: strings(m['validation_errors']),
       sessionId: m['session_id'] as String?,
+      model: m['model'] as String?,
     );
   }
 }
@@ -174,6 +179,7 @@ class VoltSimAiService {
     Map<String, dynamic>? simState,
     List<Uint8List> images = const [],
     bool imageToCircuit = false,
+    Map<String, dynamic>? proposedCircuit,
   }) async {
     if (DevSession.active.value) {
       throw const AiAssistantException(
@@ -186,7 +192,10 @@ class VoltSimAiService {
 
     final body = <String, dynamic>{
       'simulator': digital ? 'digital' : 'analog',
-      'intent': imageToCircuit ? 'image_to_circuit' : 'auto',
+      'intent': proposedCircuit != null
+          ? 'sim_repair'
+          : (imageToCircuit ? 'image_to_circuit' : 'auto'),
+      if (proposedCircuit != null) 'proposed_circuit': proposedCircuit,
       'messages': [AiChatTurn('user', prompt).toJson()],
       if (sessionId != null) 'session_id': sessionId,
       if (circuitId != null) 'circuit_id': circuitId,
@@ -250,6 +259,43 @@ class VoltSimAiService {
     }
     throw const AiAssistantException('The AI is busy. Please try again soon.');
   }
+
+  // ------------------------------------------------------------ feedback
+
+  /// Records a thumbs up (1) or down (-1) on an answer. Best effort: a
+  /// failure is silent (the user already saw their tap register).
+  static Future<void> sendFeedback({
+    required int rating,
+    required String reply,
+    String? prompt,
+    String? sessionId,
+    String? comment,
+    Map<String, dynamic>? circuit,
+    List<String> simProblems = const [],
+    String? model,
+    required bool digital,
+  }) async {
+    final uid = supabase.auth.currentUser?.id;
+    if (uid == null || DevSession.active.value) return;
+    try {
+      await supabase.from('voltsim_ai_feedback').insert({
+        'user_id': uid,
+        'session_id': sessionId,
+        'rating': rating,
+        'prompt': prompt == null ? null : _clip(prompt, 4000),
+        'reply': _clip(reply, 8000),
+        'comment': comment == null || comment.trim().isEmpty
+            ? null
+            : _clip(comment.trim(), 1000),
+        'circuit': circuit,
+        'sim_problems': simProblems,
+        'model': model,
+        'simulator': digital ? 'digital' : 'analog',
+      });
+    } catch (_) {}
+  }
+
+  static String _clip(String s, int n) => s.length > n ? s.substring(0, n) : s;
 
   // ------------------------------------------------------- saved chats
   //

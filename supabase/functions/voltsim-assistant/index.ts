@@ -23,7 +23,11 @@ import { adminClient, authenticate } from "../_shared/auth.ts";
 import { consumeQuota, envInt } from "../_shared/quota.ts";
 import { GeminiError, generateJson } from "../_shared/gemini.ts";
 import type { GeminiContent } from "../_shared/gemini.ts";
-import { sanitiseCatalogue, validateCircuit } from "../_shared/circuit_validator.ts";
+import {
+  checkElectrical,
+  sanitiseCatalogue,
+  validateCircuit,
+} from "../_shared/circuit_validator.ts";
 import {
   isUuid,
   loadHistory,
@@ -106,7 +110,13 @@ Deno.serve(async (req) => {
   }
 
   const simulator = body?.simulator === "digital" ? "digital" : "analog";
-  const intent = body?.intent === "image_to_circuit" ? "image_to_circuit" : "auto";
+  const intent = body?.intent === "image_to_circuit" || body?.intent === "sim_repair"
+    ? body.intent as string
+    : "auto";
+  const proposed = intent === "sim_repair" && body?.proposed_circuit &&
+      typeof body.proposed_circuit === "object"
+    ? body.proposed_circuit
+    : null;
   const catalogue = sanitiseCatalogue(body?.catalogue);
   if (!catalogue) return errorJson(400, "bad_request", "Missing or invalid part catalogue.");
   const turns = sanitiseMessages(body?.messages);
@@ -178,7 +188,14 @@ Deno.serve(async (req) => {
     {
       role: "user",
       parts: [
-        { text: buildContextText(body?.circuit ?? null, body?.sim_state ?? null, intent) },
+        {
+          text: buildContextText(
+            body?.circuit ?? null,
+            body?.sim_state ?? null,
+            intent,
+            proposed,
+          ),
+        },
         ...imageParts,
         { text: prompt },
       ],
@@ -193,13 +210,14 @@ Deno.serve(async (req) => {
     : /^gemini-2\.5-flash(?!-lite)/.test(model)
     ? DEFAULT_THINKING_BUDGET
     : undefined; // other models: only if you set it explicitly
-  // Gemini 3+ models use a level instead of a budget. "low" is valid on all
-  // current Flash models; the Flash-Lite models are already fast by default.
+  // Gemini 3+ models use a level instead of a budget. Circuit design needs
+  // careful reasoning, so Flash defaults to "medium" (set
+  // GEMINI_ASSISTANT_THINKING_LEVEL to override); Flash-Lite keeps its own.
   const levelEnv = Deno.env.get("GEMINI_ASSISTANT_THINKING_LEVEL") ?? "";
   const thinkingLevel = ["minimal", "low", "medium", "high"].includes(levelEnv)
     ? levelEnv
     : /^gemini-3\.\d+-flash$/.test(model)
-    ? "low"
+    ? "medium"
     : undefined;
 
   // ONE time budget for the whole request (first answer + any repairs). The
@@ -249,6 +267,10 @@ Deno.serve(async (req) => {
     let repairs = 0;
     let validationErrors: string[] = [];
     let validationWarnings: string[] = [];
+    // Design problems (the circuit loads but would not work). They drive
+    // repair rounds like format errors, but if they survive the repairs the
+    // circuit is still delivered, with the problems shown as warnings.
+    let designProblems: string[] = [];
     let circuit: unknown = null;
 
     // Repair loop: validate -> feed errors back -> retry.
@@ -257,18 +279,23 @@ Deno.serve(async (req) => {
         validationErrors = ["The reply did not follow the response schema."];
       } else if (reply.action === "none") {
         validationErrors = [];
+        designProblems = [];
         break;
       } else {
         validationErrors = [];
+        designProblems = [];
         try {
           circuit = JSON.parse(reply.circuit_json);
           const v = validateCircuit(circuit, catalogue, simulator);
           validationErrors = v.errors;
           validationWarnings = v.warnings;
+          if (v.errors.length === 0 && simulator === "analog") {
+            designProblems = checkElectrical(circuit, catalogue);
+          }
         } catch (_) {
           validationErrors = ["circuit_json is not valid JSON."];
         }
-        if (validationErrors.length === 0) break;
+        if (validationErrors.length === 0 && designProblems.length === 0) break;
       }
       if (repairs >= MAX_REPAIRS) break;
       if (remainingMs() < REPAIR_MIN_MS) break; // not enough time to fix it
@@ -280,9 +307,11 @@ Deno.serve(async (req) => {
       contents.push({
         role: "user",
         parts: [{
-          text:
-            "Your circuit_json was rejected by the VoltSim validator:\n" +
-            validationErrors.map((e) => `- ${e}`).join("\n") +
+          text: (validationErrors.length > 0
+            ? "Your circuit_json was rejected by the VoltSim validator:\n" +
+              validationErrors.map((e) => `- ${e}`).join("\n")
+            : "Your circuit loads, but an electrical check found problems that would stop it working:\n" +
+              designProblems.map((e) => `- ${e}`).join("\n")) +
             "\nReturn the corrected, COMPLETE circuit in the same response format. Fix only these problems.",
         }],
       });
@@ -321,6 +350,7 @@ Deno.serve(async (req) => {
     const warnings = [
       ...reply.warnings,
       ...validationWarnings.filter((w) => !reply!.warnings.includes(w)),
+      ...designProblems.filter((w) => !reply!.warnings.includes(w)),
     ];
     const toolActions = reply.action === "none" ? null : {
       action: reply.action,

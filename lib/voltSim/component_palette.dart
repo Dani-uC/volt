@@ -501,6 +501,8 @@ final ComponentDef kGroundComponent = ComponentDef(
   size: const Size(2, 2),
   pins: const [Offset(1, 0)],
   isGround: true,
+  // Upright: pin on top, bars underneath (the usual schematic orientation).
+  defaultRotationQuarterTurns: 0,
 );
 
 /// Full placeable palette: the 96 catalogue entries plus the Ground utility.

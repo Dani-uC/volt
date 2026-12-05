@@ -17,6 +17,7 @@ import '../circuit_serializer.dart' show CircuitFormatException;
 import '../sim_view.dart';
 import 'ai_circuit_builder.dart';
 import 'ai_context.dart';
+import 'ai_sim_check.dart';
 import 'voltsim_ai_service.dart';
 
 /// Opens the VoltSim AI assistant over the simulator.
@@ -83,6 +84,21 @@ class _Message {
 
   _ProposalState state = _ProposalState.proposed;
   String? engineMessage;
+
+  /// The user message this answers (kept for feedback records).
+  String? prompt;
+
+  /// The circuit was test-run before being shown.
+  bool simChecked = false;
+
+  /// What the test run found (empty = it ran cleanly).
+  List<String> simProblems = const [];
+
+  /// Volt fixed a problem the test run found before showing this.
+  bool autoFixed = false;
+
+  /// 1 = thumbs up, -1 = thumbs down, null = not rated.
+  int? rating;
 }
 
 class VoltSimAssistantSheet extends StatefulWidget {
@@ -122,6 +138,8 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
   final _messages = <_Message>[];
   final _images = <Uint8List>[];
   bool _busy = false; // waiting for Gemini
+  static const _thinking = 'Volt is thinking…';
+  String _status = _thinking;
   bool _compressing = false;
   bool _buildFromImage = true;
 
@@ -213,12 +231,14 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
       final stored = await VoltSimAiService.loadMessages(id);
       if (!mounted || _sessionId != id) return;
       setState(() {
+        String? lastPrompt;
         for (final m in stored) {
-          _messages.add(
-            m.isUser
-                ? _Message.user(m.content, imageCount: m.imageCount)
-                : _assistantMessage(m.toReply(id)),
-          );
+          if (m.isUser) {
+            lastPrompt = m.content;
+            _messages.add(_Message.user(m.content, imageCount: m.imageCount));
+          } else {
+            _messages.add(_assistantMessage(m.toReply(id))..prompt = lastPrompt);
+          }
         }
         _loadingSession = false;
       });
@@ -560,9 +580,12 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
       _remember();
       if (!mounted || seq != _reqSeq) return; // closed, or stopped by the user
 
+      final msg = await _testAndFix(_assistantMessage(reply), text, seq);
+      if (msg == null || !mounted || seq != _reqSeq) return;
       setState(() {
-        _messages.add(_assistantMessage(reply));
+        _messages.add(msg..prompt = text);
         _busy = false;
+        _status = _thinking;
       });
     } on AiAssistantException catch (e) {
       if (!mounted || seq != _reqSeq) return;
@@ -573,6 +596,7 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
         _images.addAll(images);
         _messages.add(_Message.error(e.message));
         _busy = false;
+        _status = _thinking;
         // The thread was deleted elsewhere: carry on in a fresh one.
         if (e.code == 'session_not_found') {
           _sessionId = null;
@@ -598,7 +622,144 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
       }
       _pendingImages = const [];
       _busy = false;
+      _status = _thinking;
     });
+  }
+
+  /// Test-runs a proposed analog circuit in a private simulator before it is
+  /// shown. If something fails (solver error, a part burns out, an LED stays
+  /// dark) the findings go back to the AI once for a corrected circuit, which
+  /// is tested again. Returns null if the request was stopped meanwhile.
+  Future<_Message?> _testAndFix(_Message msg, String prompt, int seq) async {
+    final build = msg.build;
+    if (_digital || build == null) return msg;
+
+    if (mounted) setState(() => _status = 'Testing the circuit in the simulator…');
+    final first = await simCheckCircuit(build.document);
+    if (!mounted || seq != _reqSeq) return null;
+    msg.simChecked = first.ran;
+    msg.simProblems = first.problems;
+    if (!first.ran || first.ok) return msg;
+
+    setState(() => _status = 'Found a problem. Volt is fixing it…');
+    try {
+      final fixed = await VoltSimAiService.ask(
+        digital: _digital,
+        prompt: '(Automatic simulator check) The simulator test-ran your '
+            'circuit and found:\n'
+            '${first.problems.map((p) => '- $p').join('\n')}\n'
+            'Fix these problems and return the complete corrected circuit.',
+        sessionId: _sessionId,
+        circuitId: widget.circuitId,
+        circuit: circuitContext(widget.board, digital: _digital),
+        simState: buildSimulationState(widget.board, widget.sim),
+        proposedCircuit: msg.reply?.circuit,
+      );
+      _sessionId = fixed.sessionId ?? _sessionId;
+      _remember();
+      if (!mounted || seq != _reqSeq) return null;
+      final fixedMsg = _assistantMessage(fixed);
+      final fixedBuild = fixedMsg.build;
+      if (fixedBuild == null) return msg; // keep the first answer + findings
+
+      setState(() => _status = 'Testing the fixed circuit…');
+      final second = await simCheckCircuit(fixedBuild.document);
+      if (!mounted || seq != _reqSeq) return null;
+      if (second.ran && second.problems.length > first.problems.length) {
+        return msg; // the "fix" made it worse: show the original
+      }
+      return fixedMsg
+        ..simChecked = second.ran
+        ..simProblems = second.problems
+        ..autoFixed = true;
+    } on AiAssistantException {
+      return msg; // show the first answer with what the test run found
+    }
+  }
+
+  // --------------------------------------------------------------- feedback
+
+  Future<void> _rate(_Message m, int value) async {
+    if (m.rating != null) return;
+    String? comment;
+    if (value < 0) {
+      comment = await _askWhatWentWrong();
+      if (!mounted) return;
+    }
+    setState(() => m.rating = value);
+    unawaited(VoltSimAiService.sendFeedback(
+      rating: value,
+      reply: m.text,
+      prompt: m.prompt,
+      sessionId: _sessionId,
+      comment: comment,
+      circuit: m.reply?.circuit,
+      simProblems: m.simProblems,
+      model: m.reply?.model,
+      digital: _digital,
+    ));
+    _showSnack(value > 0 ? 'Thanks for the feedback!' : 'Thanks, that helps Volt improve.');
+  }
+
+  Future<String?> _askWhatWentWrong() {
+    final c = TextEditingController();
+    return showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: _card,
+        title: const Text('What went wrong?', style: TextStyle(color: _text)),
+        content: TextField(
+          controller: c,
+          autofocus: true,
+          maxLines: 3,
+          maxLength: 500,
+          style: const TextStyle(color: _text),
+          decoration: const InputDecoration(
+            hintText: 'Optional: e.g. "the LED is backwards"',
+            hintStyle: TextStyle(color: _dim),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Skip'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, c.text),
+            child: const Text('Send'),
+          ),
+        ],
+      ),
+    ).whenComplete(c.dispose);
+  }
+
+  Widget _ratingRow(_Message m) {
+    Widget button(int value, IconData off, IconData on, String tip) {
+      final selected = m.rating == value;
+      return IconButton(
+        tooltip: tip,
+        visualDensity: VisualDensity.compact,
+        padding: EdgeInsets.zero,
+        constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+        iconSize: 17,
+        onPressed: m.rating == null ? () => _rate(m, value) : null,
+        icon: Icon(
+          selected ? on : off,
+          color: selected ? _phosphor : _dim,
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          button(1, Icons.thumb_up_outlined, Icons.thumb_up, 'Good answer'),
+          button(-1, Icons.thumb_down_outlined, Icons.thumb_down, 'Bad answer'),
+        ],
+      ),
+    );
   }
 
   // ----------------------------------------------------------------- apply
@@ -789,17 +950,17 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
     );
   }
 
-  Widget _typing() => const Padding(
-    padding: EdgeInsets.symmetric(vertical: 6),
+  Widget _typing() => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 6),
     child: Row(
       children: [
-        SizedBox(
+        const SizedBox(
           width: 44,
           height: 44,
           child: VoltMascot(size: 44, emotion: VoltEmotion.thinking),
         ),
-        SizedBox(width: 8),
-        Text('Volt is thinking…', style: TextStyle(color: _dim)),
+        const SizedBox(width: 8),
+        Flexible(child: Text(_status, style: const TextStyle(color: _dim))),
       ],
     ),
   );
@@ -907,6 +1068,7 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
               ),
             ],
             if (m.build != null) _proposal(m),
+            _ratingRow(m),
           ],
         ),
       ),
@@ -969,6 +1131,23 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
               _warn,
               'This replaces what is on the canvas. You can undo it.',
             ),
+          ],
+          if (m.simChecked && m.simProblems.isEmpty)
+            _note(
+              Icons.check_circle_outline,
+              _phosphor,
+              m.autoFixed
+                  ? 'Test-ran in the simulator. Volt found a problem, fixed it, '
+                        'and it now runs cleanly.'
+                  : 'Test-ran in the simulator: it runs cleanly.',
+            ),
+          if (m.simProblems.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            const Text(
+              'The simulator test run found',
+              style: TextStyle(color: _danger, fontWeight: FontWeight.w700, fontSize: 12),
+            ),
+            for (final p in m.simProblems) _note(Icons.error_outline, _danger, p),
           ],
           const SizedBox(height: 6),
           for (final l in lines)

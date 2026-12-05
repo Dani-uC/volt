@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:ui' show Offset, Rect;
+
 import 'package:flutter_test/flutter_test.dart';
 
 import '../lib/voltSim/ai/ai_catalogue.dart';
@@ -32,7 +35,138 @@ AiBuildResult _prepare(Map<String, dynamic> json, CircuitBoard board,
       action: action,
     );
 
+Map<String, dynamic> _switchCircuit() => {
+  'format': 'voltsim-circuit',
+  'version': 1,
+  'components': [
+    {'id': 'c0', 'type': 'DC voltage source', 'x': 1, 'y': 1, 'label': 'V1', 'params': {'volts': 9}},
+    {'id': 'c1', 'type': 'Resistor', 'x': 1, 'y': 1, 'label': 'RB', 'params': {'ohms': 10000}},
+    {'id': 'c2', 'type': 'NPN BJT', 'x': 1, 'y': 1, 'label': 'Q1', 'params': {}},
+    {'id': 'c3', 'type': 'Resistor', 'x': 1, 'y': 1, 'label': 'RL', 'params': {'ohms': 470}},
+    {'id': 'c4', 'type': 'LED', 'x': 1, 'y': 1, 'label': 'LED1', 'params': {}},
+    {'id': 'c5', 'type': 'Ground', 'x': 1, 'y': 1, 'label': 'GND1', 'params': {}},
+  ],
+  'wires': [
+    // deliberately long, criss-crossing order
+    {'id': 'w0', 'from': {'component': 'c5', 'pin': 0}, 'to': {'component': 'c2', 'pin': 2}},
+    {'id': 'w1', 'from': {'component': 'c0', 'pin': 0}, 'to': {'component': 'c1', 'pin': 0}},
+    {'id': 'w2', 'from': {'component': 'c1', 'pin': 1}, 'to': {'component': 'c2', 'pin': 1}},
+    {'id': 'w3', 'from': {'component': 'c3', 'pin': 0}, 'to': {'component': 'c1', 'pin': 0}},
+    {'id': 'w4', 'from': {'component': 'c3', 'pin': 1}, 'to': {'component': 'c4', 'pin': 0}},
+    {'id': 'w5', 'from': {'component': 'c4', 'pin': 1}, 'to': {'component': 'c2', 'pin': 0}},
+    {'id': 'w6', 'from': {'component': 'c0', 'pin': 1}, 'to': {'component': 'c5', 'pin': 0}},
+  ],
+};
+
+/// Pins grouped into nets, as sets of "id:pin" strings.
+Set<Set<String>> _nets(Iterable<PlacedComponent> parts, Iterable<Wire> wires) {
+  final parent = <String, String>{};
+  String find(String x) {
+    while (parent[x] != x) {
+      x = parent[x]!;
+    }
+    return x;
+  }
+
+  for (final p in parts) {
+    for (var i = 0; i < p.def.pins.length; i++) {
+      parent['${p.id}:$i'] = '${p.id}:$i';
+    }
+  }
+  for (final w in wires) {
+    final a = find('${w.fromRef.componentId}:${w.fromRef.pinIndex}');
+    final b = find('${w.toRef.componentId}:${w.toRef.pinIndex}');
+    if (a != b) parent[a] = b;
+  }
+  final groups = <String, Set<String>>{};
+  for (final k in parent.keys) {
+    (groups[find(k)] ??= {}).add(k);
+  }
+  return {
+    for (final g in groups.values)
+      if (g.length > 1) g,
+  };
+}
+
+Rect _rect(PlacedComponent c) {
+  final odd = c.rotationQuarterTurns.isOdd;
+  final w = odd ? c.def.size.height : c.def.size.width;
+  final h = odd ? c.def.size.width : c.def.size.height;
+  final centre =
+      c.gridPosition + Offset(c.def.size.width / 2, c.def.size.height / 2);
+  return Rect.fromCenter(center: centre, width: w, height: h);
+}
+
+void _expectTidy(AiBuildResult r, Map<String, dynamic> json) {
+  final doc = r.document;
+  // same electrical connections as the model's wiring
+  final original = decodeCircuit(
+    jsonEncode(json),
+    catalogue: kComponentPalette,
+    simulator: kSimulatorAnalog,
+  );
+  expect(
+    _nets(doc.components, doc.wires),
+    _nets(original.components, original.wires),
+  );
+  // a tree per net: never more wires than needed
+  final pins = _nets(doc.components, doc.wires)
+      .fold<int>(0, (n, g) => n + g.length - 1);
+  expect(doc.wires.length, pins);
+  // nothing overlaps
+  final rects = doc.components.map(_rect).toList();
+  for (var i = 0; i < rects.length; i++) {
+    for (var j = i + 1; j < rects.length; j++) {
+      expect(rects[i].deflate(0.01).overlaps(rects[j].deflate(0.01)), isFalse,
+          reason: '${doc.components[i].label} overlaps ${doc.components[j].label}');
+    }
+  }
+  // Ground stands upright, below the supply
+  for (final g in doc.components.where((c) => c.def.isGround)) {
+    expect(g.rotationQuarterTurns, 0);
+  }
+}
+
 void main() {
+  test('ground is placed upright by default', () {
+    expect(kGroundComponent.defaultRotationQuarterTurns, 0);
+    final board = CircuitBoard();
+    final id = board.addComponent(kGroundComponent, const Offset(20, 20));
+    expect(board.components[id]!.rotationQuarterTurns, 0);
+  });
+
+  test('LED circuit: schematic layout, same connections, no overlaps', () {
+    final r = _prepare(_ledCircuit(), CircuitBoard());
+    _expectTidy(r, _ledCircuit());
+    final byLabel = {for (final c in r.document.components) c.label: c};
+    // supply upright with + on top, LED hanging down to the ground line
+    final v1 = byLabel['V1']!;
+    expect(v1.pinWorldPosition(0).dy, lessThan(v1.pinWorldPosition(1).dy));
+    final led = byLabel['LED1']!;
+    expect(led.pinWorldPosition(0).dy, lessThan(led.pinWorldPosition(1).dy));
+    expect(led.pinWorldPosition(1).dy, v1.pinWorldPosition(1).dy);
+    // R1 runs along the top, left to right
+    final r1 = byLabel['R1']!;
+    expect(r1.pinWorldPosition(0).dy, r1.pinWorldPosition(1).dy);
+    expect(r1.pinWorldPosition(0).dx, lessThan(r1.pinWorldPosition(1).dx));
+  });
+
+  test('transistor switch: load and transistor in one column, base fed from the side', () {
+    final r = _prepare(_switchCircuit(), CircuitBoard());
+    _expectTidy(r, _switchCircuit());
+    final byLabel = {for (final c in r.document.components) c.label: c};
+    final q = byLabel['Q1']!;
+    expect(q.rotationQuarterTurns, 0, reason: 'collector up, emitter down');
+    final rl = byLabel['RL']!, led = byLabel['LED1']!;
+    final x = q.pinWorldPosition(0).dx;
+    expect(rl.pinWorldPosition(0).dx, x);
+    expect(led.pinWorldPosition(1).dx, x);
+    expect(led.pinWorldPosition(1).dy, lessThan(q.pinWorldPosition(0).dy));
+    final rb = byLabel['RB']!;
+    expect(rb.pinWorldPosition(1).dy, q.pinWorldPosition(1).dy,
+        reason: 'base resistor lines up with the base');
+  });
+
   test('valid circuit loads; overlapping model coordinates are re-laid out', () {
     final board = CircuitBoard();
     final r = _prepare(_ledCircuit(), board);

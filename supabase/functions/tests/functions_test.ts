@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 
 import { generateJson, GeminiError, parseRetryDelay } from "../_shared/gemini.ts";
 import { decide, normaliseVerdict, buildModerationUserText } from "../_shared/moderation_policy.ts";
-import { validateCircuit, sanitiseCatalogue } from "../_shared/circuit_validator.ts";
+import { validateCircuit, sanitiseCatalogue, checkElectrical } from "../_shared/circuit_validator.ts";
 import { sanitiseMessages, normaliseReply, buildSystemPrompt } from "../_shared/assistant_prompt.ts";
 import { bucketKey, secondsUntilReset } from "../_shared/quota.ts";
 import { isUuid, titleFromPrompt, loadHistory, HISTORY_LIMIT } from "../_shared/chat_history.ts";
@@ -211,6 +211,59 @@ const good = () => ({
     { id: "w2", from: { component: "c2", pin: 1 }, to: { component: "c3", pin: 0 } },
     { id: "w3", from: { component: "c0", pin: 1 }, to: { component: "c3", pin: 0 } },
   ],
+});
+
+// --------------------------------------------------------- electrical checks
+const ECAT = sanitiseCatalogue([
+  { type: "Resistor", pins: ["A", "B"], params: { ohms: 1000 } },
+  { type: "DC voltage source", pins: ["+", "-"], params: { volts: 5 } },
+  { type: "LED", pins: ["anode", "cathode"], params: { colorIndex: 0 } },
+  { type: "NPN BJT", pins: ["collector", "base", "emitter"], params: { BF: 100 } },
+  { type: "Ground", pins: ["gnd"], params: {}, ground: true },
+])!;
+const wire = (id: string, a: string, ap: number, b: string, bp: number) =>
+  ({ id, from: { component: a, pin: ap }, to: { component: b, pin: bp } });
+
+test("electrical: the good LED circuit passes", () => {
+  assert.deepEqual(checkElectrical(good(), ECAT), []);
+});
+
+test("electrical: LED straight across the supply is caught", () => {
+  const c = good();
+  c.components.splice(1, 1); // drop R1
+  c.wires = [wire("w0", "c0", 0, "c2", 0), wire("w1", "c2", 1, "c3", 0), wire("w2", "c0", 1, "c3", 0)];
+  assert.match(checkElectrical(c, ECAT).join("\n"), /LED1 .*no current-limiting resistor/);
+});
+
+test("electrical: missing ground, shorted source, open pin", () => {
+  const c = good();
+  c.components.pop(); // no ground
+  c.wires = [wire("w0", "c0", 0, "c1", 0), wire("w1", "c1", 1, "c2", 0), wire("w2", "c0", 0, "c0", 1)];
+  const all = checkElectrical(c, ECAT).join("\n");
+  assert.match(all, /no Ground/);
+  assert.match(all, /LED1 has unconnected pin\(s\) 1/);
+});
+
+test("electrical: BJT base on the supply is caught, base resistor passes", () => {
+  const comps = [
+    { id: "c0", type: "DC voltage source", x: 5, y: 5, rotation: 0, label: "V1", params: { volts: 9 } },
+    { id: "c1", type: "Resistor", x: 5, y: 5, rotation: 0, label: "RL", params: {} },
+    { id: "c2", type: "NPN BJT", x: 5, y: 5, rotation: 0, label: "Q1", params: {} },
+    { id: "c3", type: "Ground", x: 5, y: 5, rotation: 0, label: "GND1", params: {} },
+    { id: "c4", type: "Resistor", x: 5, y: 5, rotation: 0, label: "RB", params: {} },
+  ];
+  const base = [wire("w0", "c0", 0, "c1", 0), wire("w1", "c1", 1, "c2", 0), wire("w2", "c2", 2, "c3", 0), wire("w3", "c0", 1, "c3", 0)];
+  const bad = { format: "voltsim-circuit", version: 1, components: comps.slice(0, 4), wires: [...base, wire("w4", "c0", 0, "c2", 1)] };
+  assert.match(checkElectrical(bad, ECAT).join("\n"), /Q1's base is wired straight/);
+  const ok = { format: "voltsim-circuit", version: 1, components: comps, wires: [...base, wire("w4", "c0", 0, "c4", 0), wire("w5", "c4", 1, "c2", 1)] };
+  assert.deepEqual(checkElectrical(ok, ECAT), []);
+});
+
+test("prompt: analog prompt carries design rules and worked examples", () => {
+  const s = buildSystemPrompt("analog", ECAT);
+  assert.match(s, /DESIGN RULES/);
+  assert.match(s, /WORKED EXAMPLES/);
+  assert.doesNotMatch(buildSystemPrompt("digital", ECAT), /WORKED EXAMPLES/);
 });
 
 test("validator: accepts a good circuit with no warnings", () => {

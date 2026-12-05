@@ -8,6 +8,7 @@ import '../circuit_model.dart';
 import '../circuit_serializer.dart';
 import '../component_palette.dart';
 import '../voltSim_Engine/netlist_builder.dart' show buildNetlist;
+import 'schematic_layout.dart';
 
 /// What the assistant wants to do with the canvas.
 enum AiAction { none, replaceCircuit, modifyCircuit }
@@ -65,7 +66,8 @@ class AiBuildResult {
 ///  1. strict AI checks (unknown parameter keys, label rules),
 ///  2. layout normalisation (the model's coordinates are only hints),
 ///  3. [decodeCircuit], the authoritative loader validation,
-///  4. a dry-run [buildNetlist] on a scratch board.
+///  4. a clean schematic layout + re-wiring ([SchematicLayout]),
+///  5. a dry-run [buildNetlist] on a scratch board.
 class AiCircuitBuilder {
   const AiCircuitBuilder._();
 
@@ -167,11 +169,24 @@ class AiCircuitBuilder {
           d.x = existing.gridPosition.dx;
           d.y = existing.gridPosition.dy;
           d.rotation = existing.rotationQuarterTurns % 4;
+          d.flipped = existing.flipped;
           fixed.add(d.id);
         }
       }
     }
-    _layout(comps, rawWires, fixed);
+    // Simple packing first: it is the fallback if the schematic layout
+    // below cannot fit the circuit.
+    CircuitFormatException? packingError;
+    try {
+      _layout(comps, rawWires, fixed);
+    } on CircuitFormatException catch (e) {
+      packingError = e;
+      for (final d in comps) {
+        if (fixed.contains(d.id)) continue;
+        d.x = d.x.clamp(1.0, CircuitBoard.gridExtent - 12).roundToDouble();
+        d.y = d.y.clamp(1.0, CircuitBoard.gridExtent - 12).roundToDouble();
+      }
+    }
 
     // ---- 3. authoritative validation ------------------------------------
     var maxId = -1;
@@ -195,6 +210,7 @@ class AiCircuitBuilder {
             'x': d.x,
             'y': d.y,
             'rotation': d.rotation,
+            if (d.flipped) 'flipped': true,
             'label': d.label,
             'params': d.params,
           },
@@ -202,7 +218,7 @@ class AiCircuitBuilder {
       'wires': rawWires,
     };
 
-    final CircuitDocument doc;
+    CircuitDocument doc;
     try {
       doc = decodeCircuit(
         jsonEncode(normalised),
@@ -215,7 +231,10 @@ class AiCircuitBuilder {
       throw CircuitFormatException('The AI circuit could not be read.');
     }
 
-    // ---- 4. dry run on a scratch board ----------------------------------
+    // ---- 4. schematic layout + tidy wiring ------------------------------
+    doc = _tidy(doc, fixed, digital, packingError);
+
+    // ---- 5. dry run on a scratch board ----------------------------------
     if (!digital) {
       final scratch = CircuitBoard()
         ..loadCircuit(
@@ -253,6 +272,51 @@ class AiCircuitBuilder {
   // ---------------------------------------------------------------------
   // layout
   // ---------------------------------------------------------------------
+
+  /// Re-lays out [doc] as a readable schematic and re-wires each net along
+  /// short runs. Connectivity is unchanged. Falls back to the packed layout
+  /// (already in [doc]) if the schematic would not fit.
+  static CircuitDocument _tidy(
+    CircuitDocument doc,
+    Set<String> fixed,
+    bool digital,
+    CircuitFormatException? packingError,
+  ) {
+    final before = {
+      for (final c in doc.components)
+        c.id: (c.gridPosition, c.rotationQuarterTurns),
+    };
+    try {
+      final wires = SchematicLayout.run(
+        parts: doc.components,
+        wires: doc.wires,
+        fixed: fixed,
+        digital: digital,
+      );
+      var next = doc.nextId;
+      for (final id in [
+        ...doc.components.map((c) => c.id),
+        ...wires.map((w) => w.id),
+      ]) {
+        final n = id.length > 1 ? int.tryParse(id.substring(1)) : null;
+        if (n != null && n >= next) next = n + 1;
+      }
+      return CircuitDocument(
+        components: doc.components,
+        wires: wires,
+        nextId: next,
+        simulator: doc.simulator,
+      );
+    } on StateError {
+      if (packingError != null) throw packingError;
+      for (final c in doc.components) {
+        final b = before[c.id]!;
+        c.gridPosition = b.$1;
+        c.rotationQuarterTurns = b.$2;
+      }
+      return doc;
+    }
+  }
 
   /// The UI reads many parameters as double, but JSON writes 1000.0 as 1000
   /// and a model may do the same. Match the default's numeric kind.
@@ -418,5 +482,6 @@ class _Draft {
   double x;
   double y;
   int rotation;
+  bool flipped = false;
   final Map<String, dynamic> params;
 }

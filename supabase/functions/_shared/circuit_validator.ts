@@ -234,6 +234,165 @@ export function validateCircuit(
   return { errors, warnings };
 }
 
+/**
+ * Electrical sanity checks for an ANALOG circuit that already passed
+ * [validateCircuit]. These catch circuits that load fine but cannot work:
+ * no ground, shorted supplies, LEDs with nothing to limit their current,
+ * a transistor base tied straight to a supply, parts left half-connected.
+ * Returned as plain sentences the model can act on in a repair round.
+ */
+export function checkElectrical(
+  circuit: unknown,
+  catalogue: CatalogueEntry[],
+): string[] {
+  if (!isObj(circuit) || !Array.isArray(circuit.components)) return [];
+  const defs = new Map(catalogue.map((e) => [e.type, e]));
+  interface Part { id: string; label: string; def: CatalogueEntry }
+  const parts: Part[] = [];
+  for (const raw of circuit.components) {
+    if (!isObj(raw) || typeof raw.id !== "string") continue;
+    const def = defs.get(String(raw.type));
+    if (!def) continue;
+    parts.push({ id: raw.id, label: String(raw.label ?? raw.id), def });
+  }
+  const byId = new Map(parts.map((p) => [p.id, p]));
+
+  // nets by union-find over "id:pin"
+  const parent = new Map<string, string>();
+  const find = (x: string): string => {
+    while (parent.get(x) !== x) x = parent.get(x)!;
+    return x;
+  };
+  for (const p of parts) {
+    p.def.pins.forEach((_, i) => parent.set(`${p.id}:${i}`, `${p.id}:${i}`));
+  }
+  const wired = new Set<string>();
+  for (const w of Array.isArray(circuit.wires) ? circuit.wires : []) {
+    if (!isObj(w) || !isObj(w.from) || !isObj(w.to)) continue;
+    const a = `${w.from.component}:${w.from.pin}`;
+    const b = `${w.to.component}:${w.to.pin}`;
+    if (!parent.has(a) || !parent.has(b) || a === b) continue;
+    wired.add(a);
+    wired.add(b);
+    const ra = find(a), rb = find(b);
+    if (ra !== rb) parent.set(ra, rb);
+  }
+  const net = (p: Part, i: number) => find(`${p.id}:${i}`);
+
+  const roles = (p: Part) => p.def.pins.map((r) => r.toLowerCase());
+  const isVSource = (p: Part) =>
+    roles(p).join(",") === "+,-" && /voltage|battery/i.test(p.def.type);
+  const isDiodeLike = (p: Part) => roles(p).join(",") === "anode,cathode";
+  const isLed = (p: Part) => isDiodeLike(p) && /\bled\b/i.test(p.def.type);
+  const isBjt = (p: Part) => roles(p).join(",") === "collector,base,emitter";
+
+  const problems: string[] = [];
+  const grounds = parts.filter((p) => p.def.ground);
+  const groundNets = new Set(grounds.map((g) => net(g, 0)));
+
+  if (grounds.length === 0) {
+    problems.push(
+      "There is no Ground component. Add one (type \"Ground\") wired to the negative terminal of the main supply: it is the 0 V reference.",
+    );
+  } else if (!grounds.some((g) => wired.has(`${g.id}:0`))) {
+    problems.push("The Ground component is not wired to anything. Wire it to the supply's negative terminal.");
+  }
+
+  const sources = parts.filter(isVSource);
+  for (const s of sources) {
+    if (net(s, 0) === net(s, 1)) {
+      problems.push(`${s.label} is short-circuited: its + and - pins are on the same node.`);
+    }
+  }
+  for (let i = 0; i < sources.length; i++) {
+    for (let j = i + 1; j < sources.length; j++) {
+      const a = sources[i], b = sources[j];
+      const na = [net(a, 0), net(a, 1)].sort().join("|");
+      const nb = [net(b, 0), net(b, 1)].sort().join("|");
+      if (na === nb && net(a, 0) !== net(a, 1)) {
+        problems.push(`${a.label} and ${b.label} are wired directly in parallel; the solver cannot handle two ideal sources across the same nodes. Remove one.`);
+      }
+    }
+  }
+
+  // LEDs: is there a path from anode to cathode through only voltage
+  // sources and other diodes, i.e. nothing that limits the current?
+  const hardEdges = new Map<string, Array<[string, string]>>(); // net -> [part id, other net]
+  const addEdge = (p: Part, a: string, b: string) => {
+    if (!hardEdges.has(a)) hardEdges.set(a, []);
+    if (!hardEdges.has(b)) hardEdges.set(b, []);
+    hardEdges.get(a)!.push([p.id, b]);
+    hardEdges.get(b)!.push([p.id, a]);
+  };
+  for (const p of parts) {
+    if (isVSource(p) || isDiodeLike(p)) addEdge(p, net(p, 0), net(p, 1));
+  }
+  // all ground symbols are one node
+  const groundList = [...groundNets];
+  for (let i = 1; i < groundList.length; i++) {
+    const g = byId.get(grounds[0].id)!;
+    addEdge(g, groundList[0], groundList[i]);
+  }
+  const hasSource = sources.length > 0;
+  for (const led of parts.filter(isLed)) {
+    if (!hasSource) break;
+    const start = net(led, 0), goal = net(led, 1);
+    if (!wired.has(`${led.id}:0`) || !wired.has(`${led.id}:1`)) continue;
+    const seen = new Set([start]);
+    const queue = [start];
+    let viaSource = false, reached = false;
+    const sourceOnPath = new Map<string, boolean>([[start, false]]);
+    while (queue.length && !reached) {
+      const n = queue.shift()!;
+      for (const [pid, m] of hardEdges.get(n) ?? []) {
+        if (pid === led.id || seen.has(m)) continue;
+        const through = sourceOnPath.get(n)! || isVSource(byId.get(pid)!);
+        if (m === goal) {
+          reached = true;
+          viaSource = through;
+          break;
+        }
+        seen.add(m);
+        sourceOnPath.set(m, through);
+        queue.push(m);
+      }
+    }
+    if (reached && viaSource) {
+      problems.push(`${led.label} is connected straight across the supply with no current-limiting resistor, so it would burn out. Put a resistor in series (e.g. (Vsupply - 2 V) / 0.015 A).`);
+    }
+  }
+
+  // BJT base tied directly to a supply terminal
+  const sourceNets = new Set<string>();
+  for (const s of sources) {
+    for (const i of [0, 1]) {
+      const n = net(s, i);
+      if (!groundNets.has(n)) sourceNets.add(n);
+    }
+  }
+  for (const q of parts.filter(isBjt)) {
+    if (sourceNets.has(net(q, 1))) {
+      problems.push(`${q.label}'s base is wired straight to a voltage source; add a base resistor (typically 1 kΩ-10 kΩ) between them.`);
+    }
+  }
+
+  // half-connected parts (every pin of a 2- or 3-pin part must be wired)
+  for (const p of parts) {
+    if (p.def.ground || p.def.pins.length > 3) continue;
+    const open = p.def.pins
+      .map((role, i) => ({ role, i }))
+      .filter(({ i }) => !wired.has(`${p.id}:${i}`));
+    if (open.length === p.def.pins.length) {
+      problems.push(`${p.label} (${p.def.type}) is not connected to anything: wire it in or remove it.`);
+    } else if (open.length > 0) {
+      problems.push(
+        `${p.label} has unconnected pin(s) ${open.map(({ i, role }) => `${i} (${role})`).join(", ")}: an open pin means no current flows through it.`,
+      );
+    }
+  }
+  return problems.slice(0, 15);
+}
+
 /** Human-readable catalogue block for the system prompt (compact). */
 export function catalogueForPrompt(catalogue: CatalogueEntry[]): string {
   return catalogue

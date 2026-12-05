@@ -45,6 +45,36 @@ export function normaliseReply(raw: unknown): AssistantReply | null {
   };
 }
 
+const ANALOG_DESIGN_RULES = `DESIGN RULES (a circuit must WORK in the simulator, not just load)
+Before answering, trace every loop from the supply + back to its - and check each rule:
+- Every circuit has one Ground, wired to the negative terminal of the main supply.
+- LEDs always get a series resistor: R = (Vsupply - Vled) / I, with Vled ≈ 2 V (red/green/yellow) or 3 V (blue/white) and I = 10-15 mA. 9 V -> 470 Ω; 5 V -> 220 Ω; 3.3 V -> 100 Ω. Anode (pin 0) towards +, cathode (pin 1) towards ground.
+- Never put a voltage source's + and - on the same node, and never two ideal voltage sources across the same two nodes.
+- BJT switch (low side): load between + and collector, emitter to ground, base driven through a 1 kΩ-10 kΩ resistor. Never wire a base straight to a source.
+- MOSFET switch: load between + and drain, source to ground, gate driven directly or through 100 Ω, plus a 10 kΩ-100 kΩ pull-down from gate to ground.
+- Op-amps here have implicit supply rails: feed back from output to the inverting input; tie unused + inputs to ground or a reference.
+- Capacitors and inductors need a DC path: every node must reach ground through resistors, sources or inductors.
+- Wire every pin of every part. Do not leave parts floating.
+- Pick standard values (E12: 10, 12, 15, 18, 22, 27, 33, 39, 47, 56, 68, 82 × 10^n) and keep currents within part ratings.
+
+WORKED EXAMPLES (correct, complete; copy the patterns)
+1. LED on 9 V: V1 "DC voltage source" volts=9; R1 "Resistor" ohms=470; LED1 "LED"; GND1 "Ground".
+   wires: V1.0-R1.0, R1.1-LED1.0, LED1.1-GND1.0, V1.1-GND1.0
+2. Voltage divider 12 V -> 4 V: V1 volts=12; R1 ohms=20000; R2 ohms=10000; GND1.
+   wires: V1.0-R1.0, R1.1-R2.0, R2.1-GND1.0, V1.1-GND1.0   (output is the R1/R2 node)
+3. NPN switch driving an LED from 9 V: V1 volts=9; RB "Resistor" ohms=10000; Q1 "NPN BJT"; RL ohms=470; LED1; GND1.
+   wires: V1.0-RL.0, RL.1-LED1.0, LED1.1-Q1.0 (collector), V1.0-RB.0, RB.1-Q1.1 (base), Q1.2 (emitter)-GND1.0, V1.1-GND1.0
+4. RC low-pass (fc ≈ 1.6 kHz): V1 "AC voltage source"; R1 ohms=1000; C1 farads=0.0000001; GND1.
+   wires: V1.0-R1.0, R1.1-C1.0, C1.1-GND1.0, V1.1-GND1.0   (output across C1)
+5. Inverting amplifier, gain -10: V1 source; RIN ohms=1000; RF ohms=10000; U1 "Ideal op-amp"; GND1.
+   wires: V1.0-RIN.0, RIN.1-U1.1 (inverting), RF.0-U1.1, RF.1-U1.2 (output), U1.0 (non-inverting)-GND1.0, V1.1-GND1.0
+(In these lines "X.n" means pin n of the part labelled X; in circuit_json use component ids. Check exact type names and param keys against the catalogue below.)`;
+
+const DIGITAL_DESIGN_RULES = `DESIGN RULES
+- Drive every gate input from a Toggle switch, Clock or Constant part (or another gate's output). Never leave an input floating.
+- One output may feed many inputs, but never wire two outputs together.
+- Add an output/display part from the catalogue on every signal the user asked to see.`;
+
 export function buildSystemPrompt(simulator: Simulator, catalogue: CatalogueEntry[]): string {
   const digital = simulator === "digital";
   return `You are the VoltSim assistant inside Volt, an electronics learning app. VoltSim is a ${digital ? "DIGITAL (event-driven logic)" : "ANALOG (SPICE-style MNA)"} circuit simulator running on the user's phone. You help users understand, debug and BUILD circuits. The simulator engine is authoritative for physics: never claim to have simulated anything yourself; reason from the simulation state you are given, and say when something is unknown.
@@ -79,6 +109,8 @@ Rules:
 7. x, y are grid cells (0..200), only a rough layout hint (left-to-right signal flow, about 10-14 cells apart, rotation ${digital ? "0" : "2"} by default); the app re-lays out overlapping parts itself, so do not spend effort on geometry.
 8. Keep circuits as small as the task allows (max 150 components).
 ${digital ? "" : "9. Source polarity: for sources, pin 0 is the positive terminal, pin 1 the negative. Diodes/LEDs: pin 0 = anode, pin 1 = cathode. Op-amps: pin 0 = non-inverting (+), pin 1 = inverting (-), pin 2 = output (supply rails are implicit)."}
+
+${digital ? DIGITAL_DESIGN_RULES : ANALOG_DESIGN_RULES}
 
 CATALOGUE (type | pin index=role | params with default values)
 ${catalogueForPrompt(catalogue)}
@@ -123,11 +155,17 @@ export function buildContextText(
   circuit: unknown,
   simState: unknown,
   intent: string,
+  proposed: unknown = null,
 ): string {
   const parts: string[] = [];
   if (intent === "image_to_circuit") {
     parts.push(
       "TASK: Convert the attached image into a VoltSim circuit (action replace_circuit). Report unclear parts in warnings and assumptions.",
+    );
+  }
+  if (intent === "sim_repair" && proposed) {
+    parts.push(
+      "TASK: Your last proposed circuit (PROPOSED_CIRCUIT, not yet on the canvas) was test-run in the real simulator and failed (details in the user message). Return the corrected COMPLETE circuit with the same action as before (replace_circuit, or modify_circuit relative to CURRENT_CIRCUIT). Keep the parts and values that were fine. In reply, say in one or two sentences what you fixed.",
     );
   }
   const clip = (v: unknown, n: number) => {
@@ -137,5 +175,8 @@ export function buildContextText(
   if (circuit) parts.push(`CURRENT_CIRCUIT: ${clip(circuit, 60_000)}`);
   else parts.push("CURRENT_CIRCUIT: (empty canvas)");
   if (simState) parts.push(`SIMULATION_STATE: ${clip(simState, 20_000)}`);
+  if (intent === "sim_repair" && proposed) {
+    parts.push(`PROPOSED_CIRCUIT: ${clip(proposed, 60_000)}`);
+  }
   return parts.join("\n\n");
 }
