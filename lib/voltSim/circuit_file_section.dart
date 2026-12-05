@@ -33,6 +33,12 @@ void rememberCircuitSource(CircuitBoard board, String cloudId, String name) {
   _sources[board] = _CircuitSource(cloudId: cloudId, name: name);
 }
 
+/// The cloud circuit [board] was opened from / saved to: (id, name).
+(String, String)? circuitSourceOf(CircuitBoard board) {
+  final s = _sources[board];
+  return s == null ? null : (s.cloudId, s.name);
+}
+
 /// Save / open the circuit as a JSON file, or copy / paste it as JSON text,
 /// or keep it in the cloud. A circuit opened from (or saved to) the cloud is
 /// remembered, so edits can be saved back with one tap.

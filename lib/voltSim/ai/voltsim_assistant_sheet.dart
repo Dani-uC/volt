@@ -57,14 +57,16 @@ class _Message {
   _Message.user(this.text, {this.imageCount = 0})
     : isUser = true,
       isError = false,
+      offline = false,
       reply = null,
       build = null,
       buildError = null;
   _Message.assistant(this.text, {this.reply, this.build, this.buildError})
     : isUser = false,
       imageCount = 0,
-      isError = false;
-  _Message.error(this.text)
+      isError = false,
+      offline = false;
+  _Message.error(this.text, {this.offline = false})
     : isUser = false,
       isError = true,
       imageCount = 0,
@@ -74,6 +76,9 @@ class _Message {
 
   final bool isUser;
   final bool isError;
+
+  /// An error because the device has no internet connection.
+  final bool offline;
   final String text;
   final int imageCount;
   final AiAssistantReply? reply;
@@ -249,7 +254,7 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
       setState(() {
         _loadingSession = false;
         _sessionId = null;
-        _messages.add(_Message.error(e.message));
+        _messages.add(_Message.error(e.message, offline: e.offline));
       });
       _remember();
     }
@@ -594,7 +599,7 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
         _messages.removeLast();
         _controller.text = text;
         _images.addAll(images);
-        _messages.add(_Message.error(e.message));
+        _messages.add(_Message.error(e.message, offline: e.offline));
         _busy = false;
         _status = _thinking;
         // The thread was deleted elsewhere: carry on in a fresh one.
@@ -998,6 +1003,51 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
               Text(m.text, style: const TextStyle(color: _text)),
             ],
           ),
+        ),
+      );
+    }
+    if (m.isError && m.offline) {
+      const amber = Color(0xFFFFC857);
+      final isLast = identical(m, _messages.last);
+      return Container(
+        margin: const EdgeInsets.only(bottom: 10, right: 48),
+        padding: const EdgeInsets.fromLTRB(12, 12, 12, 6),
+        decoration: BoxDecoration(
+          color: const Color(0x26FFC857),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: const Color(0x66FFC857)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Row(
+              children: [
+                Icon(Icons.wifi_off_rounded, size: 18, color: amber),
+                SizedBox(width: 8),
+                Text(
+                  'No internet connection',
+                  style: TextStyle(color: amber, fontWeight: FontWeight.w700),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(m.text, style: const TextStyle(color: _text)),
+            if (isLast && !_busy)
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton.icon(
+                  onPressed: () {
+                    setState(() => _messages.remove(m));
+                    if (_controller.text.trim().isNotEmpty ||
+                        _images.isNotEmpty) {
+                      _send();
+                    }
+                  },
+                  icon: const Icon(Icons.refresh, size: 16, color: amber),
+                  label: const Text('Try again', style: TextStyle(color: amber)),
+                ),
+              ),
+          ],
         ),
       );
     }

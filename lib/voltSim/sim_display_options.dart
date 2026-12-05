@@ -1,11 +1,40 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// Canvas display switches shared by the settings drawer, the wire painter
-/// and the floating controls. Plain in-memory values: they reset to the
-/// defaults when the app restarts.
+/// and the floating controls. Saved on the device: they stay as the user
+/// set them until changed again (also across app restarts).
 class SimDisplayOptions extends ChangeNotifier {
-  SimDisplayOptions._();
+  SimDisplayOptions._() {
+    _load();
+  }
   static final SimDisplayOptions instance = SimDisplayOptions._();
+
+  static const _kValues = 'voltsim.display.wireCurrentValues';
+  static const _kDots = 'voltsim.display.wireCurrentDots';
+  static const _kNodes = 'voltsim.display.nodeVoltages';
+  static const _kSpeed = 'voltsim.display.floatingSpeed';
+
+  Future<void> _load() async {
+    try {
+      final p = await SharedPreferences.getInstance();
+      _wireCurrentValues = p.getBool(_kValues) ?? _wireCurrentValues;
+      _wireCurrentDots = p.getBool(_kDots) ?? _wireCurrentDots;
+      _nodeVoltages = p.getBool(_kNodes) ?? _nodeVoltages;
+      _floatingSpeed = p.getBool(_kSpeed) ?? _floatingSpeed;
+      notifyListeners();
+    } catch (_) {}
+  }
+
+  Future<void> _save() async {
+    try {
+      final p = await SharedPreferences.getInstance();
+      await p.setBool(_kValues, _wireCurrentValues);
+      await p.setBool(_kDots, _wireCurrentDots);
+      await p.setBool(_kNodes, _nodeVoltages);
+      await p.setBool(_kSpeed, _floatingSpeed);
+    } catch (_) {}
+  }
 
   // Off by default: the canvas starts clean. Switch them on in the settings
   // drawer when you want the numbers / the speed slider.
@@ -34,5 +63,6 @@ class SimDisplayOptions extends ChangeNotifier {
   void _set(VoidCallback change) {
     change();
     notifyListeners();
+    _save();
   }
 }

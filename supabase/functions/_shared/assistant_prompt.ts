@@ -47,7 +47,7 @@ export function normaliseReply(raw: unknown): AssistantReply | null {
 
 const ANALOG_DESIGN_RULES = `DESIGN RULES (a circuit must WORK in the simulator, not just load)
 Before answering, trace every loop from the supply + back to its - and check each rule:
-- Every circuit has one Ground, wired to the negative terminal of the main supply.
+- Every circuit has a Ground wired to the negative terminal of the main supply. Several Ground symbols are allowed (they are all the same 0 V node); the app adds extra ones itself under far-apart parts to keep the drawing tidy, so one Ground is enough.
 - LEDs always get a series resistor: R = (Vsupply - Vled) / I, with Vled ≈ 2 V (red/green/yellow) or 3 V (blue/white) and I = 10-15 mA. 9 V -> 470 Ω; 5 V -> 220 Ω; 3.3 V -> 100 Ω. Anode (pin 0) towards +, cathode (pin 1) towards ground.
 - Never put a voltage source's + and - on the same node, and never two ideal voltage sources across the same two nodes.
 - BJT switch (low side): load between + and collector, emitter to ground, base driven through a 1 kΩ-10 kΩ resistor. Never wire a base straight to a source.

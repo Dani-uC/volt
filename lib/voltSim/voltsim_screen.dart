@@ -9,7 +9,8 @@ import 'circuit_canvas.dart';
 import 'circuit_model.dart';
 import 'parts_drawer.dart';
 import 'settings_drawer.dart';
-import 'circuit_file_section.dart' show rememberCircuitSource;
+import 'circuit_file_section.dart'
+    show circuitSourceOf, rememberCircuitSource;
 import 'circuit_serializer.dart';
 import 'sound_service.dart';
 import '../digitalSim/digital_palette.dart' show kDigitalPalette;
@@ -18,6 +19,7 @@ import 'voltSim_Engine/sim_controller.dart';
 import 'sim_output_panel.dart';
 import 'floating_speed_slider.dart';
 import 'sim_view.dart';
+import 'voltsim_prefs.dart';
 import 'ai/ai_circuit_builder.dart';
 import 'ai/ai_context.dart';
 import 'ai/voltsim_assistant_sheet.dart';
@@ -88,7 +90,8 @@ class VoltSimScreen extends StatefulWidget {
   State<VoltSimScreen> createState() => _VoltSimScreenState();
 }
 
-class _VoltSimScreenState extends State<VoltSimScreen> {
+class _VoltSimScreenState extends State<VoltSimScreen>
+    with WidgetsBindingObserver {
   // Phosphor green, same as the VoltSim toolbar / drawers.
   static const _aiGreen = Color(0xFF46F0A0);
 
@@ -119,17 +122,112 @@ class _VoltSimScreenState extends State<VoltSimScreen> {
   final bool _gridType = true;
   final bool _snapToGrid = true;
 
+  String get _simulatorId => widget.mode == SimulatorMode.digital
+      ? kSimulatorDigital
+      : kSimulatorAnalog;
+
+  /// Free play in the lab (not a lesson window / task / editor): only these
+  /// sessions keep an autosaved draft.
+  bool get _keepsDraft =>
+      widget.lessonTitle == null &&
+      widget.onSaveToLesson == null &&
+      widget.initialCircuit == null;
+
+  VoidCallback? _stopSavingPrefs;
+  DraftAutosaver? _drafts;
+  bool _engineReady = false;
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     // Spin up the engine isolate, then load whatever is on the board.
     SoundService.instance.ensureLoaded();
     _lastCount = board.components.length;
     board.addListener(_soundOnBoardChange);
     _loadInitialCircuit();
+    // Speed / time-step settings stay as the user last set them.
+    _stopSavingPrefs = VoltSimPrefs.attach(sim);
+    if (_keepsDraft) {
+      _drafts = DraftAutosaver(
+        board: board,
+        simulator: _simulatorId,
+        source: () => circuitSourceOf(board),
+      );
+      if (widget.initialCircuitJson == null) _restoreDraft();
+    }
     if (widget.autoRun) sim.addListener(_autoStartWhenReady);
     sim.init().then((_) {
+      _engineReady = true;
       if (mounted) sim.rebuild(board);
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Leaving the app (or it being killed from the background): save now.
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.detached) {
+      _drafts?.flush();
+    }
+  }
+
+  /// Brings back the circuit that was on the board when VoltSim was last
+  /// closed, so closing it by mistake never loses work.
+  Future<void> _restoreDraft() async {
+    final draft = await VoltSimDrafts.load(_simulatorId);
+    if (draft == null || !mounted || board.components.isNotEmpty) return;
+    final digital = widget.mode == SimulatorMode.digital;
+    final CircuitDocument doc;
+    try {
+      doc = decodeCircuit(
+        draft.json,
+        catalogue: digital ? kDigitalPalette : null,
+        simulator: _simulatorId,
+      );
+    } catch (_) {
+      return; // an unreadable draft is simply ignored
+    }
+    if (doc.components.isEmpty) return;
+    _drafts?.quietly(
+      () => SoundService.instance.quietly(
+        () => board.loadCircuit(
+          newComponents: doc.components,
+          newWires: doc.wires,
+          nextId: doc.nextId,
+        ),
+      ),
+    );
+    _lastCount = board.components.length;
+    final id = draft.cloudId;
+    if (id != null) rememberCircuitSource(board, id, draft.cloudName ?? '');
+    if (_engineReady) sim.rebuild(board);
+    setState(() {});
+    final center = doc.center;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (center != null) _canvasKey.currentState?.centerOnGrid(center);
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            duration: const Duration(seconds: 4),
+            content: const Text('Restored your last circuit'),
+            action: SnackBarAction(
+              label: 'Start fresh',
+              onPressed: () {
+                if (!mounted) return;
+                sim.stop();
+                board.clearAll();
+                _lastCount = 0;
+                _selectedComponentId = null;
+                sim.rebuild(board);
+                setState(() {});
+              },
+            ),
+          ),
+        );
     });
   }
 
@@ -209,6 +307,9 @@ class _VoltSimScreenState extends State<VoltSimScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _stopSavingPrefs?.call();
+    _drafts?.dispose();
     board.removeListener(_soundOnBoardChange);
     sim.dispose(); // kills the isolate
     super.dispose();

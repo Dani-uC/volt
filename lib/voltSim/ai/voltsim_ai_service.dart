@@ -140,16 +140,67 @@ class AiStoredMessage {
 
 /// A failure that is safe to show to the user.
 class AiAssistantException implements Exception {
-  const AiAssistantException(this.message, {this.retryAfterSeconds, this.code});
+  const AiAssistantException(
+    this.message, {
+    this.retryAfterSeconds,
+    this.code,
+    this.offline = false,
+  });
+
+  /// The request never reached the server: no internet connection.
+  const AiAssistantException.offline()
+    : message = kOfflineMessage,
+      retryAfterSeconds = null,
+      code = 'offline',
+      offline = true;
+
+  static const kOfflineMessage =
+      "You're offline. VoltSim AI needs an internet connection: check your "
+      'Wi-Fi or mobile data, then try again.';
 
   final String message;
   final int? retryAfterSeconds;
+
+  /// True when the device could not reach the internet at all.
+  final bool offline;
 
   /// Machine-readable error code from the function, e.g. 'session_not_found'.
   final String? code;
 
   @override
   String toString() => message;
+}
+
+/// True when [error] means the device could not reach the server at all
+/// (no internet, DNS failure, connection dropped), as opposed to the server
+/// or the AI answering with a problem. Works on every platform (no dart:io).
+bool looksOffline(Object error) {
+  final s = error.toString().toLowerCase();
+  const signs = [
+    'socketexception',
+    'clientexception',
+    'handshakeexception',
+    'failed host lookup',
+    'no address associated',
+    'network is unreachable',
+    'network unreachable',
+    'connection refused',
+    'connection reset',
+    'connection closed',
+    'connection failed',
+    'connection abort',
+    'connection timed out',
+    'xmlhttprequest error',
+    'failed to fetch',
+    'networkerror',
+    'network error',
+    'authretryablefetchexception',
+    'errno = 7,',
+    'errno = 101',
+    'errno = 113',
+    'internet connection appears to be offline',
+  ];
+  return signs.any(s.contains);
 }
 
 /// Talks to the Supabase Edge Function `voltsim-assistant`. The Gemini API
@@ -223,6 +274,9 @@ class VoltSimAiService {
         }
         return AiAssistantReply.fromJson(Map<String, dynamic>.from(data));
       } on FunctionException catch (e) {
+        if (looksOffline(e) || looksOffline(e.details ?? '')) {
+          throw const AiAssistantException.offline();
+        }
         final d = e.details;
         final map = d is Map ? d : const {};
         final message = (map['error'] ?? map['message']) as String?;
@@ -241,17 +295,14 @@ class VoltSimAiService {
         );
       } on TimeoutException {
         throw const AiAssistantException(
-          'The assistant took too long. Check your connection and try again.',
+          'No answer after almost 2 minutes. Your connection may be slow or '
+          'unstable, or the AI is overloaded. Please try again.',
+          code: 'timeout',
         );
       } on AiAssistantException {
         rethrow;
       } catch (e) {
-        final s = e.toString();
-        if (s.contains('SocketException') || s.contains('ClientException')) {
-          throw const AiAssistantException(
-            'No connection. Check your internet and try again.',
-          );
-        }
+        if (looksOffline(e)) throw const AiAssistantException.offline();
         throw const AiAssistantException(
           'Something went wrong. Please try again.',
         );
@@ -314,7 +365,8 @@ class VoltSimAiService {
       return [
         for (final r in rows) AiChatSession.fromMap(Map<String, dynamic>.from(r)),
       ];
-    } catch (_) {
+    } catch (e) {
+      if (looksOffline(e)) throw const AiAssistantException.offline();
       throw const AiAssistantException("Couldn't load your chats. Try again.");
     }
   }
@@ -338,7 +390,8 @@ class VoltSimAiService {
                 : null,
           ),
       ];
-    } catch (_) {
+    } catch (e) {
+      if (looksOffline(e)) throw const AiAssistantException.offline();
       throw const AiAssistantException("Couldn't open that chat. Try again.");
     }
   }
@@ -350,7 +403,8 @@ class VoltSimAiService {
           .from('voltsim_chat_sessions')
           .delete()
           .eq('id', sessionId);
-    } catch (_) {
+    } catch (e) {
+      if (looksOffline(e)) throw const AiAssistantException.offline();
       throw const AiAssistantException("Couldn't delete that chat. Try again.");
     }
   }

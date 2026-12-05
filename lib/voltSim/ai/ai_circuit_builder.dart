@@ -287,22 +287,25 @@ class AiCircuitBuilder {
         c.id: (c.gridPosition, c.rotationQuarterTurns),
     };
     try {
+      final added = <PlacedComponent>[];
       final wires = SchematicLayout.run(
         parts: doc.components,
         wires: doc.wires,
         fixed: fixed,
         digital: digital,
+        addedParts: added,
       );
+      final components = [...doc.components, ...added];
       var next = doc.nextId;
       for (final id in [
-        ...doc.components.map((c) => c.id),
+        ...components.map((c) => c.id),
         ...wires.map((w) => w.id),
       ]) {
         final n = id.length > 1 ? int.tryParse(id.substring(1)) : null;
         if (n != null && n >= next) next = n + 1;
       }
       return CircuitDocument(
-        components: doc.components,
+        components: components,
         wires: wires,
         nextId: next,
         simulator: doc.simulator,

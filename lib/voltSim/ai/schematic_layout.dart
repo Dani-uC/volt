@@ -11,7 +11,9 @@ import '../circuit_model.dart';
 ///  * the supply sits upright on the left, + on top;
 ///  * parts in series run left-to-right along a top rail;
 ///  * parts that go to ground hang straight down from the rail and meet a
-///    ground rail at the bottom (one Ground symbol under the supply);
+///    Ground symbol at the bottom; columns far apart each get their own
+///    Ground symbol (all grounds are the same 0 V node) instead of one long
+///    ground wire under the whole circuit;
 ///  * parts that close a loop (feedback resistors, bypass parts in parallel)
 ///    are drawn as a bridge above the rail;
 ///  * transistors, op-amps and other multi-pin parts keep their natural
@@ -38,6 +40,10 @@ class SchematicLayout {
   static const double _bridgePitch = 4;
   static const double _feederPad = 11;
 
+  /// Ground drop points this close (in cells) share one Ground symbol.
+  static const double _groundShare = 6;
+  static const int _maxGrounds = 8;
+
   /// Positions/rotates [parts] in place (except ids in [fixed]) and returns
   /// the new wire list. Throws [StateError] when the result would not fit;
   /// the caller then falls back to the simple packing layout.
@@ -46,8 +52,10 @@ class SchematicLayout {
     required List<Wire> wires,
     required Set<String> fixed,
     required bool digital,
+    List<PlacedComponent>? addedParts,
   }) {
-    final l = SchematicLayout._(parts, wires, fixed, digital);
+    final l = SchematicLayout._([...parts], wires, fixed, digital)
+      .._canAddGrounds = addedParts != null;
     final movable = parts.where((p) => !fixed.contains(p.id)).toList();
     if (movable.isNotEmpty) {
       if (fixed.isEmpty) {
@@ -61,7 +69,43 @@ class SchematicLayout {
       }
       l._checkFits();
     }
+    addedParts?.addAll(l._added);
     return l._rewire();
+  }
+
+  /// Whether the layout may add extra Ground symbols (the caller collects
+  /// them through `addedParts`).
+  bool _canAddGrounds = false;
+  final List<PlacedComponent> _added = [];
+
+  /// Adds a Ground symbol on the ground net (same 0 V node as the others).
+  PlacedComponent _addGround(ComponentDef def) {
+    var max = 0;
+    for (final id in [...parts.map((p) => p.id), ...wires.map((w) => w.id)]) {
+      final n = id.length > 1 ? int.tryParse(id.substring(1)) : null;
+      if (n != null && n > max) max = n;
+    }
+    final prefix = parts.isEmpty ? 'c' : parts.first.id.substring(0, 1);
+    final labels = {for (final p in parts) p.label};
+    var k = 2;
+    while (labels.contains('GND$k')) {
+      k++;
+    }
+    final g = PlacedComponent(
+      id: '$prefix${max + 1}',
+      def: def,
+      gridPosition: Offset.zero,
+      rotationQuarterTurns: 0,
+      label: 'GND$k',
+    );
+    final net = _groundNets.first;
+    final pin = PinRef(g.id, 0);
+    parts.add(g);
+    _added.add(g);
+    _byId[g.id] = g;
+    _net[pin] = net;
+    (_pinsOfNet[net] ??= []).add(pin);
+    return g;
   }
 
   // -------------------------------------------------------------------
@@ -666,6 +710,59 @@ class SchematicLayout {
         ..remove(at)
         ..insert(0, at);
     }
+    // Columns far apart each get their own Ground symbol: drop points on
+    // the same line within a few cells share one symbol.
+    final clusters = <List<Offset>>[];
+    if (drops.isNotEmpty) {
+      final byLine = [...drops]..sort((a, b) {
+          final dy = a.dy.compareTo(b.dy);
+          return dy != 0 ? dy : a.dx.compareTo(b.dx);
+        });
+      for (final d in byLine) {
+        final last = clusters.isEmpty ? null : clusters.last;
+        if (last != null &&
+            (last.last.dy - d.dy).abs() < 0.5 &&
+            d.dx - last.last.dx <= _groundShare) {
+          last.add(d);
+        } else {
+          clusters.add([d]);
+        }
+      }
+      // the supply's cluster first, so the original Ground stays under it
+      final first = clusters.indexWhere((c) => c.contains(drops.first));
+      if (first > 0) clusters.insert(0, clusters.removeAt(first));
+    }
+    final wanted = math.min(clusters.length, _maxGrounds);
+    if (_canAddGrounds &&
+        grounds.isNotEmpty &&
+        grounds.length < wanted) {
+      final taken = [for (final p in others) _bounds(p).deflate(0.01)];
+      final spots = <Offset>[];
+      for (final c in clusters) {
+        if (spots.length >= wanted) break;
+        // under the supply, or under the middle of the cluster
+        final d = c.contains(drops.first) ? drops.first : c[(c.length - 1) ~/ 2];
+        final at = Offset(d.dx, d.dy + 3);
+        // a 2x2 symbol hanging from its pin; skip spots that would collide
+        // (those pins simply wire to the nearest Ground instead)
+        final box = Rect.fromLTWH(at.dx - 1, at.dy, 2, 2).inflate(0.5);
+        if (spots.isNotEmpty && taken.any(box.overlaps)) continue;
+        taken.add(box);
+        spots.add(at);
+      }
+      if (spots.length > grounds.length) {
+        final all = [
+          ...grounds,
+          for (var i = grounds.length; i < spots.length; i++)
+            _addGround(grounds.first.def),
+        ];
+        for (var g = 0; g < all.length; g++) {
+          _putPin(all[g], 0, 0, spots[g]);
+        }
+        return;
+      }
+    }
+
     final fallbackY = railY.last + 14;
     for (var g = 0; g < grounds.length; g++) {
       final Offset pinAt;
