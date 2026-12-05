@@ -138,11 +138,30 @@ double motorRps(
   return 1000.0 / periodMs;
 }
 
-String _formatRpm(double rps) {
+/// Speed text, with the direction the rotor turns on screen when it moves:
+/// "1.2k rpm ↻ CW" or "300 rpm ↺ CCW". [clockwise] null = no direction.
+String _formatRpm(double rps, {bool? clockwise}) {
   final rpm = rps * 60.0;
   if (rpm < 0.5) return '0 rpm';
-  if (rpm >= 1000) return '${(rpm / 1000).toStringAsFixed(1)}k rpm';
-  return '${rpm.round()} rpm';
+  final speed = rpm >= 1000
+      ? '${(rpm / 1000).toStringAsFixed(1)}k rpm'
+      : '${rpm.round()} rpm';
+  if (clockwise == null) return speed;
+  return clockwise ? '$speed ↻ CW' : '$speed ↺ CCW';
+}
+
+/// Whether the motor turns clockwise as drawn on the canvas: positive speed
+/// (or, without a live speed, positive current) spins the rotor clockwise,
+/// and a flipped (mirrored) motor turns the other way on screen.
+bool? motorTurnsClockwise(
+  PlacedComponent c, {
+  double current = 0.0,
+  double? omegaRadPerSec,
+}) {
+  final s = omegaRadPerSec ?? current;
+  if (s == 0 || s.isNaN) return null;
+  final positive = s > 0;
+  return c.flipped ? !positive : positive;
 }
 
 double? _num(PlacedComponent c, String key) {
@@ -168,6 +187,11 @@ String? componentValueLabel(
         motorCurrent,
         running: running,
         minCurrent: minimumOf(c, 'minCurrent', 0.005),
+        omegaRadPerSec: motorOmega,
+      ),
+      clockwise: motorTurnsClockwise(
+        c,
+        current: motorCurrent,
         omegaRadPerSec: motorOmega,
       ),
     );

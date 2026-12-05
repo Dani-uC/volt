@@ -51,7 +51,28 @@ void main() {
       );
       expect(
         componentValueLabel(m, motorCurrent: 1.0, running: true),
-        endsWith('rpm'),
+        contains('rpm'),
+      );
+    });
+
+    test('motor shows its direction of rotation', () {
+      final m = make('DC motor equivalent model');
+      String? label(double omega) => componentValueLabel(
+            m,
+            motorOmega: omega,
+            running: true,
+          );
+      expect(label(100), endsWith('↻ CW'));
+      expect(label(-100), endsWith('↺ CCW'));
+      expect(label(100), startsWith('955 rpm'));
+      // a mirrored motor spins the other way on screen
+      m.flipped = true;
+      expect(label(100), endsWith('↺ CCW'));
+      // stopped: no direction
+      expect(label(0), '0 rpm');
+      expect(
+        componentValueLabel(m, motorOmega: 100, running: false),
+        '0 rpm',
       );
     });
   });
