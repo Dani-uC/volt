@@ -762,7 +762,16 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
     }
 
     if ((s.image ?? '').isNotEmpty && s.type != StepType.recap) {
-      children.add(_pad(LessonImage(url: s.image!, caption: s.imageCaption)));
+      children.add(
+        _pad(
+          LessonImage(
+            url: s.image!,
+            caption: s.imageCaption,
+            aspect: s.imageAspect,
+            fit: s.imageFit,
+          ),
+        ),
+      );
     }
 
     switch (s.type) {

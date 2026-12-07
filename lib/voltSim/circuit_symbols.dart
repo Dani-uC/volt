@@ -180,6 +180,27 @@ class CircuitSymbolPainter extends CustomPainter {
         _drawGround(canvas, line, p);
         break;
 
+      case 'Text label':
+        final tp = TextPainter(
+          text: TextSpan(
+            text: 'Aa',
+            style: TextStyle(
+              color: strokeColor,
+              fontSize: sx * 1.6,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          textDirection: TextDirection.ltr,
+        )..layout();
+        tp.paint(
+          canvas,
+          Offset(
+            originX + (def.size.width * sx - tp.width) / 2,
+            originY + (def.size.height * sy - tp.height) / 2,
+          ),
+        );
+        break;
+
       case 'Inductor':
         _drawInductor(canvas, line, p, paint);
         break;

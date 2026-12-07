@@ -130,7 +130,7 @@ class VoltSimDrafts {
   }) async {
     try {
       // Encode now (synchronously), before the board can change again.
-      final payload = board.components.isEmpty
+      final payload = board.components.isEmpty && board.notes.isEmpty
           ? null
           : jsonEncode({
               'circuit':

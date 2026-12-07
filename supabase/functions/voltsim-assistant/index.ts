@@ -10,7 +10,7 @@
 //      needed, feeds the errors back to Gemini (up to 2 repair rounds),
 //   4. saves the exchange to voltsim_chat_sessions / voltsim_chat_messages
 //      (creating the session on the first message) and returns
-//      {reply, action, circuit, warnings, assumptions, session_id}.
+//      {reply, description, action, circuit, warnings, assumptions, session_id}.
 //
 // History: the app sends only the NEW user message plus the CURRENT circuit.
 // Earlier turns come from the database (last 8 messages, text only), so old
@@ -354,6 +354,7 @@ Deno.serve(async (req) => {
     ];
     const toolActions = reply.action === "none" ? null : {
       action: reply.action,
+      description: reply.description,
       circuit,
       warnings,
       assumptions: reply.assumptions,
@@ -361,6 +362,7 @@ Deno.serve(async (req) => {
     return json({
       ...(await save(reply.reply, toolActions)),
       reply: reply.reply,
+      description: reply.action === "none" ? "" : reply.description,
       action: reply.action,
       circuit: reply.action === "none" ? null : circuit,
       warnings,

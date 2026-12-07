@@ -116,18 +116,23 @@ class ChoiceTile extends StatelessWidget {
   /// Darker blue for the thick bottom edge of a picked tile.
   static const _blueEdge = Color(0xFF3F7FD9);
 
+  /// Correct answers use the same green as the action buttons.
+  static const _greenEdge = AppColors.accentStrong;
+
   @override
   Widget build(BuildContext context) {
     final border = switch (state) {
       ChoiceState.idle => LessonColors.line,
-      ChoiceState.selected || ChoiceState.correct => _blueEdge,
+      ChoiceState.selected => _blueEdge,
+      ChoiceState.correct => _greenEdge,
       ChoiceState.wrong => LessonColors.wrong,
     };
-    // Picked / correct answers are solid blue with dark text, not a faded
+    // Picked answers are solid blue, correct ones solid green, both with dark text, not a faded
     // tint.
     final bg = switch (state) {
       ChoiceState.idle => LessonColors.card,
-      ChoiceState.selected || ChoiceState.correct => AppColors.blue,
+      ChoiceState.selected => AppColors.blue,
+      ChoiceState.correct => AppColors.accent,
       ChoiceState.wrong => LessonColors.wrongBg,
     };
     final ticked =
@@ -172,10 +177,12 @@ class ChoiceTile extends StatelessWidget {
                           : Border.all(color: LessonColors.chipLine, width: 2),
                     ),
                     child: ticked
-                        ? const Icon(
+                        ? Icon(
                             Icons.check_rounded,
                             size: 22,
-                            color: AppColors.blue,
+                            color: state == ChoiceState.correct
+                                ? AppColors.accent
+                                : AppColors.blue,
                           )
                         : null,
                   ),

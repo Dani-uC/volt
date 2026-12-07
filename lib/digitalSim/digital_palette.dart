@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../voltSim/circuit_model.dart';
+import '../voltSim/component_palette.dart' show kTextLabelComponent;
 import 'engine/digital_parts_info.dart';
 
 /// True for parts that belong to the digital simulator.
@@ -82,4 +83,5 @@ final List<MapEntry<String, List<ComponentDef>>> kDigitalCategories = [
       for (var i = 0; i < kDigitalParts.length; i++)
         if (kDigitalParts[i].category == category) kDigitalPalette[i],
     ]),
+  MapEntry('Annotations', [kTextLabelComponent]),
 ];

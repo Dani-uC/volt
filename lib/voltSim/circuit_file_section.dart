@@ -115,6 +115,7 @@ class _CircuitFileSectionState extends State<CircuitFileSection> {
           newComponents: doc.components,
           newWires: doc.wires,
           nextId: doc.nextId,
+          notes: doc.notes,
         ),
       );
       SoundService.instance.play(Sfx.load);

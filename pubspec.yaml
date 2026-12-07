@@ -53,6 +53,10 @@ dependencies:
   url_launcher: ^6.3.1           # admin: open links / signed credential URL
   speech_to_text: ^7.0.0         # live voice dictation in the VoltSim AI assistant
 
+  # Study reminders + announcements shown as phone notifications
+  flutter_local_notifications: ^19.5.0
+  timezone: ^0.10.0
+
 dev_dependencies:
   flutter_test:
     sdk: flutter

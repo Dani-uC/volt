@@ -6,6 +6,7 @@ import '../community/community_constants.dart';
 import '../community/community_models.dart';
 import '../community/community_repository.dart';
 import '../community/community_widgets.dart';
+import '../notifications/notification_service.dart';
 import '../theme/app_theme.dart';
 import '../widget/async_states.dart';
 
@@ -24,7 +25,7 @@ class AdminPanelScreen extends StatelessWidget {
       );
     }
     return DefaultTabController(
-      length: 2,
+      length: 3,
       child: Scaffold(
         appBar: AppBar(
           title: const Text('Admin Panel'),
@@ -32,6 +33,7 @@ class AdminPanelScreen extends StatelessWidget {
             tabs: [
               Tab(text: 'Instructor Applications'),
               Tab(text: 'Content Reports'),
+              Tab(text: 'Notify Users'),
             ],
           ),
         ),
@@ -39,9 +41,171 @@ class AdminPanelScreen extends StatelessWidget {
           children: [
             _ApplicationsTab(),
             _ReportsTab(),
+            _NotifyTab(),
           ],
         ),
       ),
+    );
+  }
+}
+
+// =====================================================================
+// Notify users: reminders and encouragement sent to everyone
+// =====================================================================
+
+class _NotifyTab extends StatefulWidget {
+  const _NotifyTab();
+
+  @override
+  State<_NotifyTab> createState() => _NotifyTabState();
+}
+
+class _NotifyTabState extends State<_NotifyTab>
+    with AutomaticKeepAliveClientMixin {
+  final _title = TextEditingController();
+  final _body = TextEditingController();
+  final _svc = AppNotifications.instance;
+  bool _sending = false;
+  List<Announcement> _recent = const [];
+
+  static const _templates = [
+    ('Keep your streak going ⚡', 'A short lesson today keeps your streak alive. You can do it!'),
+    ('New lessons are live', 'Fresh lessons just landed in Volt. Come and try them.'),
+    ('You are doing great', 'Every circuit you build makes you a better engineer. Keep going!'),
+  ];
+
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadRecent();
+  }
+
+  @override
+  void dispose() {
+    _title.dispose();
+    _body.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadRecent() async {
+    try {
+      final l = await _svc.fetchAnnouncements(limit: 20);
+      if (mounted) setState(() => _recent = l);
+    } catch (_) {}
+  }
+
+  void _toast(String m) =>
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
+
+  Future<void> _send() async {
+    final t = _title.text.trim(), b = _body.text.trim();
+    if (t.isEmpty || b.isEmpty) {
+      _toast('Add a title and a message.');
+      return;
+    }
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Send to all users?'),
+        content: Text('"$t"\n\n$b'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Send'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() => _sending = true);
+    try {
+      await _svc.send(title: t, body: b);
+      _title.clear();
+      _body.clear();
+      _toast('Sent to all users.');
+      await _loadRecent();
+    } catch (_) {
+      _toast("Couldn't send. Run volt_announcements.sql and check your connection.");
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  Future<void> _remove(Announcement a) async {
+    try {
+      await _svc.delete(a.id);
+      await _loadRecent();
+    } catch (_) {
+      _toast("Couldn't delete that message.");
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        const Text(
+          'Users see this in Settings > Notifications, and as a phone '
+          'notification if they have Volt open.',
+        ),
+        const SizedBox(height: 12),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final t in _templates)
+              ActionChip(
+                label: Text(t.$1, overflow: TextOverflow.ellipsis),
+                onPressed: () => setState(() {
+                  _title.text = t.$1;
+                  _body.text = t.$2;
+                }),
+              ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          controller: _title,
+          maxLength: 80,
+          decoration: const InputDecoration(labelText: 'Title'),
+        ),
+        TextField(
+          controller: _body,
+          maxLength: 400,
+          maxLines: 4,
+          decoration: const InputDecoration(labelText: 'Message'),
+        ),
+        const SizedBox(height: 8),
+        FilledButton.icon(
+          onPressed: _sending ? null : _send,
+          icon: const Icon(Icons.send_rounded),
+          label: Text(_sending ? 'Sending...' : 'Send to all users'),
+        ),
+        const SizedBox(height: 24),
+        Text('SENT', style: Theme.of(context).textTheme.labelSmall),
+        const SizedBox(height: 8),
+        if (_recent.isEmpty) const Text('Nothing sent yet.'),
+        for (final a in _recent)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(a.title),
+            subtitle: Text(a.body, maxLines: 2, overflow: TextOverflow.ellipsis),
+            trailing: IconButton(
+              tooltip: 'Delete',
+              icon: const Icon(Icons.delete_outline),
+              onPressed: () => _remove(a),
+            ),
+          ),
+      ],
     );
   }
 }

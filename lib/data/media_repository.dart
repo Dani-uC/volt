@@ -17,21 +17,30 @@ class MediaRepository {
     return id;
   }
 
-  static String _name(String prefix) =>
-      '$prefix${DateTime.now().microsecondsSinceEpoch}_${math.Random().nextInt(1 << 32)}.jpg';
+  static String _name(String prefix, [String ext = 'jpg']) =>
+      '$prefix${DateTime.now().microsecondsSinceEpoch}_${math.Random().nextInt(1 << 32)}.$ext';
 
   /// Uploads a picture for a lesson step and returns its public URL.
   /// Only the owner, admins and verified professionals are allowed to
   /// (enforced by storage policies, see supabase/volt_structure_roles_xp.sql).
-  static Future<String> uploadLessonImage(Uint8List jpegBytes) async {
+  ///
+  /// Pass [svg] = true for the bytes of an SVG drawing (stored as
+  /// image/svg+xml with a .svg name, which is how the player knows to draw it
+  /// as a vector).
+  static Future<String> uploadLessonImage(
+    Uint8List jpegBytes, {
+    bool svg = false,
+  }) async {
     if (DevSession.active.value) {
       return 'https://picsum.photos/seed/${DateTime.now().microsecondsSinceEpoch}/1000/600';
     }
-    final path = '$_uid/${_name('')}';
+    final path = '$_uid/${_name('', svg ? 'svg' : 'jpg')}';
     await supabase.storage.from(kLessonMediaBucket).uploadBinary(
           path,
           jpegBytes,
-          fileOptions: const FileOptions(contentType: 'image/jpeg'),
+          fileOptions: FileOptions(
+            contentType: svg ? 'image/svg+xml' : 'image/jpeg',
+          ),
         );
     return supabase.storage.from(kLessonMediaBucket).getPublicUrl(path);
   }

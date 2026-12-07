@@ -2306,7 +2306,12 @@ class OperationalAmplifier implements Element, NonlinearElement {
       final unsaturated = effectiveGain * differential;
       if (unsaturated > outputLow && unsaturated < outputHigh) {
         localGain = effectiveGain;
-        linearizationVoltage = differential;
+        // The matrix row only contains the (+) - (-) part of the input, so
+        // linearise around that part alone. Including the offset here would
+        // cancel it out of the right-hand side, and an op-amp with an input
+        // offset would behave as if it had none (an oscillator that relies on
+        // the offset to start would never start).
+        linearizationVoltage = differential - offsetVoltage;
       }
     }
 

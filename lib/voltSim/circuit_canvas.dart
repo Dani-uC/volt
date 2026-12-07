@@ -807,6 +807,16 @@ class CircuitCanvasState extends State<CircuitCanvas> {
                       onMoveEnd: _endMove,
                     ),
 
+                  // TEXT LABELS: free notes describing the circuit
+                  for (final note in widget.board.notes.values)
+                    _NoteWidget(
+                      key: ValueKey('note-${note.id}'),
+                      note: note,
+                      board: widget.board,
+                      cellSize: cellSize,
+                      readOnly: widget.readOnly,
+                    ),
+
                   // FLOATING INPUT BUTTONS (digital simulator)
                   //
                   // Hand-operated inputs (toggle switches, the 4-bit input)
@@ -1644,6 +1654,175 @@ class _PinIndicator extends StatelessWidget {
 /// Fires [onHold] when a pointer stays down (within a small slop) for
 /// [duration]. It only listens, so taps, drags and double-taps underneath
 /// behave exactly as before.
+/// A free text label on the canvas: drag to move, tap to edit.
+class _NoteWidget extends StatefulWidget {
+  const _NoteWidget({
+    super.key,
+    required this.note,
+    required this.board,
+    required this.cellSize,
+    required this.readOnly,
+  });
+
+  final CircuitNote note;
+  final CircuitBoard board;
+  final double cellSize;
+  final bool readOnly;
+
+  @override
+  State<_NoteWidget> createState() => _NoteWidgetState();
+}
+
+class _NoteWidgetState extends State<_NoteWidget> {
+  Offset _start = Offset.zero;
+  Offset _pixels = Offset.zero;
+
+  Future<void> _edit() async {
+    final result = await showDialog<_NoteEdit>(
+      context: context,
+      builder: (_) => _NoteEditDialog(note: widget.note),
+    );
+    if (result == null) return;
+    if (result.delete) {
+      widget.board.removeNote(widget.note.id);
+    } else {
+      widget.board.updateNote(
+        widget.note.id,
+        text: result.text,
+        size: result.size,
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final n = widget.note;
+    return Positioned(
+      left: n.position.dx * widget.cellSize,
+      top: n.position.dy * widget.cellSize,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.readOnly ? null : _edit,
+        onPanStart: widget.readOnly
+            ? null
+            : (_) {
+                widget.board.beginHistoryTransaction();
+                _start = n.position;
+                _pixels = Offset.zero;
+              },
+        onPanUpdate: widget.readOnly
+            ? null
+            : (d) {
+                _pixels += d.delta;
+                widget.board.moveNote(n.id, _start + _pixels / widget.cellSize);
+              },
+        onPanEnd: widget.readOnly
+            ? null
+            : (_) => widget.board.endHistoryTransaction(),
+        child: Container(
+          constraints: const BoxConstraints(maxWidth: 420),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          decoration: BoxDecoration(
+            color: const Color(0x66202936),
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(color: const Color(0x5546F0A0)),
+          ),
+          child: Text(
+            n.text.isEmpty ? 'Tap to edit' : n.text,
+            style: TextStyle(
+              color: const Color(0xFFE7ECF2),
+              fontSize: CircuitNote.fontFor(n.size),
+              height: 1.25,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _NoteEdit {
+  const _NoteEdit({this.text, this.size, this.delete = false});
+  final String? text;
+  final int? size;
+  final bool delete;
+}
+
+class _NoteEditDialog extends StatefulWidget {
+  const _NoteEditDialog({required this.note});
+  final CircuitNote note;
+
+  @override
+  State<_NoteEditDialog> createState() => _NoteEditDialogState();
+}
+
+class _NoteEditDialogState extends State<_NoteEditDialog> {
+  late final TextEditingController _c = TextEditingController(
+    text: widget.note.text,
+  );
+  late int _size = widget.note.size;
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: const Color(0xFF232A35),
+      title: const Text(
+        'Text label',
+        style: TextStyle(color: Color(0xFFE7ECF2)),
+      ),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          TextField(
+            controller: _c,
+            autofocus: true,
+            minLines: 2,
+            maxLines: 6,
+            maxLength: CircuitNote.maxLength,
+            style: const TextStyle(color: Color(0xFFE7ECF2)),
+            decoration: const InputDecoration(
+              hintText: 'Describe the circuit or how to use it',
+              hintStyle: TextStyle(color: Color(0xFF7C8798)),
+            ),
+          ),
+          const SizedBox(height: 8),
+          SegmentedButton<int>(
+            segments: const [
+              ButtonSegment(value: 0, label: Text('Small')),
+              ButtonSegment(value: 1, label: Text('Medium')),
+              ButtonSegment(value: 2, label: Text('Large')),
+            ],
+            selected: {_size},
+            onSelectionChanged: (s) => setState(() => _size = s.first),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context, const _NoteEdit(delete: true)),
+          child: const Text('Delete', style: TextStyle(color: Color(0xFFFF6B6B))),
+        ),
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () =>
+              Navigator.pop(context, _NoteEdit(text: _c.text, size: _size)),
+          child: const Text('Done'),
+        ),
+      ],
+    );
+  }
+}
+
 class _HoldDetector extends StatefulWidget {
   const _HoldDetector({
     required this.child,

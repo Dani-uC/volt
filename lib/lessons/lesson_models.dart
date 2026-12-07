@@ -47,6 +47,13 @@ enum StepType {
 }
 
 /// A value the learner may change in the live window.
+/// Default shape of a lesson picture window (width / height).
+const double kDefaultImageAspect = 1.6;
+
+/// Keeps a picture window's shape between very tall (0.5) and a wide strip (3).
+double clampImageAspect(double? v) =>
+    (v == null || v.isNaN || v <= 0) ? kDefaultImageAspect : v.clamp(0.5, 3.0).toDouble();
+
 class AdjustSpec {
   const AdjustSpec({
     required this.component,
@@ -216,6 +223,8 @@ class LessonStep {
     this.upNext = '',
     this.image,
     this.imageCaption = '',
+    this.imageAspect = kDefaultImageAspect,
+    this.imageFit = 'cover',
     this.task,
   });
 
@@ -260,6 +269,15 @@ class LessonStep {
   String? image;
   String imageCaption;
 
+  /// Shape of the picture window, width / height. The author sets it by
+  /// dragging the window's bottom edge in the step editor (0.5 = twice as
+  /// tall as wide, 3 = a wide strip).
+  double imageAspect;
+
+  /// 'cover' fills the window (edges may be trimmed); 'contain' shows the
+  /// whole picture. SVG pictures are always shown whole.
+  String imageFit;
+
   /// circuit_task: what to build and how it is checked.
   CircuitTaskSpec? task;
 
@@ -296,6 +314,8 @@ class LessonStep {
           ? null
           : m['image'] as String?,
       imageCaption: (m['imageCaption'] as String?) ?? '',
+      imageAspect: clampImageAspect((m['imageAspect'] as num?)?.toDouble()),
+      imageFit: m['imageFit'] == 'contain' ? 'contain' : 'cover',
       task: m['task'] is Map
           ? CircuitTaskSpec.fromJson(Map<String, dynamic>.from(m['task'] as Map))
           : null,
@@ -326,6 +346,9 @@ class LessonStep {
     if (upNext.isNotEmpty) 'upNext': upNext,
     if (image != null && image!.isNotEmpty) 'image': image,
     if (imageCaption.isNotEmpty) 'imageCaption': imageCaption,
+    if ((imageAspect - kDefaultImageAspect).abs() > 0.005)
+      'imageAspect': double.parse(imageAspect.toStringAsFixed(2)),
+    if (imageFit == 'contain') 'imageFit': 'contain',
     if (type == StepType.circuitTask && task != null) 'task': task!.toJson(),
   };
 

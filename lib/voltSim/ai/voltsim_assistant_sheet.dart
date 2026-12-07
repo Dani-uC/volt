@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:image_picker/image_picker.dart';
 import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform;
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 
@@ -104,6 +105,9 @@ class _Message {
 
   /// 1 = thumbs up, -1 = thumbs down, null = not rated.
   int? rating;
+
+  /// A neutral status line (e.g. "Stopped") rather than a red error.
+  bool isNote = false;
 }
 
 class VoltSimAssistantSheet extends StatefulWidget {
@@ -176,6 +180,10 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
   /// Bumped for every request; a reply whose number is out of date was
   /// stopped by the user and is ignored when it arrives.
   int _reqSeq = 0;
+
+  /// Requests the user stopped. When their late answer arrives it is thrown
+  /// away and the exchange the server saved is deleted.
+  final Set<int> _stoppedSeqs = <int>{};
   List<Uint8List> _pendingImages = const [];
 
   bool get _digital => widget.sim.isDigital;
@@ -201,6 +209,19 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
 
   /// Turns an assistant reply into a chat bubble, preparing its proposed
   /// circuit (if any) against the board as it is right now.
+  /// The text label put on the canvas with a built circuit: the AI's own
+  /// description, or (older chats) the start of its reply.
+  String _describeFor(AiAssistantReply reply) {
+    if (_digital && reply.description.isEmpty) return '';
+    if (reply.description.isNotEmpty) return reply.description;
+    if (reply.action != AiAction.replaceCircuit) return '';
+    final t = reply.reply.replaceAll(RegExp(r'[*_`#]'), '').trim();
+    if (t.length <= 380) return t;
+    final cut = t.substring(0, 380);
+    final stop = cut.lastIndexOf(RegExp(r'[.!?]\s'));
+    return stop > 120 ? cut.substring(0, stop + 1) : '$cut…';
+  }
+
   _Message _assistantMessage(AiAssistantReply reply) {
     AiBuildResult? build;
     String? buildError;
@@ -211,6 +232,7 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
           board: widget.board,
           digital: _digital,
           action: reply.action,
+          description: _describeFor(reply),
         );
       } on CircuitFormatException catch (e) {
         buildError = e.message;
@@ -582,10 +604,19 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
       // Remember the thread even if the panel was closed while waiting: the
       // server has already saved this exchange.
       _sessionId = reply.sessionId ?? _sessionId;
+      final sid = _sessionId;
       _remember();
-      if (!mounted || seq != _reqSeq) return; // closed, or stopped by the user
+      if (_stoppedSeqs.remove(seq)) {
+        await _discardStopped(sid, text);
+        return;
+      }
+      if (!mounted || seq != _reqSeq) return; // closed
 
       final msg = await _testAndFix(_assistantMessage(reply), text, seq);
+      if (_stoppedSeqs.remove(seq)) {
+        await _discardStopped(sid, text);
+        return;
+      }
       if (msg == null || !mounted || seq != _reqSeq) return;
       setState(() {
         _messages.add(msg..prompt = text);
@@ -593,6 +624,7 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
         _status = _thinking;
       });
     } on AiAssistantException catch (e) {
+      if (_stoppedSeqs.remove(seq)) return; // stopped: nothing to show
       if (!mounted || seq != _reqSeq) return;
       setState(() {
         // Drop the failed turn and give the text back so it can be re-sent.
@@ -612,23 +644,73 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
     _scrollToEnd();
   }
 
-  /// Stop button: abandon the request in flight. The unanswered message goes
-  /// back into the box (with its pictures) so it can be edited or re-sent.
-  /// The server may already have saved that exchange; it then appears if the
-  /// chat is reopened from Past chats.
+  /// Stop button, like ChatGPT or Claude: the message stays in the chat, the
+  /// box stays empty and a "Stopped" line is shown. If the answer arrives
+  /// later it is thrown away, and the exchange the server saved is deleted so
+  /// it never shows up in Past chats or in what the AI remembers.
   void _stopGenerating() {
     if (!_busy) return;
+    _stoppedSeqs.add(_reqSeq);
     _reqSeq++;
     setState(() {
-      if (_messages.isNotEmpty && _messages.last.isUser) {
-        final m = _messages.removeLast();
-        _controller.text = m.text;
-        _images.addAll(_pendingImages);
-      }
       _pendingImages = const [];
+      _messages.add(_Message.error('Stopped.')..isNote = true);
       _busy = false;
       _status = _thinking;
     });
+    _scrollToEnd();
+  }
+
+  Future<void> _discardStopped(String? sid, String prompt) async {
+    if (sid == null) return;
+    final threadGone = await VoltSimAiService.deleteFromMessage(sid, prompt);
+    if (threadGone && _sessionId == sid) {
+      _sessionId = null;
+      _remember();
+    }
+  }
+
+  void _copyMessage(_Message m) {
+    Clipboard.setData(ClipboardData(text: m.text));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        const SnackBar(
+          content: Text('Copied'),
+          duration: Duration(seconds: 1),
+        ),
+      );
+  }
+
+  /// Edit: the message goes back into the box and it, plus everything after
+  /// it, is removed from the chat and from the saved thread.
+  void _editMessage(_Message m) {
+    if (_busy) return;
+    final i = _messages.indexOf(m);
+    if (i < 0) return;
+    final occurrence = _messages
+        .take(i)
+        .where((x) => x.isUser && x.text.trim() == m.text.trim())
+        .length;
+    final sid = _sessionId;
+    setState(() {
+      _controller.value = TextEditingValue(
+        text: m.text,
+        selection: TextSelection.collapsed(offset: m.text.length),
+      );
+      _messages.removeRange(i, _messages.length);
+      _status = _thinking;
+    });
+    if (sid != null) {
+      VoltSimAiService.deleteFromMessage(sid, m.text, occurrence: occurrence)
+          .then((gone) {
+            if (gone && _sessionId == sid) {
+              _sessionId = null;
+              _remember();
+            }
+          });
+    }
   }
 
   /// Test-runs a proposed analog circuit in a private simulator before it is
@@ -689,7 +771,7 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
     String? comment;
     if (value < 0) {
       comment = await _askWhatWentWrong();
-      if (!mounted) return;
+      if (!mounted || comment == null) return; // dismissed: nothing sent
     }
     setState(() => m.rating = value);
     unawaited(VoltSimAiService.sendFeedback(
@@ -706,36 +788,12 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
     _showSnack(value > 0 ? 'Thanks for the feedback!' : 'Thanks, that helps Volt improve.');
   }
 
+  /// Returns the comment ('' when skipped) or null when dismissed.
   Future<String?> _askWhatWentWrong() {
-    final c = TextEditingController();
     return showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: _card,
-        title: const Text('What went wrong?', style: TextStyle(color: _text)),
-        content: TextField(
-          controller: c,
-          autofocus: true,
-          maxLines: 3,
-          maxLength: 500,
-          style: const TextStyle(color: _text),
-          decoration: const InputDecoration(
-            hintText: 'Optional: e.g. "the LED is backwards"',
-            hintStyle: TextStyle(color: _dim),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Skip'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, c.text),
-            child: const Text('Send'),
-          ),
-        ],
-      ),
-    ).whenComplete(c.dispose);
+      builder: (_) => const _WhatWentWrongDialog(),
+    );
   }
 
   Widget _ratingRow(_Message m) {
@@ -970,7 +1028,32 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
     ),
   );
 
+  Widget _bubbleAction(IconData icon, String tip, VoidCallback onTap) =>
+      IconButton(
+        tooltip: tip,
+        onPressed: onTap,
+        icon: Icon(icon, size: 16, color: const Color(0xCCFFFFFF)),
+        visualDensity: VisualDensity.compact,
+        padding: EdgeInsets.zero,
+        constraints: const BoxConstraints(minWidth: 32, minHeight: 28),
+      );
+
   Widget _bubble(_Message m) {
+    if (m.isNote) {
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: Center(
+          child: Text(
+            m.text,
+            style: const TextStyle(
+              color: _dim,
+              fontSize: 12,
+              fontStyle: FontStyle.italic,
+            ),
+          ),
+        ),
+      );
+    }
     if (m.isUser) {
       return Align(
         alignment: Alignment.centerRight,
@@ -982,7 +1065,7 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
             borderRadius: BorderRadius.circular(14),
           ),
           child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.end,
             mainAxisSize: MainAxisSize.min,
             children: [
               if (m.imageCount > 0)
@@ -1000,7 +1083,23 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
                     ],
                   ),
                 ),
-              Text(m.text, style: const TextStyle(color: _text)),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: Text(m.text, style: const TextStyle(color: _text)),
+              ),
+              const SizedBox(height: 2),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _bubbleAction(Icons.copy_rounded, 'Copy', () => _copyMessage(m)),
+                  if (!_busy)
+                    _bubbleAction(
+                      Icons.edit_outlined,
+                      'Edit',
+                      () => _editMessage(m),
+                    ),
+                ],
+              ),
             ],
           ),
         ),
@@ -1772,4 +1871,56 @@ class _WavePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_WavePainter old) => true;
+}
+
+
+/// Owns its own text controller, so it is disposed only after the dialog's
+/// closing animation has finished (disposing it earlier caused a red screen).
+class _WhatWentWrongDialog extends StatefulWidget {
+  const _WhatWentWrongDialog();
+
+  @override
+  State<_WhatWentWrongDialog> createState() => _WhatWentWrongDialogState();
+}
+
+class _WhatWentWrongDialogState extends State<_WhatWentWrongDialog> {
+  static const _card = Color(0xFF232A35);
+  static const _text = Color(0xFFE7ECF2);
+  static const _dim = Color(0xFF7C8798);
+  final _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: _card,
+      title: const Text('What went wrong?', style: TextStyle(color: _text)),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        maxLines: 3,
+        maxLength: 500,
+        style: const TextStyle(color: _text),
+        decoration: const InputDecoration(
+          hintText: 'Optional: e.g. "the LED is backwards"',
+          hintStyle: TextStyle(color: _dim),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context, ''),
+          child: const Text('Skip'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, _controller.text),
+          child: const Text('Send'),
+        ),
+      ],
+    );
+  }
 }

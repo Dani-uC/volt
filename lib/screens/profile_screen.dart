@@ -1,4 +1,6 @@
 import 'package:flutter/foundation.dart' show kDebugMode, debugPrint;
+import '../notifications/notification_service.dart';
+import '../notifications/notification_settings_screen.dart';
 import 'package:material_ui/material_ui.dart';
 import '../data/media_repository.dart';
 import '../data/volt_repository.dart';
@@ -327,7 +329,15 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     padding: const EdgeInsets.only(right: 12),
                     child: IconButton(
                       tooltip: 'Settings',
-                      icon: const Icon(Icons.settings_outlined),
+                      icon: ValueListenableBuilder<int>(
+                        valueListenable: AppNotifications.instance.unread,
+                        builder: (_, n, child) => Badge(
+                          isLabelVisible: n > 0,
+                          smallSize: 8,
+                          child: child,
+                        ),
+                        child: const Icon(Icons.settings_outlined),
+                      ),
                       onPressed: () {
                         Navigator.of(context).push(
                           MaterialPageRoute(
@@ -734,14 +744,11 @@ class SettingsScreen extends StatelessWidget {
           _SettingsTile(
             icon: Icons.notifications_none_rounded,
             label: 'Notifications',
-          ),
-          _SettingsTile(
-            icon: Icons.bar_chart_rounded,
-            label: 'Progress stats',
-          ),
-          _SettingsTile(
-            icon: Icons.download_outlined,
-            label: 'Offline lessons',
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => const NotificationSettingsScreen(),
+              ),
+            ),
           ),
           const SizedBox(height: 22),
           const _SettingsGroupTitle('COMMUNITY'),
@@ -754,13 +761,6 @@ class SettingsScreen extends StatelessWidget {
                 builder: (_) => const InstructorApplicationScreen(),
               ),
             ),
-          ),
-          const SizedBox(height: 12),
-          _SettingsGroupTitle('APP'),
-          SizedBox(height: 10),
-          _SettingsTile(
-            icon: Icons.info_outline_rounded,
-            label: 'About Volt',
           ),
           const SizedBox(height: 22),
           _SettingsTile(

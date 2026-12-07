@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart'
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:material_ui/material_ui.dart';
 import 'data/volt_repository.dart';
+import 'notifications/notification_service.dart';
 import 'screens/auth_gate.dart';
 import 'screens/onboarding_screen.dart';
 import 'theme/app_theme.dart';
@@ -34,6 +35,7 @@ void main() async {
 );
   // Same for the offline dev session.
   await DevSession.restore();
+  await AppNotifications.instance.init();
   final onboardingSeen = await hasSeenOnboarding();
 
   runApp(VoltApp(onboardingSeen: onboardingSeen));

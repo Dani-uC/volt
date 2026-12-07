@@ -14,6 +14,7 @@ class ComponentDef {
     this.defaultParams = const {},
     this.isGround = false,
     this.defaultRotationQuarterTurns = 2,
+    this.isLabel = false,
   }) : assert(
          pins.every(
            (p) => p.dx == p.dx.roundToDouble() && p.dy == p.dy.roundToDouble(),
@@ -67,6 +68,42 @@ class ComponentDef {
   /// Rotation a newly placed instance starts with (quarter turns).
   /// Analog parts are drawn for 2; digital parts face left-to-right at 0.
   final int defaultRotationQuarterTurns;
+
+  /// True for the "Text label" palette entry. It is not a component: tapping
+  /// it adds a [CircuitNote] (free text on the canvas) instead.
+  final bool isLabel;
+}
+
+/// Free text placed on the canvas to describe a circuit. It has no pins, is
+/// never simulated, can sit anywhere (even over parts) and moves like a part.
+class CircuitNote {
+  CircuitNote({
+    required this.id,
+    required this.text,
+    required this.position,
+    this.size = 1,
+  });
+
+  final String id;
+  String text;
+
+  /// Top-left corner, in grid units.
+  Offset position;
+
+  /// 0 = small, 1 = medium, 2 = large.
+  int size;
+
+  static const int maxLength = 400;
+
+  /// Font size in canvas pixels for [size].
+  static double fontFor(int size) => switch (size) {
+    0 => 13.0,
+    2 => 26.0,
+    _ => 18.0,
+  };
+
+  CircuitNote copy() =>
+      CircuitNote(id: id, text: text, position: position, size: size);
 }
 
 /// A component that has been placed on the board.
@@ -165,6 +202,9 @@ class CircuitBoard extends ChangeNotifier {
 
   final Map<String, PlacedComponent> components = {};
   final Map<String, Wire> wires = {};
+
+  /// Free text labels (see [CircuitNote]); saved with the circuit.
+  final Map<String, CircuitNote> notes = {};
   int _nextId = 0;
 
   // Row-placement cursor — used when a part is added from the drawer
@@ -330,6 +370,7 @@ class CircuitBoard extends ChangeNotifier {
           toRef: entry.value.toRef,
         ),
     },
+    notes: {for (final e in notes.entries) e.key: e.value.copy()},
     nextId: _nextId,
     rowCursorX: _rowCursorX,
     rowCursorY: _rowCursorY,
@@ -410,6 +451,9 @@ class CircuitBoard extends ChangeNotifier {
             toRef: entry.value.toRef,
           ),
       });
+    notes
+      ..clear()
+      ..addAll({for (final e in state.notes.entries) e.key: e.value.copy()});
     // IDs are intentionally monotonic across undo/redo. Restoring an older
     // snapshot must not reuse IDs from edits that were undone, because a new
     // edit after undo discards the redo branch and may otherwise collide with
@@ -775,12 +819,62 @@ class CircuitBoard extends ChangeNotifier {
     notifyListeners();
   }
 
+  // ---------------------------------------------------------------- notes
+
+  /// Adds a text label centred near [visibleCenter] (grid units).
+  String addNote(Offset visibleCenter, {String text = 'Label'}) {
+    _recordBeforeMutation();
+    final id = 'n${_nextId++}';
+    notes[id] = CircuitNote(
+      id: id,
+      text: text,
+      position: _clampNote(visibleCenter - const Offset(3, 1)),
+    );
+    notifyListeners();
+    return id;
+  }
+
+  Offset _clampNote(Offset p) => Offset(
+    p.dx.clamp(0.0, gridExtent - 2).toDouble(),
+    p.dy.clamp(0.0, gridExtent - 2).toDouble(),
+  );
+
+  void updateNote(String id, {String? text, int? size}) {
+    final n = notes[id];
+    if (n == null) return;
+    _recordBeforeMutation();
+    if (text != null) {
+      n.text = text.length > CircuitNote.maxLength
+          ? text.substring(0, CircuitNote.maxLength)
+          : text;
+    }
+    if (size != null) n.size = size.clamp(0, 2).toInt();
+    notifyListeners();
+  }
+
+  /// Moves a label. Wrap a drag in begin/endHistoryTransaction so the whole
+  /// drag is one undo step.
+  void moveNote(String id, Offset gridPosition) {
+    final n = notes[id];
+    if (n == null) return;
+    n.position = _clampNote(gridPosition);
+    notifyListeners();
+  }
+
+  void removeNote(String id) {
+    if (!notes.containsKey(id)) return;
+    _recordBeforeMutation();
+    notes.remove(id);
+    notifyListeners();
+  }
+
   void clearAll() {
-    if (components.isEmpty && wires.isEmpty) return;
+    if (components.isEmpty && wires.isEmpty && notes.isEmpty) return;
     _recordBeforeMutation();
 
     components.clear();
     wires.clear();
+    notes.clear();
 
     // Reset the parts drawer placement cursor.
     _rowCursorX = 2.0;
@@ -800,8 +894,17 @@ class CircuitBoard extends ChangeNotifier {
     required Iterable<PlacedComponent> newComponents,
     required Iterable<Wire> newWires,
     int? nextId,
+
+    /// null keeps the labels already on the board (e.g. an AI rebuild);
+    /// a list (even empty) replaces them (opening a file or draft).
+    Iterable<CircuitNote>? notes,
   }) {
     _recordBeforeMutation();
+    if (notes != null) {
+      this.notes
+        ..clear()
+        ..addAll({for (final n in notes) n.id: n});
+    }
     components
       ..clear()
       ..addAll({for (final c in newComponents) c.id: c});
@@ -811,7 +914,7 @@ class CircuitBoard extends ChangeNotifier {
 
     var next = _nextId;
     if (nextId != null && nextId > next) next = nextId;
-    for (final id in [...components.keys, ...wires.keys]) {
+    for (final id in [...components.keys, ...wires.keys, ...this.notes.keys]) {
       final n = id.length > 1 ? int.tryParse(id.substring(1)) : null;
       if (n != null && n >= next) next = n + 1;
     }
@@ -888,6 +991,7 @@ class _BoardState {
   const _BoardState({
     required this.components,
     required this.wires,
+    required this.notes,
     required this.nextId,
     required this.rowCursorX,
     required this.rowCursorY,
@@ -896,6 +1000,7 @@ class _BoardState {
 
   final Map<String, PlacedComponent> components;
   final Map<String, Wire> wires;
+  final Map<String, CircuitNote> notes;
   final int nextId;
   final double rowCursorX;
   final double rowCursorY;
@@ -907,8 +1012,19 @@ class _BoardState {
         rowCursorY != other.rowCursorY ||
         rowMaxHeightThisRow != other.rowMaxHeightThisRow ||
         components.length != other.components.length ||
-        wires.length != other.wires.length) {
+        wires.length != other.wires.length ||
+        notes.length != other.notes.length) {
       return false;
+    }
+    for (final entry in notes.entries) {
+      final a = entry.value;
+      final b = other.notes[entry.key];
+      if (b == null ||
+          a.text != b.text ||
+          a.position != b.position ||
+          a.size != b.size) {
+        return false;
+      }
     }
     for (final entry in components.entries) {
       final a = entry.value;

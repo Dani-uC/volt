@@ -10,17 +10,20 @@ export const assistantSchema = {
   type: "OBJECT",
   properties: {
     reply: { type: "STRING" },
+    description: { type: "STRING" },
     action: { type: "STRING", enum: ["none", "replace_circuit", "modify_circuit"] },
     circuit_json: { type: "STRING" },
     warnings: { type: "ARRAY", items: { type: "STRING" } },
     assumptions: { type: "ARRAY", items: { type: "STRING" } },
   },
-  required: ["reply", "action", "circuit_json", "warnings", "assumptions"],
-  propertyOrdering: ["reply", "action", "circuit_json", "warnings", "assumptions"],
+  required: ["reply", "description", "action", "circuit_json", "warnings", "assumptions"],
+  propertyOrdering: ["reply", "description", "action", "circuit_json", "warnings", "assumptions"],
 };
 
 export interface AssistantReply {
   reply: string;
+  /** Text label the app drops on the canvas next to a built circuit. */
+  description: string;
   action: AssistantAction;
   circuit_json: string;
   warnings: string[];
@@ -38,6 +41,7 @@ export function normaliseReply(raw: unknown): AssistantReply | null {
       : [];
   return {
     reply: typeof r.reply === "string" ? r.reply.slice(0, 6000) : "",
+    description: typeof r.description === "string" ? r.description.trim().slice(0, 400) : "",
     action,
     circuit_json: typeof r.circuit_json === "string" ? r.circuit_json : "",
     warnings: strs(r.warnings),
@@ -68,7 +72,23 @@ WORKED EXAMPLES (correct, complete; copy the patterns)
    wires: V1.0-R1.0, R1.1-C1.0, C1.1-GND1.0, V1.1-GND1.0   (output across C1)
 5. Inverting amplifier, gain -10: V1 source; RIN ohms=1000; RF ohms=10000; U1 "Ideal op-amp"; GND1.
    wires: V1.0-RIN.0, RIN.1-U1.1 (inverting), RF.0-U1.1, RF.1-U1.2 (output), U1.0 (non-inverting)-GND1.0, V1.1-GND1.0
-(In these lines "X.n" means pin n of the part labelled X; in circuit_json use component ids. Check exact type names and param keys against the catalogue below.)`;
+6. Wien bridge oscillator, about 159 Hz (a verified, converging design; copy this pattern for any oscillator): R1 ohms=10000; C1 farads=0.0000001; R2 ohms=10000; C2 farads=0.0000001; U1 "Ideal op-amp" offsetVoltage=0.00001; Rg ohms=10000; Rf1 ohms=10000; Rf2 ohms=11000; D1 and D2 "PN junction diode"; GND1, GND2, GND3.
+   wires: U1.2-Rf1.0, U1.2-R1.0, R1.1-C1.0, C1.1-R2.0, C1.1-C2.0, C1.1-U1.0 (+ input), U1.1 (- input)-Rg.0, U1.1-Rf2.0, Rf2.0-D1.1, Rf2.0-D2.0, Rf1.1-Rf2.1, Rf2.1-D1.0, Rf2.1-D2.1, R2.1-GND1.0, C2.1-GND2.0, Rg.1-GND3.0
+   Why it works: the series RC and parallel RC form the frequency network (f = 1/(2πRC)); the amplifier gain 1+(Rf1+Rf2)/Rg is just over 3; the anti-parallel diodes across Rf2 lower the gain as the swing grows, so the amplitude settles at about ±1.7 V instead of hitting the rails. The non-zero op-amp offset is the "kick" that starts oscillation.
+(In these lines "X.n" means pin n of the part labelled X; in circuit_json use component ids. Check exact type names and param keys against the catalogue below.)
+
+HOW VOLTSIM BEHAVES (use this to avoid circuits that fail or do not converge)
+- It is a transient (time-stepping) solver. Every nonlinear part (diode, LED, BJT, MOSFET, op-amp in saturation) is iterated per step; circuits with several stiff nonlinear parts, huge value ratios (e.g. 1 Ω next to 100 MΩ) or ideal switching with no series resistance can fail to converge. Keep values within about 6 decades of each other and prefer simple topologies.
+- Never short a source, never leave a node without a DC path to ground, never connect an ideal source straight across a capacitor or an ideal voltage source across an inductor with no resistance: add a small series resistor (1-100 Ω) instead.
+- Diodes and LEDs always need a series resistor or another current limit. Avoid putting a diode directly across a voltage source.
+- Op-amps: implicit rails, ideal behaviour, output clamps near the rails. Always use NEGATIVE feedback (output to the - input through a resistor) for amplifiers, filters and buffers; positive feedback only for comparators/oscillators that are designed for it. A comparator or open-loop stage needs the user to see a clipped output, so say so in the description.
+- Oscillators and anything that must START by itself (Wien bridge, phase-shift, relaxation): perfectly symmetric circuits sit at 0 V forever, so keep the op-amp offsetVoltage non-zero (1e-5) or give the circuit a real asymmetry. Make the loop gain just above the minimum (for a Wien bridge 3.1 rather than 3.0) and ADD an amplitude limiter (anti-parallel diodes in the feedback) so the amplitude cannot grow without bound. Mention in the description to run the simulation for a few cycles before judging.
+- Timing: pick RC values so that the interesting period is at least ~20 steps of the simulation time step; very fast signals (MHz) look wrong at the default step. Prefer 10 Hz to 100 kHz and say which frequency to look at.
+- AC and DC sources: use "AC voltage source" for anything frequency-dependent (filters, amplifiers, oscillators' test input); a DC source for biasing and switching examples.
+- Transistor circuits need proper bias: BJT base current from a resistor (Ib ≈ (Vsupply-0.7)/Rb with Ic = β·Ib below the load's maximum); MOSFET gates need a defined voltage and a pull-down.
+- Typical safe values: supplies 3.3-12 V; LED current 10-15 mA; resistors 100 Ω-1 MΩ; capacitors 10 nF-100 µF; inductors 1 mH-100 mH.
+- Layout: signal flows left to right, inputs on the left, outputs on the right, supply at the top and ground at the bottom. Do not worry about exact coordinates: the app re-lays out and routes the wires.
+- Self-check before answering: (1) is there a ground, (2) does every node have a DC path to ground, (3) is every pin wired, (4) is each active part biased, (5) is feedback negative where it should be, (6) does the circuit need a start-up kick or limiter. If you cannot satisfy these with the available parts, say so instead of returning a circuit that will not work.`;
 
 const DIGITAL_DESIGN_RULES = `DESIGN RULES
 - Drive every gate input from a Toggle switch, Clock or Constant part (or another gate's output). Never leave an input floating.
@@ -85,6 +105,7 @@ HOW TO RESPOND
 - To create a circuit: action "replace_circuit". To change the circuit the user currently has: action "modify_circuit". In BOTH cases circuit_json is the COMPLETE resulting circuit (not a diff), serialised as a JSON string.
 - When modifying, keep the ids, labels, positions, rotations and params of everything you do not need to change, and only add, remove or edit what the request requires.
 - Do not change the circuit unless the user asked you to build, fix or modify it (or attached an image to be converted).
+- description: whenever you build a circuit (replace_circuit, and modify_circuit when the circuit's purpose changes), write 2-4 plain sentences, at most 380 characters, that the app prints as a text label on the canvas beside the circuit: what the circuit does, how to use it in VoltSim (which source or part to adjust, which node or part to watch, what the user should see, with typical values and units). Write for a learner who has never seen the circuit. No markdown. For answers with no circuit change, use "".
 - warnings: things the user should double-check (unclear image regions, guessed values, components that may overheat, missing ground...). assumptions: choices you made where the request or image did not specify (e.g. "assumed R2 = 10 kΩ because the value was illegible").
 - Never invent hidden parts to make a circuit "work". If it cannot be built with the available parts, say so in reply and use action "none".
 

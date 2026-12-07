@@ -189,13 +189,14 @@ class _VoltSimScreenState extends State<VoltSimScreen>
     } catch (_) {
       return; // an unreadable draft is simply ignored
     }
-    if (doc.components.isEmpty) return;
+    if (doc.components.isEmpty && (doc.notes?.isEmpty ?? true)) return;
     _drafts?.quietly(
       () => SoundService.instance.quietly(
         () => board.loadCircuit(
           newComponents: doc.components,
           newWires: doc.wires,
           nextId: doc.nextId,
+          notes: doc.notes,
         ),
       ),
     );
@@ -212,19 +213,29 @@ class _VoltSimScreenState extends State<VoltSimScreen>
         ..hideCurrentSnackBar()
         ..showSnackBar(
           SnackBar(
-            duration: const Duration(seconds: 4),
-            content: const Text('Restored your last circuit'),
-            action: SnackBarAction(
-              label: 'Start fresh',
-              onPressed: () {
-                if (!mounted) return;
-                sim.stop();
-                board.clearAll();
-                _lastCount = 0;
-                _selectedComponentId = null;
-                sim.rebuild(board);
-                setState(() {});
-              },
+            duration: const Duration(seconds: 10),
+            content: Row(
+              children: [
+                const Expanded(child: Text('Restored your last circuit')),
+                TextButton(
+                  onPressed: () =>
+                      ScaffoldMessenger.of(context).hideCurrentSnackBar(),
+                  child: const Text('Continue'),
+                ),
+                TextButton(
+                  onPressed: () {
+                    ScaffoldMessenger.of(context).hideCurrentSnackBar();
+                    if (!mounted) return;
+                    sim.stop();
+                    board.clearAll();
+                    _lastCount = 0;
+                    _selectedComponentId = null;
+                    sim.rebuild(board);
+                    setState(() {});
+                  },
+                  child: const Text('Start fresh'),
+                ),
+              ],
             ),
           ),
         );
@@ -275,6 +286,7 @@ class _VoltSimScreenState extends State<VoltSimScreen>
           newComponents: doc.components,
           newWires: doc.wires,
           nextId: doc.nextId,
+          notes: doc.notes,
         ),
       );
       _lastCount = board.components.length;
@@ -667,6 +679,11 @@ class _VoltSimScreenState extends State<VoltSimScreen>
                               CircuitBoard.gridExtent / 2,
                               CircuitBoard.gridExtent / 2,
                             );
+                        if (def.isLabel) {
+                          board.addNote(visibleCenter);
+                          setState(() {});
+                          return;
+                        }
                         setState(() {
                           board.addComponentNear(def, visibleCenter);
                         });

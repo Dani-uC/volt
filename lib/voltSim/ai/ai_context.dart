@@ -18,6 +18,7 @@ Map<String, dynamic> circuitContext(CircuitBoard board, {required bool digital})
     circuitToJson(
       board,
       simulator: digital ? kSimulatorDigital : kSimulatorAnalog,
+      includeNotes: false,
     );
 
 /// A compact, read-only summary of the engine's current results. VoltSim stays

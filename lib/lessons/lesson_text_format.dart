@@ -63,7 +63,10 @@ import 'unit_format.dart';
 /// A header line `assessment: 70` makes the lesson a module assessment with
 /// a 70% pass mark (`assessment: yes` = 70%).
 ///
-/// Any step may also have `image: https://…` and `caption: …`. A VoltSim
+/// Any step may also have `image: https://…` (a JPEG, PNG, WebP or SVG link)
+/// and `caption: …`; `imageaspect: 1.6` (width / height, 0.5 to 3) and
+/// `imagefit: contain` set the picture window's shape.
+/// A VoltSim
 /// step gets a ready-made Ohm's-law window; change it in the editor (the
 /// editor's "Copy as text" writes it back as a one-line `window: {…}`).
 const String kLessonTextTemplate = '''# Lesson title
@@ -360,6 +363,10 @@ LessonStep _parseStep(
         s.image = val.isEmpty ? null : val;
       case 'caption':
         s.imageCaption = val;
+      case 'imageaspect' || 'imagesize':
+        s.imageAspect = clampImageAspect(double.tryParse(val));
+      case 'imagefit':
+        s.imageFit = val.toLowerCase() == 'contain' ? 'contain' : 'cover';
       case 'instruction' when type == StepType.multiSelect:
         s.instruction = val;
       case 'formula'
@@ -560,6 +567,12 @@ String lessonToText(Lesson lesson) {
     kv('why', s.explanation);
     kv('image', s.image);
     kv('caption', s.imageCaption);
+    if ((s.image ?? '').isNotEmpty) {
+      if ((s.imageAspect - kDefaultImageAspect).abs() > 0.005) {
+        kv('imageaspect', s.imageAspect.toStringAsFixed(2));
+      }
+      if (s.imageFit == 'contain') kv('imagefit', 'contain');
+    }
   }
   return b.toString();
 }

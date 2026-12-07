@@ -1,13 +1,15 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:cached_network_image/cached_network_image.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/painting.dart' show decodeImageFromList;
 import 'package:material_ui/material_ui.dart';
 
 import '../community/image_tools.dart';
 import '../data/media_repository.dart';
 import '../lessons/demo_lesson.dart';
-import '../lessons/lesson_image.dart' show kLessonImageAspect;
+import '../lessons/lesson_image.dart'
+    show LessonPicture, isSvgUrl, svgAspect, validateSvgBytes;
 import '../lessons/lesson_models.dart';
 import '../lessons/lesson_player_screen.dart';
 import '../lessons/lesson_ui.dart';
@@ -126,33 +128,44 @@ class _StepEditorScreenState extends State<StepEditorScreen> {
     }
   }
 
-  /// Picks a photo, shrinks it, uploads it to the lesson-media bucket and
-  /// stores its public URL on the step.
+  /// Asks how the picture should be added: a photo cropped to the window, a
+  /// whole photo (no crop), or an SVG drawing.
   Future<void> _pickImage() async {
     if (_uploadingImage) return;
-    try {
-      final raw = await pickRawImage();
-      if (raw == null || !mounted) return;
-      // Crop to exactly the shape of the lesson's picture window.
-      final cropped = await Navigator.of(context).push<Uint8List>(
-        MaterialPageRoute<Uint8List>(
-          fullscreenDialog: true,
-          builder: (_) => ImageCropScreen(bytes: raw),
+    final choice = await showModalBottomSheet<int>(
+      context: context,
+      backgroundColor: LessonColors.panel,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.crop_rounded),
+              title: const Text('Photo, cropped to the window'),
+              onTap: () => Navigator.pop(ctx, 0),
+            ),
+            ListTile(
+              leading: const Icon(Icons.fit_screen_rounded),
+              title: const Text('Photo, whole (no cropping)'),
+              onTap: () => Navigator.pop(ctx, 1),
+            ),
+            ListTile(
+              leading: const Icon(Icons.polyline_rounded),
+              title: const Text('SVG drawing'),
+              subtitle: const Text('Sharp at any size. Up to 1 MB, no scripts.'),
+              onTap: () => Navigator.pop(ctx, 2),
+            ),
+          ],
         ),
-      );
-      if (cropped == null || !mounted) return;
-      setState(() => _uploadingImage = true);
-      final small = await compressImage(
-        cropped,
-        maxWidth: 1280,
-        targetBytes: 450 * 1024,
-      );
-      final url = await MediaRepository.uploadLessonImage(small);
-      if (!mounted) return;
-      setState(() {
-        _s.image = url;
-        _uploadingImage = false;
-      });
+      ),
+    );
+    if (choice == null || !mounted) return;
+    try {
+      if (choice == 2) {
+        await _uploadSvg();
+      } else {
+        await _uploadPhoto(crop: choice == 0);
+      }
     } on FormatException catch (e) {
       if (!mounted) return;
       setState(() => _uploadingImage = false);
@@ -164,9 +177,162 @@ class _StepEditorScreenState extends State<StepEditorScreen> {
       _toast(
         s.contains('403') || s.contains('row-level security') || s.contains('Unauthorized')
             ? 'Only the owner and approved professionals can upload pictures.'
+            : s.contains('mime') || s.contains('415')
+            ? 'The server does not accept SVG yet. Run supabase/volt_lesson_svg.sql once.'
             : "Couldn't upload the picture. Check your connection and try again.",
       );
     }
+  }
+
+  /// Picks a photo, optionally crops it, shrinks it, uploads it to the
+  /// lesson-media bucket and stores its public URL on the step.
+  Future<void> _uploadPhoto({required bool crop}) async {
+    final raw = await pickRawImage();
+    if (raw == null || !mounted) return;
+    var bytes = raw;
+    if (crop) {
+      final cropped = await Navigator.of(context).push<Uint8List>(
+        MaterialPageRoute<Uint8List>(
+          fullscreenDialog: true,
+          builder: (_) => ImageCropScreen(bytes: raw, aspect: _s.imageAspect),
+        ),
+      );
+      if (cropped == null || !mounted) return;
+      bytes = cropped;
+    }
+    setState(() => _uploadingImage = true);
+    final small = await compressImage(
+      bytes,
+      maxWidth: 1280,
+      targetBytes: 450 * 1024,
+    );
+    double? aspect;
+    if (!crop) {
+      final decoded = await decodeImageFromList(small);
+      aspect = clampImageAspect(decoded.width / decoded.height);
+    }
+    final url = await MediaRepository.uploadLessonImage(small);
+    if (!mounted) return;
+    setState(() {
+      _s.image = url;
+      if (!crop) {
+        _s.imageFit = 'contain';
+        _s.imageAspect = aspect!;
+      }
+      _uploadingImage = false;
+    });
+  }
+
+  /// Picks an .svg file, checks it, uploads it as-is and sizes the window to
+  /// the drawing's own shape.
+  Future<void> _uploadSvg() async {
+    final file = await FilePicker.pickFile();
+    if (file == null || !mounted) return;
+    final bytes = await file.readAsBytes();
+    final text = validateSvgBytes(bytes);
+    setState(() => _uploadingImage = true);
+    final url = await MediaRepository.uploadLessonImage(bytes, svg: true);
+    if (!mounted) return;
+    setState(() {
+      _s.image = url;
+      _s.imageFit = 'contain';
+      _s.imageAspect = svgAspect(text) ?? _s.imageAspect;
+      _uploadingImage = false;
+    });
+  }
+
+  /// The picture preview. Drag the handle on its bottom edge (or use the
+  /// slider) to make the window taller or shorter; the lesson player shows
+  /// it exactly this shape.
+  Widget _resizablePreview() {
+    final s = _s;
+    final svg = isSvgUrl(s.image!);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        LayoutBuilder(
+          builder: (context, c) {
+            final w = c.maxWidth;
+            return Stack(
+              alignment: Alignment.bottomCenter,
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(16),
+                  child: AspectRatio(
+                    aspectRatio: clampImageAspect(s.imageAspect),
+                    child: LessonPicture(url: s.image!, fit: s.imageFit),
+                  ),
+                ),
+                Positioned(
+                  bottom: 0,
+                  left: 0,
+                  right: 0,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onVerticalDragUpdate: (d) {
+                      final h = (w / s.imageAspect + d.delta.dy)
+                          .clamp(w / 3.0, w / 0.5)
+                          .toDouble();
+                      setState(() => s.imageAspect = clampImageAspect(w / h));
+                    },
+                    child: Container(
+                      height: 30,
+                      alignment: Alignment.center,
+                      child: Container(
+                        width: 56,
+                        height: 8,
+                        decoration: BoxDecoration(
+                          color: Colors.black54,
+                          borderRadius: BorderRadius.circular(4),
+                          border: Border.all(color: Colors.white70),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+        const SizedBox(height: 6),
+        Row(
+          children: [
+            const Icon(Icons.height_rounded, size: 18, color: AppColors.textMuted),
+            Expanded(
+              child: Slider(
+                min: 1 / 3,
+                max: 2,
+                value: (1 / s.imageAspect).clamp(1 / 3, 2.0).toDouble(),
+                onChanged: (v) =>
+                    setState(() => s.imageAspect = clampImageAspect(1 / v)),
+              ),
+            ),
+            TextButton(
+              onPressed: () => setState(() {
+                s.imageAspect = kDefaultImageAspect;
+              }),
+              child: const Text('Reset size'),
+            ),
+          ],
+        ),
+        if (!svg)
+          Wrap(
+            spacing: 8,
+            children: [
+              ChoiceChip(
+                label: const Text('Fill the window'),
+                selected: s.imageFit != 'contain',
+                onSelected: (_) => setState(() => s.imageFit = 'cover'),
+              ),
+              ChoiceChip(
+                label: const Text('Show whole picture'),
+                selected: s.imageFit == 'contain',
+                onSelected: (_) => setState(() => s.imageFit = 'contain'),
+              ),
+            ],
+          ),
+      ],
+    );
   }
 
   Widget _imageEditor() {
@@ -177,24 +343,7 @@ class _StepEditorScreenState extends State<StepEditorScreen> {
       children: [
         const AdminLabel('Picture (optional, shown at the top of the step)'),
         if (has) ...[
-          ClipRRect(
-            borderRadius: BorderRadius.circular(16),
-            child: AspectRatio(
-              aspectRatio: kLessonImageAspect,
-              child: CachedNetworkImage(
-                imageUrl: s.image!,
-                fit: BoxFit.cover,
-                width: double.infinity,
-                height: double.infinity,
-                placeholder: (_, __) =>
-                    const Center(child: CircularProgressIndicator()),
-                errorWidget: (_, __, ___) => const Center(
-                  child: Icon(Icons.broken_image_outlined,
-                      color: AppColors.textMuted),
-                ),
-              ),
-            ),
-          ),
+          _resizablePreview(),
           const SizedBox(height: 10),
         ],
         AdminAddButton(
@@ -213,6 +362,8 @@ class _StepEditorScreenState extends State<StepEditorScreen> {
               onPressed: () => setState(() {
                 s.image = null;
                 s.imageCaption = '';
+                s.imageAspect = kDefaultImageAspect;
+                s.imageFit = 'cover';
               }),
               icon: const Icon(Icons.delete_outline_rounded, size: 18),
               label: const Text('Remove picture'),

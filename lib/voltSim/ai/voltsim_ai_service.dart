@@ -23,6 +23,7 @@ class AiChatTurn {
 class AiAssistantReply {
   const AiAssistantReply({
     required this.reply,
+    this.description = '',
     required this.action,
     required this.circuit,
     required this.warnings,
@@ -33,6 +34,9 @@ class AiAssistantReply {
   });
 
   final String reply;
+
+  /// Short text the app puts on the canvas beside a built circuit.
+  final String description;
 
   /// Which Gemini model answered (for feedback records).
   final String? model;
@@ -58,6 +62,7 @@ class AiAssistantReply {
     final circuit = m['circuit'];
     return AiAssistantReply(
       reply: (m['reply'] as String?) ?? '',
+      description: ((m['description'] as String?) ?? '').trim(),
       action: circuit is Map ? action : AiAction.none,
       circuit: circuit is Map ? Map<String, dynamic>.from(circuit) : null,
       warnings: strings(m['warnings']),
@@ -126,6 +131,7 @@ class AiStoredMessage {
     final circuit = ta?['circuit'];
     return AiAssistantReply(
       reply: content,
+      description: ((ta?['description'] as String?) ?? '').trim(),
       action: circuit is Map
           ? aiActionFromString(ta?['action'] as String?)
           : AiAction.none,
@@ -393,6 +399,58 @@ class VoltSimAiService {
     } catch (e) {
       if (looksOffline(e)) throw const AiAssistantException.offline();
       throw const AiAssistantException("Couldn't open that chat. Try again.");
+    }
+  }
+
+  /// Removes a thread's messages from the user message [prompt] onward (that
+  /// message, its answer and anything after). Used when the user stops a
+  /// request, or edits an earlier message and re-sends it.
+  ///
+  /// [occurrence] picks which of several identical user messages (0 = the
+  /// first); null means the newest. If nothing is left in the thread and
+  /// [dropEmptySession] is set, the thread itself is deleted.
+  /// Returns true when the whole thread was deleted. Best effort: failures
+  /// are swallowed, since the chat on screen is already correct.
+  static Future<bool> deleteFromMessage(
+    String sessionId,
+    String prompt, {
+    int? occurrence,
+    bool dropEmptySession = true,
+  }) async {
+    try {
+      final rows = await supabase
+          .from('voltsim_chat_messages')
+          .select('content, created_at')
+          .eq('session_id', sessionId)
+          .eq('role', 'user')
+          .order('created_at', ascending: true)
+          .limit(500);
+      final want = prompt.trim();
+      final matches = [
+        for (final r in rows)
+          if (((r['content'] as String?) ?? '').trim() == want)
+            r['created_at'] as String,
+      ];
+      if (matches.isEmpty) return false;
+      final i = occurrence == null
+          ? matches.length - 1
+          : occurrence.clamp(0, matches.length - 1).toInt();
+      await supabase
+          .from('voltsim_chat_messages')
+          .delete()
+          .eq('session_id', sessionId)
+          .gte('created_at', matches[i]);
+      if (!dropEmptySession) return false;
+      final left = await supabase
+          .from('voltsim_chat_messages')
+          .select('id')
+          .eq('session_id', sessionId)
+          .limit(1);
+      if (left.isNotEmpty) return false;
+      await supabase.from('voltsim_chat_sessions').delete().eq('id', sessionId);
+      return true;
+    } catch (_) {
+      return false;
     }
   }
 

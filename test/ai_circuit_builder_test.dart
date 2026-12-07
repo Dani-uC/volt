@@ -237,6 +237,30 @@ void main() {
     expect(board.components, isEmpty);
   });
 
+  test('apply() with a description adds one text label, undone with the circuit',
+      () {
+    final board = CircuitBoard();
+    final r = AiCircuitBuilder.prepare(
+      circuitJson: _ledCircuit(),
+      board: board,
+      digital: false,
+      action: AiAction.replaceCircuit,
+      description: 'An LED on 9 V. Press play to light it.',
+    );
+    AiCircuitBuilder.apply(board, r);
+    expect(board.notes.length, 1);
+    expect(board.notes.values.first.text, contains('LED on 9 V'));
+    expect(board.undo(), isTrue);
+    expect(board.components, isEmpty);
+    expect(board.notes, isEmpty);
+  });
+
+  test('apply() without a description adds no label', () {
+    final board = CircuitBoard();
+    AiCircuitBuilder.apply(board, _prepare(_ledCircuit(), board));
+    expect(board.notes, isEmpty);
+  });
+
   test('unknown type, unknown param and bad pin are rejected', () {
     final board = CircuitBoard();
     var j = _ledCircuit();

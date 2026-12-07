@@ -63,12 +63,14 @@ void main() {
     });
 
     test('categories cover every part exactly once and in order', () {
-      final names = kDigitalCategories.map((e) => e.key).toList();
+      // the extra "Annotations" group holds the text label, not a part
+      final parts = kDigitalCategories.where((e) => e.key != 'Annotations');
+      final names = parts.map((e) => e.key).toList();
       expect(names, kDigitalCategoryOrder);
-      final all = kDigitalCategories.expand((e) => e.value).toList();
+      final all = parts.expand((e) => e.value).toList();
       expect(all.length, kDigitalPalette.length);
       expect(all.map((d) => d.type).toSet().length, kDigitalPalette.length);
-      for (final e in kDigitalCategories) {
+      for (final e in parts) {
         expect(e.value, isNotEmpty, reason: e.key);
       }
     });

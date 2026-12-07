@@ -358,6 +358,21 @@ test("normaliseReply(): validates action enum", () => {
   assert.deepEqual(r.warnings, ["a"]);
 });
 
+test("normaliseReply(): description is trimmed and capped, default empty", () => {
+  const base = { reply: "x", action: "none", circuit_json: "", warnings: [], assumptions: [] };
+  assert.equal(normaliseReply(base)!.description, "");
+  assert.equal(normaliseReply({ ...base, description: "  hi  " })!.description, "hi");
+  assert.equal(normaliseReply({ ...base, description: "d".repeat(900) })!.description.length, 400);
+});
+
+test("analog prompt teaches engine behaviour and the Wien bridge example", () => {
+  const a = buildSystemPrompt("analog", CAT);
+  assert.match(a, /HOW VOLTSIM BEHAVES/);
+  assert.match(a, /Wien bridge oscillator/);
+  assert.match(a, /offsetVoltage=0\.00001/);
+  assert.doesNotMatch(buildSystemPrompt("digital", CAT), /Wien bridge/);
+});
+
 test("system prompt embeds catalogue + simulator-specific rules", () => {
   const a = buildSystemPrompt("analog", CAT);
   assert.match(a, /"Resistor" \| pins: 0=A, 1=B \| params: ohms=1000/);

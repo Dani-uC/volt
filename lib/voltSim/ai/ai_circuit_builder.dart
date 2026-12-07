@@ -48,9 +48,17 @@ class AiBuildResult {
     required this.document,
     required this.warnings,
     required this.diff,
+    this.description = '',
+    this.replaces = true,
   });
 
   final CircuitDocument document;
+
+  /// Text label put on the canvas beside the circuit (may be empty).
+  final String description;
+
+  /// The result replaces the whole circuit (so the old labels go too).
+  final bool replaces;
 
   /// Non-fatal findings (unconnected pins, relabelled duplicates, netlist
   /// issues the engine would also report).
@@ -82,6 +90,7 @@ class AiCircuitBuilder {
     required CircuitBoard board,
     required bool digital,
     required AiAction action,
+    String description = '',
   }) {
     final catalogue = digital ? kDigitalPalette : kComponentPalette;
     final defs = {for (final d in catalogue) d.type: d};
@@ -255,6 +264,8 @@ class AiCircuitBuilder {
       document: doc,
       warnings: warnings,
       diff: _diff(board, doc),
+      description: description.trim(),
+      replaces: action == AiAction.replaceCircuit,
     );
   }
 
@@ -262,11 +273,50 @@ class AiCircuitBuilder {
   /// restores the previous circuit).
   static void apply(CircuitBoard board, AiBuildResult result) {
     final doc = result.document;
-    board.loadCircuit(
-      newComponents: doc.components,
-      newWires: doc.wires,
-      nextId: doc.nextId,
-    );
+    board.beginHistoryTransaction(); // circuit + label = one undo step
+    try {
+      board.loadCircuit(
+        newComponents: doc.components,
+        newWires: doc.wires,
+        nextId: doc.nextId,
+        // A rebuilt circuit starts with a clean slate of labels; an edit
+        // keeps the user's own.
+        notes: result.replaces ? const <CircuitNote>[] : null,
+      );
+      final text = result.description;
+      if (text.isNotEmpty && board.components.isNotEmpty) {
+        final id = board.addNote(Offset.zero, text: text);
+        board.moveNote(id, describeSpot(board, text));
+        board.updateNote(id, size: 0);
+      }
+    } finally {
+      board.endHistoryTransaction();
+    }
+  }
+
+  /// Where the description label goes: just above the circuit, left-aligned
+  /// with it (or below, when there is no room above). Returns the label's
+  /// top-left corner in grid units.
+  static Offset describeSpot(CircuitBoard board, String text) {
+    var minX = double.infinity, minY = double.infinity, maxY = -double.infinity;
+    for (final c in board.components.values) {
+      final s = c.def.size;
+      final turned = c.rotationQuarterTurns.isOdd;
+      final w = turned ? s.height : s.width;
+      final h = turned ? s.width : s.height;
+      final cx = c.gridPosition.dx + s.width / 2;
+      final cy = c.gridPosition.dy + s.height / 2;
+      minX = math.min(minX, cx - w / 2);
+      minY = math.min(minY, cy - h / 2);
+      maxY = math.max(maxY, cy + h / 2);
+    }
+    // ~60 characters per line at the small font, ~0.85 cell per line.
+    final lines = (text.length / 55).ceil() + text.split('\n').length - 1;
+    final height = lines * 0.85 + 2.5;
+    final x = minX.clamp(0.0, CircuitBoard.gridExtent - 22).toDouble();
+    final above = minY - height - 1.5;
+    if (above >= 0) return Offset(x, above);
+    return Offset(x, math.min(maxY + 2, CircuitBoard.gridExtent - 4));
   }
 
   // ---------------------------------------------------------------------

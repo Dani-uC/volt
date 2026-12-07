@@ -29,7 +29,12 @@ class CircuitDocument {
     required this.wires,
     required this.nextId,
     this.simulator = kSimulatorAnalog,
+    this.notes,
   });
+
+  /// Text labels in the file. null = not specified (leave the board's own
+  /// labels alone); a list, even an empty one, replaces them.
+  final List<CircuitNote>? notes;
 
   /// Which simulator the circuit was built for ('analog' or 'digital').
   final String simulator;
@@ -69,6 +74,9 @@ class CircuitDocument {
 Map<String, dynamic> circuitToJson(
   CircuitBoard board, {
   String simulator = kSimulatorAnalog,
+
+  /// The AI assistant works on parts and wires only, so it gets no labels.
+  bool includeNotes = true,
 }) {
   return <String, dynamic>{
     'format': kCircuitFormat,
@@ -89,6 +97,17 @@ Map<String, dynamic> circuitToJson(
           'params': _encodeValue(c.params),
         },
     ],
+    if (includeNotes && board.notes.isNotEmpty)
+      'notes': [
+        for (final n in board.notes.values)
+          <String, dynamic>{
+            'id': n.id,
+            'text': n.text,
+            'x': n.position.dx,
+            'y': n.position.dy,
+            if (n.size != 1) 'size': n.size,
+          },
+      ],
     'wires': [
       for (final w in board.wires.values)
         <String, dynamic>{
@@ -319,11 +338,44 @@ CircuitDocument decodeCircuit(
     wires.add(Wire(id: id, fromRef: from, toRef: to));
   }
 
+  // Text labels are optional and forgiving: a bad one is skipped, never a
+  // reason to refuse the whole file.
+  final notes = <CircuitNote>[];
+  final rawNotes = root['notes'];
+  if (rawNotes is List) {
+    final seen = <String>{};
+    for (final raw in rawNotes) {
+      if (raw is! Map) continue;
+      final id = raw['id'];
+      final text = raw['text'];
+      final x = raw['x'], y = raw['y'];
+      if (id is! String || id.isEmpty || !seen.add(id)) continue;
+      if (byId.containsKey(id) || wireIds.contains(id)) continue;
+      if (text is! String || x is! num || y is! num) continue;
+      if (!x.isFinite || !y.isFinite) continue;
+      final size = raw['size'];
+      notes.add(
+        CircuitNote(
+          id: id,
+          text: text.length > CircuitNote.maxLength
+              ? text.substring(0, CircuitNote.maxLength)
+              : text,
+          position: Offset(
+            x.toDouble().clamp(0.0, CircuitBoard.gridExtent - 2).toDouble(),
+            y.toDouble().clamp(0.0, CircuitBoard.gridExtent - 2).toDouble(),
+          ),
+          size: size is int ? size.clamp(0, 2).toInt() : 1,
+        ),
+      );
+    }
+  }
+
   final nextId = root['nextId'];
   return CircuitDocument(
     components: components,
     wires: wires,
     nextId: nextId is int ? nextId : 0,
     simulator: fileSimulator,
+    notes: notes,
   );
 }

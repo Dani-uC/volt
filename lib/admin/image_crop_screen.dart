@@ -13,9 +13,16 @@ import '../theme/app_theme.dart';
 /// pinches the photo underneath it and taps DONE. Pops the cropped JPEG bytes
 /// (or null when cancelled).
 class ImageCropScreen extends StatefulWidget {
-  const ImageCropScreen({super.key, required this.bytes});
+  const ImageCropScreen({
+    super.key,
+    required this.bytes,
+    this.aspect = kLessonImageAspect,
+  });
 
   final Uint8List bytes;
+
+  /// Shape of the crop frame (width / height): the lesson's picture window.
+  final double aspect;
 
   @override
   State<ImageCropScreen> createState() => _ImageCropScreenState();
@@ -160,10 +167,10 @@ class _ImageCropScreenState extends State<ImageCropScreen> {
                     child: LayoutBuilder(
                       builder: (context, c) {
                         var fw = c.maxWidth - 32;
-                        var fh = fw / kLessonImageAspect;
+                        var fh = fw / widget.aspect;
                         if (fh > c.maxHeight - 16) {
                           fh = c.maxHeight - 16;
-                          fw = fh * kLessonImageAspect;
+                          fw = fh * widget.aspect;
                         }
                         // "Cover" size: the photo always fills the frame.
                         final s0 = (fw / n.w) > (fh / n.h)

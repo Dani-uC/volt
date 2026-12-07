@@ -226,7 +226,10 @@ class PartsDrawer extends StatelessWidget {
     'Phase-locked loop (PLL)',
   });
 
-  List<ComponentDef> get _connectionParts => _partsIn(const {'Ground'});
+  List<ComponentDef> get _connectionParts => [
+    ..._partsIn(const {'Ground'}),
+    kTextLabelComponent,
+  ];
 
   Widget _buildCategory(
     String title,

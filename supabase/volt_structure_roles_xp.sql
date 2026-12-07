@@ -416,7 +416,7 @@ create trigger profiles_check_avatar_trg
 -- and verified professionals may upload, each into their own <uid>/ folder.
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 values ('lesson-media', 'lesson-media', true, 2097152,
-        array['image/jpeg', 'image/png', 'image/webp'])
+        array['image/jpeg', 'image/png', 'image/webp', 'image/svg+xml'])
 on conflict (id) do update
   set public = excluded.public,
       file_size_limit = excluded.file_size_limit,

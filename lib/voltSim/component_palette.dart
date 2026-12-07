@@ -505,6 +505,15 @@ final ComponentDef kGroundComponent = ComponentDef(
   defaultRotationQuarterTurns: 0,
 );
 
+/// "Text label": not a component. Tapping it in the drawer adds a free text
+/// note to the canvas (see [CircuitNote]). Never part of [kComponentPalette].
+final ComponentDef kTextLabelComponent = ComponentDef(
+  type: 'Text label',
+  size: const Size(6, 2),
+  pins: const [Offset(0, 0)],
+  isLabel: true,
+);
+
 /// Full placeable palette: the 96 catalogue entries plus the Ground utility.
 final List<ComponentDef> kComponentPalette = [
   ...kComponentCatalogue,
