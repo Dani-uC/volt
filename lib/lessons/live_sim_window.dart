@@ -5,8 +5,12 @@ import '../voltSim/circuit_canvas.dart';
 import '../voltSim/circuit_model.dart';
 import '../voltSim/circuit_serializer.dart';
 import '../voltSim/voltSim_Engine/sim_controller.dart';
+import '../voltSim/sim_display_options.dart';
+import '../voltSim/voltsim_prefs.dart' show LessonSimSettings;
 import '../voltSim/voltsim_screen.dart';
 import 'lesson_circuit.dart';
+import '../voltSim/sim_output_panel.dart';
+import 'lesson_scope_screen.dart';
 import 'lesson_models.dart';
 import 'lesson_ui.dart';
 import 'unit_format.dart';
@@ -48,11 +52,22 @@ class LiveSimWindowState extends State<LiveSimWindow> {
   int _selected = 0;
   bool _autoStarted = false;
 
+  /// This window's own display switches (null = the user's own). Set when
+  /// the author saved settings with the window.
+  SimDisplayOptions? _options;
+
+  final GlobalKey<SimOutputPanelState> _scopeKey = GlobalKey<SimOutputPanelState>();
+  bool _scopeSeeded = false;
+
   List<AdjustSpec> get _adjust => widget.spec.adjust;
 
   @override
   void initState() {
     super.initState();
+    if (LessonSimSettings.has(widget.spec.settings)) {
+      final o = _options = SimDisplayOptions.scoped(widget.spec.settings);
+      LessonSimSettings.apply(sim, o, widget.spec.settings);
+    }
     _missingTypes = loadCircuitMap(board, widget.spec.circuit);
     // Starting values, applied straight to the freshly loaded parts.
     for (final a in _adjust) {
@@ -62,6 +77,7 @@ class LiveSimWindowState extends State<LiveSimWindow> {
       }
     }
     sim.addListener(_autoStart);
+    sim.addListener(_seedInlineScope);
     sim.init().then((_) {
       if (mounted) sim.rebuild(board);
     });
@@ -70,9 +86,33 @@ class LiveSimWindowState extends State<LiveSimWindow> {
   @override
   void dispose() {
     sim.removeListener(_autoStart);
+    sim.removeListener(_seedInlineScope);
     sim.dispose();
+    _options?.dispose();
     board.dispose();
     super.dispose();
+  }
+
+  /// Once the circuit is loaded, put the step's readouts on the inline scope.
+  void _seedInlineScope() {
+    if (_scopeSeeded || !widget.spec.showScope || !sim.circuitLoaded) return;
+    _scopeSeeded = true;
+    seedScopeChannels(sim, board, widget.spec.readouts);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _scopeKey.currentState?.revealScope();
+    });
+  }
+
+  Widget _inlineScope() {
+    return Container(
+      height: widget.spec.scopeHeight,
+      color: LessonColors.canvas,
+      child: Stack(
+        children: [
+          Positioned.fill(child: SimOutputPanel(key: _scopeKey, sim: sim)),
+        ],
+      ),
+    );
   }
 
   void _autoStart() {
@@ -109,6 +149,21 @@ class LiveSimWindowState extends State<LiveSimWindow> {
     for (final a in _adjust) '${a.component}.${a.param}': _valueOf(a),
   };
 
+  /// A separate full-screen oscilloscope on this same running circuit.
+  Future<void> _openScope() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => LessonScopeScreen(
+          sim: sim,
+          board: board,
+          lessonTitle: widget.lessonTitle,
+          readouts: widget.spec.readouts,
+          controls: _footer(),
+        ),
+      ),
+    );
+  }
+
   Future<void> _openFull() async {
     sim.stop();
     await Navigator.of(context).push(
@@ -117,6 +172,7 @@ class LiveSimWindowState extends State<LiveSimWindow> {
           initialCircuit: circuitToJson(board),
           lessonTitle: widget.lessonTitle,
           autoRun: true,
+          lessonSettings: widget.spec.settings,
         ),
       ),
     );
@@ -154,6 +210,7 @@ class LiveSimWindowState extends State<LiveSimWindow> {
                     fitOnLoad: true,
                     fitPadding: 8,
                     fitMaxScale: 4,
+                    displayOptions: _options,
                   ),
                 ),
                 if (_missingTypes.isNotEmpty)
@@ -173,6 +230,7 @@ class LiveSimWindowState extends State<LiveSimWindow> {
             ),
           ),
           _footer(),
+          if (widget.spec.showScope) _inlineScope(),
         ],
       ),
     );
@@ -219,6 +277,19 @@ class LiveSimWindowState extends State<LiveSimWindow> {
               ),
             ),
           ),
+          if (widget.interactive)
+            IconButton(
+              tooltip: 'Oscilloscope',
+              visualDensity: VisualDensity.compact,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 34, minHeight: 30),
+              icon: const Icon(
+                Icons.show_chart_rounded,
+                size: 19,
+                color: AppColors.textSecondary,
+              ),
+              onPressed: _openScope,
+            ),
           if (widget.interactive)
             IconButton(
               tooltip: 'Open in VoltSim',

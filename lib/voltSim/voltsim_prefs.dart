@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'circuit_model.dart';
+import 'sim_display_options.dart';
 import 'circuit_serializer.dart';
 import '../digitalSim/digital_sim_controller.dart';
 import 'voltSim_Engine/sim_controller.dart';
@@ -77,6 +78,71 @@ class VoltSimPrefs {
 
     sim.addListener(save);
     return () => sim.removeListener(save);
+  }
+}
+
+/// Settings that belong to one lesson window (speed, time step, canvas
+/// display switches). They live inside the lesson step, never in the user's
+/// own VoltSim settings ([VoltSimPrefs]): an author sets them once in the
+/// lesson editor and every learner sees the window that way.
+class LessonSimSettings {
+  LessonSimSettings._();
+
+  /// True when [m] holds at least one setting.
+  static bool has(Map<String, dynamic>? m) => m != null && m.isNotEmpty;
+
+  /// Puts [m] onto [sim] and [options]. Missing keys keep their defaults.
+  static void apply(
+    Listenable sim,
+    SimDisplayOptions options,
+    Map<String, dynamic>? m,
+  ) {
+    if (m == null) return;
+    options.applyJson(m);
+    if (sim is! SimController) return;
+    final step = m['manualTimeStep'];
+    final auto = m['autoTimeStep'];
+    final scale = m['timeScale'];
+    if (step is num) sim.setManualTimeStep(step.toDouble());
+    if (auto is bool) sim.setAutoTimeStep(auto);
+    if (scale is num) sim.setTimeScale(scale.toDouble());
+  }
+
+  /// The current settings of [sim] and [options] as a lesson-step map.
+  static Map<String, dynamic> capture(
+    Listenable sim,
+    SimDisplayOptions options,
+  ) => {
+    if (sim is SimController) ...{
+      'timeScale': sim.timeScale,
+      'autoTimeStep': sim.autoTimeStep,
+      'manualTimeStep': sim.manualTimeStep,
+    },
+    ...options.toJson(),
+  };
+
+  /// Calls [onChanged] with the new settings whenever the author changes
+  /// something. Returns a function that stops listening.
+  static VoidCallback track(
+    Listenable sim,
+    SimDisplayOptions options,
+    void Function(Map<String, dynamic>) onChanged,
+  ) {
+    var last = jsonEncode(capture(sim, options));
+    void check() {
+      final now = capture(sim, options);
+      final text = jsonEncode(now);
+      if (text == last) return;
+      last = text;
+      onChanged(now);
+    }
+
+    sim.addListener(check);
+    options.addListener(check);
+    return () {
+      sim.removeListener(check);
+      options.removeListener(check);
+    };
   }
 }
 

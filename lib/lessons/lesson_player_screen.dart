@@ -1571,10 +1571,10 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
                           ),
                           child: const Text.rich(
                             TextSpan(
-                              text: 'Want to know why? ',
+                              text: 'Not sure why? ',
                               children: [
                                 TextSpan(
-                                  text: 'Check with AI',
+                                  text: 'Check why…',
                                   style: TextStyle(
                                     color: LessonColors.ai,
                                     fontWeight: FontWeight.w700,

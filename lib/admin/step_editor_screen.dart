@@ -451,7 +451,7 @@ class _StepEditorScreenState extends State<StepEditorScreen> {
         if (s.type != StepType.recap && s.type != StepType.circuitTask)
           _windowEditor(),
         if (s.type.isQuestion) ...[
-          const AdminLabel('Explanation (used by Check with AI)'),
+          const AdminLabel('Explanation (used by Check why)'),
           LessonRichField(
             initial: s.explanation,
             minLines: 2,
@@ -816,6 +816,41 @@ class _StepEditorScreenState extends State<StepEditorScreen> {
                   ),
                 ],
               ),
+              const AdminLabel('Oscilloscope'),
+              Row(
+                children: [
+                  const Expanded(
+                    child: Text(
+                      'Show an oscilloscope under the circuit (channels start from the readouts below)',
+                      style: TextStyle(color: AppColors.textSecondary, fontSize: 13),
+                    ),
+                  ),
+                  Switch(
+                    value: w.showScope,
+                    onChanged: (on) => setState(
+                      () => s.window = w.copyWith(showScope: on),
+                    ),
+                  ),
+                ],
+              ),
+              if (w.showScope)
+                Row(
+                  children: [
+                    const Icon(Icons.height_rounded, size: 18, color: AppColors.textMuted),
+                    Expanded(
+                      child: Slider(
+                        min: 160,
+                        max: 480,
+                        divisions: 16,
+                        label: '${w.scopeHeight.round()}',
+                        value: w.scopeHeight.clamp(160.0, 480.0).toDouble(),
+                        onChanged: (v) => setState(
+                          () => s.window = w.copyWith(scopeHeight: v),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               const AdminLabel('Readouts'),
               Wrap(
                 spacing: 8,
@@ -848,8 +883,19 @@ class _StepEditorScreenState extends State<StepEditorScreen> {
       MaterialPageRoute<void>(
         builder: (_) => VoltSimScreen(
           initialCircuit: w.componentCount == 0 ? null : w.circuit,
+          // Settings changed in VoltSim's settings drawer belong to this
+          // lesson window, not to the author's own VoltSim settings.
+          lessonSettings: w.settings,
+          onLessonSettingsChanged: (settings) {
+            if (!mounted) return;
+            setState(
+              () => _s.window = (_s.window ?? w).copyWith(settings: settings),
+            );
+          },
           onSaveToLesson: (circuit) {
-            setState(() => _s.window = w.copyWith(circuit: circuit));
+            setState(
+              () => _s.window = (_s.window ?? w).copyWith(circuit: circuit),
+            );
           },
         ),
       ),

@@ -5,10 +5,38 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// and the floating controls. Saved on the device: they stay as the user
 /// set them until changed again (also across app restarts).
 class SimDisplayOptions extends ChangeNotifier {
-  SimDisplayOptions._() {
+  SimDisplayOptions._() : _persist = true {
     _load();
   }
+
+  /// Switches that belong to one lesson window rather than to the user: they
+  /// start from [initial] (the map from [toJson]) and are never written to
+  /// the device, so they cannot change the user's own VoltSim settings.
+  SimDisplayOptions.scoped([Map<String, dynamic>? initial]) : _persist = false {
+    applyJson(initial);
+  }
+
   static final SimDisplayOptions instance = SimDisplayOptions._();
+
+  final bool _persist;
+
+  /// Reads the switches from a map made by [toJson]; missing keys keep the
+  /// current value.
+  void applyJson(Map<String, dynamic>? m) {
+    if (m == null) return;
+    bool? b(String k) => m[k] is bool ? m[k] as bool : null;
+    _wireCurrentValues = b('wireCurrentValues') ?? _wireCurrentValues;
+    _wireCurrentDots = b('wireCurrentDots') ?? _wireCurrentDots;
+    _nodeVoltages = b('nodeVoltages') ?? _nodeVoltages;
+    _floatingSpeed = b('floatingSpeed') ?? _floatingSpeed;
+  }
+
+  Map<String, dynamic> toJson() => {
+    'wireCurrentValues': _wireCurrentValues,
+    'wireCurrentDots': _wireCurrentDots,
+    'nodeVoltages': _nodeVoltages,
+    'floatingSpeed': _floatingSpeed,
+  };
 
   static const _kValues = 'voltsim.display.wireCurrentValues';
   static const _kDots = 'voltsim.display.wireCurrentDots';
@@ -27,6 +55,7 @@ class SimDisplayOptions extends ChangeNotifier {
   }
 
   Future<void> _save() async {
+    if (!_persist) return;
     try {
       final p = await SharedPreferences.getInstance();
       await p.setBool(_kValues, _wireCurrentValues);

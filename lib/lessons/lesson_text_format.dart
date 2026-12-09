@@ -84,7 +84,7 @@ Ask the question here.
 * Correct option
 - Another wrong option
 hint: A nudge in the right direction.
-why: Explain the answer (used by Check with AI).
+why: Explain the answer (used by Check why).
 
 ## multi: Select all that apply
 Ask the question here.

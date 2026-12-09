@@ -9,9 +9,12 @@ import 'voltSim_Engine/sim_controller.dart';
 /// Drag it by the grip; the chevron folds it down to a small pill showing
 /// just the current speed. It can be switched off in the settings drawer.
 class FloatingSpeedSlider extends StatefulWidget {
-  const FloatingSpeedSlider({super.key, required this.sim});
+  const FloatingSpeedSlider({super.key, required this.sim, this.options});
 
   final SimController sim;
+
+  /// Display switches to follow; the user's own by default.
+  final SimDisplayOptions? options;
 
   @override
   State<FloatingSpeedSlider> createState() => _FloatingSpeedSliderState();
@@ -28,6 +31,8 @@ class _FloatingSpeedSliderState extends State<FloatingSpeedSlider> {
   bool _folded = false;
   Offset? _offset; // null until first layout (bottom-right default)
 
+  SimDisplayOptions get _options => widget.options ?? SimDisplayOptions.instance;
+
   static double _toSlider(double s) => math.log(s) / math.ln10;
   static double _fromSlider(double v) => math.pow(10.0, v).toDouble();
 
@@ -40,9 +45,9 @@ class _FloatingSpeedSliderState extends State<FloatingSpeedSlider> {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: Listenable.merge([widget.sim, SimDisplayOptions.instance]),
+      listenable: Listenable.merge([widget.sim, _options]),
       builder: (context, _) {
-        if (!SimDisplayOptions.instance.floatingSpeed) {
+        if (!_options.floatingSpeed) {
           return const SizedBox.shrink();
         }
         return LayoutBuilder(

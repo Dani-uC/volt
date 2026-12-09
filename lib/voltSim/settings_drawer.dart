@@ -21,6 +21,7 @@ class SettingsDrawer extends StatelessWidget {
     required this.board,
     required this.onCircuitLoaded,
     this.digitalSection,
+    this.displayOptions,
   }) : assert(
          sim != null || digitalSection != null,
          'Pass the analog sim, or a digitalSection for digital mode.',
@@ -33,7 +34,6 @@ class SettingsDrawer extends StatelessWidget {
   /// simulation and bring the circuit into view.
   final void Function(Offset? center) onCircuitLoaded;
 
-
   /// Source of the live timing settings (speed, time step) and readouts.
   /// Null in digital mode, where [digitalSection] replaces the analog
   /// timing controls.
@@ -42,6 +42,10 @@ class SettingsDrawer extends StatelessWidget {
   /// Digital mode only: speed control shown instead of the analog timing
   /// settings. Circuit files are analog-only, so that section is hidden.
   final Widget? digitalSection;
+
+  /// Display switches shown in the drawer. A lesson window passes its own,
+  /// so changes are kept with the lesson, not with the user's settings.
+  final SimDisplayOptions? displayOptions;
 
   static const _panel = Color(0xFF11151C);
   static const _border = Color(0xFF232A35);
@@ -138,7 +142,7 @@ class SettingsDrawer extends StatelessWidget {
         CircuitFileSection(board: board, onLoaded: onCircuitLoaded),
         const SizedBox(height: 20),
         _SectionLabel('Canvas display'),
-        const _DisplayOptionSwitches(),
+        _DisplayOptionSwitches(displayOptions: displayOptions),
         const SizedBox(height: 20),
         _SectionLabel('Simulation speed'),
         Row(
@@ -276,7 +280,10 @@ class _ReadoutLine extends StatelessWidget {
           Expanded(
             child: Text(
               label,
-              style: const TextStyle(color: SettingsDrawer._textDim, fontSize: 12),
+              style: const TextStyle(
+                color: SettingsDrawer._textDim,
+                fontSize: 12,
+              ),
             ),
           ),
           Text(
@@ -314,7 +321,6 @@ class _SectionLabel extends StatelessWidget {
   }
 }
 
-
 /// "Sound effects" on/off row.
 class _SoundSwitch extends StatelessWidget {
   const _SoundSwitch();
@@ -343,10 +349,11 @@ class _SoundSwitch extends StatelessWidget {
   }
 }
 
-
 /// On/off rows for the optional canvas overlays and the floating slider.
 class _DisplayOptionSwitches extends StatelessWidget {
-  const _DisplayOptionSwitches();
+  const _DisplayOptionSwitches({super.key, this.displayOptions});
+
+  final SimDisplayOptions? displayOptions;
 
   Widget _row(
     String title,
@@ -373,7 +380,7 @@ class _DisplayOptionSwitches extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final o = SimDisplayOptions.instance;
+    final o = displayOptions ?? SimDisplayOptions.instance;
     return ListenableBuilder(
       listenable: o,
       builder: (context, _) => Column(

@@ -19,6 +19,7 @@ import 'voltSim_Engine/sim_controller.dart';
 import 'sim_output_panel.dart';
 import 'floating_speed_slider.dart';
 import 'sim_view.dart';
+import 'sim_display_options.dart';
 import 'voltsim_prefs.dart';
 import 'ai/ai_circuit_builder.dart';
 import 'ai/ai_context.dart';
@@ -49,6 +50,8 @@ class VoltSimScreen extends StatefulWidget {
     this.onSaveToLesson,
     this.saveToLessonLabel = 'Save to lesson',
     this.autoRun = false,
+    this.lessonSettings,
+    this.onLessonSettingsChanged,
   });
 
   /// Circuit as a JSON map (see [circuitToJson]) to open instead of an empty
@@ -69,6 +72,17 @@ class VoltSimScreen extends StatefulWidget {
 
   /// Start the simulation as soon as the circuit has loaded.
   final bool autoRun;
+
+  /// Settings stored with a lesson window (see [LessonSimSettings]). When
+  /// given, they replace the user's own speed / time-step / display settings
+  /// for this screen, and nothing changed here is saved to the user's own
+  /// settings.
+  final Map<String, dynamic>? lessonSettings;
+
+  /// Author mode: called with the new settings whenever they are changed, so
+  /// the lesson step can keep them. Also switches the screen to lesson
+  /// settings even when [lessonSettings] is still empty.
+  final void Function(Map<String, dynamic> settings)? onLessonSettingsChanged;
 
   /// A circuit to load as soon as the screen opens (from the lab screen).
   final String? initialCircuitJson;
@@ -117,6 +131,16 @@ class _VoltSimScreenState extends State<VoltSimScreen>
   bool _partsOpen = false;
   bool _settingsOpen = false;
 
+  /// Pinned panels stay open while building: tapping the canvas, going back
+  /// or opening the other panel does not close them (only the pin, or the
+  /// panel's own tab, does).
+  bool _partsLocked = false;
+  bool _settingsLocked = false;
+
+  /// A panel is open that is not pinned (so back / a canvas tap closes it).
+  bool get _unpinnedOpen =>
+      (_partsOpen && !_partsLocked) || (_settingsOpen && !_settingsLocked);
+
   // Settings
   // Grid and snapping are always on (no longer user options).
   final bool _gridType = true;
@@ -134,6 +158,13 @@ class _VoltSimScreenState extends State<VoltSimScreen>
       widget.initialCircuit == null;
 
   VoidCallback? _stopSavingPrefs;
+
+  /// Display switches private to a lesson window (null = the user's own).
+  SimDisplayOptions? _lessonOptions;
+
+  bool get _lessonScoped =>
+      widget.onLessonSettingsChanged != null ||
+      LessonSimSettings.has(widget.lessonSettings);
   DraftAutosaver? _drafts;
   bool _engineReady = false;
 
@@ -147,7 +178,18 @@ class _VoltSimScreenState extends State<VoltSimScreen>
     board.addListener(_soundOnBoardChange);
     _loadInitialCircuit();
     // Speed / time-step settings stay as the user last set them.
-    _stopSavingPrefs = VoltSimPrefs.attach(sim);
+    if (_lessonScoped) {
+      final opts = _lessonOptions = SimDisplayOptions.scoped(
+        widget.lessonSettings,
+      );
+      LessonSimSettings.apply(sim, opts, widget.lessonSettings);
+      final changed = widget.onLessonSettingsChanged;
+      if (changed != null) {
+        _stopSavingPrefs = LessonSimSettings.track(sim, opts, changed);
+      }
+    } else {
+      _stopSavingPrefs = VoltSimPrefs.attach(sim);
+    }
     if (_keepsDraft) {
       _drafts = DraftAutosaver(
         board: board,
@@ -321,18 +363,57 @@ class _VoltSimScreenState extends State<VoltSimScreen>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _stopSavingPrefs?.call();
+    _lessonOptions?.dispose();
     _drafts?.dispose();
     board.removeListener(_soundOnBoardChange);
     sim.dispose(); // kills the isolate
     super.dispose();
   }
 
+  /// Closes the panels that are not pinned.
   void _closeDrawers() {
     setState(() {
-      _partsOpen = false;
-      _settingsOpen = false;
+      _partsOpen = _partsOpen && _partsLocked;
+      _settingsOpen = _settingsOpen && _settingsLocked;
       _selectedIndex = 1; // Canvas
     });
+  }
+
+  /// Wraps a side panel with a lock button in its top-right corner.
+  Widget _pinnable({
+    required bool locked,
+    required VoidCallback onToggle,
+    required Widget child,
+  }) {
+    return Stack(
+      children: [
+        Positioned.fill(child: child),
+        Positioned(
+          top: MediaQuery.of(context).padding.top + 6,
+          right: 6,
+          child: Tooltip(
+            message: locked ? 'Unlock panel' : 'Keep panel open',
+            child: Material(
+              color: locked ? const Color(0xFF46F0A0) : const Color(0xFF2A3342),
+              shape: const CircleBorder(),
+              child: InkWell(
+                customBorder: const CircleBorder(),
+                onTap: onToggle,
+                child: SizedBox(
+                  width: 34,
+                  height: 34,
+                  child: Icon(
+                    locked ? Icons.lock_rounded : Icons.lock_open_rounded,
+                    size: 18,
+                    color: locked ? const Color(0xFF06281A) : Colors.white70,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
   }
 
   void _onGNavTap(int index) {
@@ -341,27 +422,29 @@ class _VoltSimScreenState extends State<VoltSimScreen>
         case 0: // Parts
           if (_partsOpen) {
             _partsOpen = false;
+            _partsLocked = false;
             _selectedIndex = 1;
           } else {
             _partsOpen = true;
-            _settingsOpen = false;
+            if (!_settingsLocked) _settingsOpen = false;
             _selectedIndex = 0;
           }
           break;
 
         case 1: // Canvas
-          _partsOpen = false;
-          _settingsOpen = false;
+          _partsOpen = _partsOpen && _partsLocked;
+          _settingsOpen = _settingsOpen && _settingsLocked;
           _selectedIndex = 1;
           break;
 
         case 2: // Settings
           if (_settingsOpen) {
             _settingsOpen = false;
+            _settingsLocked = false;
             _selectedIndex = 1;
           } else {
             _settingsOpen = true;
-            _partsOpen = false;
+            if (!_partsLocked) _partsOpen = false;
             _selectedIndex = 2;
           }
           break;
@@ -487,17 +570,15 @@ class _VoltSimScreenState extends State<VoltSimScreen>
       child: Focus(
         autofocus: true,
         child: PopScope(
-          canPop: !_partsOpen && !_settingsOpen,
+          canPop: !_unpinnedOpen,
           onPopInvokedWithResult: (didPop, result) {
             if (didPop) return;
-            if (_partsOpen || _settingsOpen) {
-              _closeDrawers();
-            }
+            if (_unpinnedOpen) _closeDrawers();
           },
           child: CanvasCaptureScope(
             boundaryKey: _captureKey,
             closeDrawers: () {
-              if (_partsOpen || _settingsOpen) _closeDrawers();
+              if (_unpinnedOpen) _closeDrawers();
             },
             child: Scaffold(
             backgroundColor: const Color(0xFF232A35),
@@ -544,17 +625,18 @@ class _VoltSimScreenState extends State<VoltSimScreen>
                     snapToGrid: _snapToGrid,
                     onSelectionChanged: _onComponentSelectionChanged,
                     onBackgroundTap: () {
-                      if (_partsOpen || _settingsOpen) {
-                        _closeDrawers();
-                      }
+                      if (_unpinnedOpen) _closeDrawers();
                     },
                     onTopologyChanged: () => sim.rebuild(board),
                     onInspect: _inspectOnScope,
+                    displayOptions: _lessonOptions,
                   ),
                   ),
                 ),
                 if (s is SimController)
-                  Positioned.fill(child: FloatingSpeedSlider(sim: s)),
+                  Positioned.fill(
+                    child: FloatingSpeedSlider(sim: s, options: _lessonOptions),
+                  ),
                 // Analog: floating monitor. It positions itself (draggable)
                 // inside the full-size area; empty space stays click-through.
                 if (s is SimController)
@@ -664,7 +746,10 @@ class _VoltSimScreenState extends State<VoltSimScreen>
                   child: Material(
                     elevation: 12,
                     color: const Color(0xFF1A1F29),
-                    child: PartsDrawer(
+                    child: _pinnable(
+                      locked: _partsLocked,
+                      onToggle: () => setState(() => _partsLocked = !_partsLocked),
+                      child: PartsDrawer(
                       categories: s is DigitalSimController
                           ? kDigitalCategories
                           : null,
@@ -690,6 +775,7 @@ class _VoltSimScreenState extends State<VoltSimScreen>
                         sim.rebuild(board);
                       },
                     ),
+                    ),
                   ),
                 ),
 
@@ -706,12 +792,17 @@ class _VoltSimScreenState extends State<VoltSimScreen>
                   child: Material(
                     elevation: 12,
                     color: const Color(0xFF1A1F29),
-                    child: SettingsDrawer(
+                    child: _pinnable(
+                      locked: _settingsLocked,
+                      onToggle: () =>
+                          setState(() => _settingsLocked = !_settingsLocked),
+                      child: SettingsDrawer(
                       sim: s is SimController ? s : null,
                       digitalSection: s is DigitalSimController
                           ? DigitalSpeedSection(sim: s)
                           : null,
                       board: board,
+                      displayOptions: _lessonOptions,
                       onCircuitLoaded: (center) {
                         sim.rebuild(board);
                         _closeDrawers();
@@ -723,6 +814,7 @@ class _VoltSimScreenState extends State<VoltSimScreen>
                           });
                         }
                       },
+                    ),
                     ),
                   ),
                 ),

@@ -28,12 +28,18 @@ class WirePainter extends CustomPainter {
     this.sim,
     this.routeCache,
     this.selectedWireId,
-  }) : super(
+    SimDisplayOptions? options,
+  }) : options = options ?? SimDisplayOptions.instance,
+       super(
          repaint: Listenable.merge(<Listenable?>[
            sim,
-           SimDisplayOptions.instance,
+           options ?? SimDisplayOptions.instance,
          ]),
        );
+
+  /// Display switches (current dots/values, node voltages). Lesson windows
+  /// pass their own so the user's settings stay untouched.
+  final SimDisplayOptions options;
 
   final CircuitBoard board;
   final double cellSize;
@@ -462,7 +468,7 @@ class WirePainter extends CustomPainter {
       // Current-flow animation.
       final current = sim?.currentThroughWire(wire.id);
       if (current != null && snap != null) {
-        final opts = SimDisplayOptions.instance;
+        final opts = options;
         if (opts.wireCurrentDots) {
           _drawCurrentAnimation(
             canvas,
@@ -476,7 +482,7 @@ class WirePainter extends CustomPainter {
       }
     }
 
-    if (SimDisplayOptions.instance.nodeVoltages && snap != null) {
+    if (options.nodeVoltages && snap != null) {
       _drawNodeVoltages(canvas);
     }
   }

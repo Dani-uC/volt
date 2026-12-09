@@ -139,6 +139,9 @@ class WindowSpec {
     this.adjust = const [],
     this.readouts = const [],
     this.height = 210,
+    this.settings = const {},
+    this.showScope = false,
+    this.scopeHeight = 240,
   });
 
   /// Board JSON (see CircuitBoard.toJson).
@@ -146,6 +149,18 @@ class WindowSpec {
   final List<AdjustSpec> adjust;
   final List<ReadoutSpec> readouts;
   final double height;
+
+  /// This window's own VoltSim settings (speed, time step, display switches),
+  /// set by the author. Empty = the learner's own VoltSim settings apply.
+  /// Kept here, apart from the user's saved VoltSim settings.
+  final Map<String, dynamic> settings;
+
+  /// Show an oscilloscope under the circuit on the lesson page. Its first
+  /// channels are the [readouts].
+  final bool showScope;
+
+  /// Height of that oscilloscope window (logical pixels).
+  final double scopeHeight;
 
   int get componentCount => (circuit['components'] as List?)?.length ?? 0;
 
@@ -160,6 +175,13 @@ class WindowSpec {
         ReadoutSpec.fromJson(Map<String, dynamic>.from(r as Map)),
     ],
     height: (m['height'] as num?)?.toDouble() ?? 210,
+    settings: m['settings'] is Map
+        ? Map<String, dynamic>.from(m['settings'] as Map)
+        : const {},
+    showScope: m['showScope'] == true,
+    scopeHeight: ((m['scopeHeight'] as num?)?.toDouble() ?? 240)
+        .clamp(160.0, 480.0)
+        .toDouble(),
   );
 
   Map<String, dynamic> toJson() => {
@@ -167,17 +189,26 @@ class WindowSpec {
     'adjust': [for (final a in adjust) a.toJson()],
     'readouts': [for (final r in readouts) r.toJson()],
     'height': height,
+    if (settings.isNotEmpty) 'settings': settings,
+    if (showScope) 'showScope': true,
+    if (showScope && scopeHeight != 240) 'scopeHeight': scopeHeight,
   };
 
   WindowSpec copyWith({
     Map<String, dynamic>? circuit,
     List<AdjustSpec>? adjust,
     List<ReadoutSpec>? readouts,
+    Map<String, dynamic>? settings,
+    bool? showScope,
+    double? scopeHeight,
   }) => WindowSpec(
     circuit: circuit ?? this.circuit,
     adjust: adjust ?? this.adjust,
     readouts: readouts ?? this.readouts,
     height: height,
+    settings: settings ?? this.settings,
+    showScope: showScope ?? this.showScope,
+    scopeHeight: scopeHeight ?? this.scopeHeight,
   );
 }
 
@@ -254,7 +285,7 @@ class LessonStep {
   List<String> tokens;
   String answer;
 
-  /// Shown after answering ("Check with AI" / wrong-answer reasoning).
+  /// Shown after answering ("Check why" / wrong-answer reasoning).
   String explanation;
   String hint;
   WindowSpec? window;
@@ -637,7 +668,7 @@ List<LessonCheck> validateLesson(Lesson lesson) {
     }
 
     if (s.type.isQuestion && s.explanation.trim().isEmpty) {
-      warn('no explanation, so Check with AI will be hidden.');
+      warn('no explanation, so Check why will be hidden.');
     }
 
     final w = s.window;

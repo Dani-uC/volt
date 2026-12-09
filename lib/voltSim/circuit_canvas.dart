@@ -15,6 +15,7 @@ import 'voltSim_Engine/sim_controller.dart' show SimController;
 import 'transistor_readout.dart';
 import 'dart:async';
 import 'dart:math';
+import 'sim_display_options.dart';
 
 /// Draws a palette component directly with CustomPainter so the symbol
 /// stays vector-sharp while the whole canvas is zoomed by InteractiveViewer.
@@ -57,6 +58,10 @@ class CircuitCanvas extends StatefulWidget {
   /// Largest zoom [fitOnLoad] may use for a small circuit.
   final double fitMaxScale;
 
+  /// Display switches for this canvas; the user's own by default. Lesson
+  /// windows pass their own.
+  final SimDisplayOptions? displayOptions;
+
   const CircuitCanvas({
     super.key,
     this.gridType = true,
@@ -71,6 +76,7 @@ class CircuitCanvas extends StatefulWidget {
     this.fitOnLoad = false,
     this.fitPadding = 28,
     this.fitMaxScale = 2.0,
+    this.displayOptions,
   });
 
   @override
@@ -127,6 +133,31 @@ class CircuitCanvasState extends State<CircuitCanvas> {
       _selectedWirePin = null;
       _panelFor = null;
     });
+  }
+
+  /// Centre of everything on the board, in grid units: the placed
+  /// components, or the text labels when there are no components. Null for
+  /// an empty board.
+  Offset? contentCenterGrid() {
+    Rect? bounds;
+    for (final c in widget.board.components.values) {
+      final odd = c.rotationQuarterTurns.isOdd;
+      final w = odd ? c.def.size.height : c.def.size.width;
+      final h = odd ? c.def.size.width : c.def.size.height;
+      final center = Offset(
+        c.gridPosition.dx + c.def.size.width / 2,
+        c.gridPosition.dy + c.def.size.height / 2,
+      );
+      final r = Rect.fromCenter(center: center, width: w, height: h);
+      bounds = bounds == null ? r : bounds.expandToInclude(r);
+    }
+    if (bounds == null) {
+      for (final n in widget.board.notes.values) {
+        final r = Rect.fromLTWH(n.position.dx, n.position.dy, 1, 1);
+        bounds = bounds == null ? r : bounds.expandToInclude(r);
+      }
+    }
+    return bounds?.center;
   }
 
   /// Pans/zooms so every placed component is visible and centred.
@@ -317,12 +348,13 @@ class CircuitCanvasState extends State<CircuitCanvas> {
         if (mounted) fitToContent();
       });
     } else {
-      // Open on the middle of the canvas (where new parts are dropped), not
-      // the top-left corner.
+      // Open where the circuit is. With nothing on the board, open on the
+      // middle of the canvas (where new parts are dropped).
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         centerOnGrid(
-          Offset(CircuitBoard.gridExtent / 2, CircuitBoard.gridExtent / 2),
+          contentCenterGrid() ??
+              Offset(CircuitBoard.gridExtent / 2, CircuitBoard.gridExtent / 2),
         );
       });
     }
@@ -665,6 +697,7 @@ class CircuitCanvasState extends State<CircuitCanvas> {
       sim: widget.sim,
       routeCache: _wireRouteCache,
       selectedWireId: _selectedWireId,
+      options: widget.displayOptions,
     );
 
     final selectedComponent = _selectedComponentId == null
