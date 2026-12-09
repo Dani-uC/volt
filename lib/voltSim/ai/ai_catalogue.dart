@@ -101,6 +101,8 @@ const Map<String, String> kAnalogNotes = {
   'photovoltaic': 'still a static current-source equivalent',
   'relay': 'live: contacts follow the coil current (pull-in/drop-out with delay); params.closed forces the contacts shut',
   'potentiometer': 'params.position 0..1 is the wiper position',
+  'ldr':
+      'light-dependent resistor: R = referenceOhms * (lux/referenceLux)^-gamma, so more light = lower resistance (10 lux = 10 kOhm, 1000 lux = about 400 Ohm, 0.1 lux = about 50 kOhm). params.lux is the light level; make it a learner adjustable to show a light sensor',
 };
 
 /// Engine types of the "advanced analog building blocks" category: behavioural

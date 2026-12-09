@@ -53,6 +53,9 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
   int _hearts = kStartingHearts;
   int _answered = 0;
   int _correctCount = 0;
+
+  /// Assessment marks earned so far (out of [kAssessmentMarks]).
+  double _score = 0;
   int _streak = 0;
   int _bestStreak = 0;
   _Phase _phase = _Phase.answering;
@@ -179,6 +182,7 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
       _answered++;
       if (ok) {
         _correctCount++;
+        if (_assessment) _score += widget.lesson.stepMarks[_idx];
         _streak++;
         if (_streak > _bestStreak) _bestStreak = _streak;
         _phase = _Phase.correct;
@@ -302,6 +306,7 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
       _hearts = kStartingHearts;
       _answered = 0;
       _correctCount = 0;
+      _score = 0;
       _streak = 0;
       _bestStreak = 0;
       _startedAt = DateTime.now();
@@ -334,8 +339,9 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
             ),
             const SizedBox(height: 6),
             Text(
-              'You got $_correctCount of ${widget.lesson.questionCount} right. '
-              'You need ${widget.lesson.passMark}% to pass this assessment. '
+              'You scored $percent out of 100. '
+              'You need ${widget.lesson.passMark} to pass, and the next '
+              'module stays locked until you do. '
               'Review the module and try again.',
               style: const TextStyle(color: AppColors.textSecondary),
             ),
@@ -366,15 +372,15 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
     final lesson = widget.lesson;
     if (lesson.assessment) {
       final total = lesson.questionCount;
-      final percent =
-          total == 0 ? 100 : (_correctCount * 100 / total).round();
+      final percent = total == 0 ? 100 : _score.round().clamp(0, 100);
       final passed = percent >= lesson.passMark;
       if (!widget.preview && lesson.id != null) {
         try {
           await VoltRepository.recordAssessmentAttempt(
             lesson.id!,
-            correct: _correctCount,
-            total: total,
+            // Marks out of 100 (see volt_assessment_scoring.sql).
+            correct: percent,
+            total: 100,
           );
         } catch (_) {
           // Not fatal for a fail; a pass that can't be recorded shows up as
@@ -510,7 +516,7 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const VoltMascot(size: 56, emotion: VoltEmotion.thinking),
+              const VoltMascot(size: 56, emotion: VoltEmotion.curious),
               const SizedBox(width: 12),
               Expanded(
                 child: Container(
@@ -697,24 +703,9 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
                     ),
                   ),
                 if (_assessment)
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 6,
-                    ),
-                    decoration: BoxDecoration(
-                      color: AppColors.blue,
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                    child: Text(
-                      'ASSESSMENT · PASS ${widget.lesson.passMark}%',
-                      style: const TextStyle(
-                        color: AppColors.background,
-                        fontWeight: FontWeight.w800,
-                        fontSize: 12,
-                        letterSpacing: 0.5,
-                      ),
-                    ),
+                  _ScoreChip(
+                    score: _score,
+                    passMark: widget.lesson.passMark,
                   )
                 else ...[
                   const Icon(
@@ -1601,6 +1592,73 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
                 ? const Color(0xFF04201A)
                 : const Color(0xFF3B0A12),
             onPressed: _continue,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+
+/// Live assessment score at the top of the player: marks so far out of 100,
+/// green once past the pass mark.
+class _ScoreChip extends StatelessWidget {
+  const _ScoreChip({required this.score, required this.passMark});
+
+  final double score;
+  final int passMark;
+
+  @override
+  Widget build(BuildContext context) {
+    final points = score.round();
+    final passing = points >= passMark;
+    final color = passing ? AppColors.accent : AppColors.blue;
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 250),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.16),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: color, width: 1.5),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            passing ? Icons.emoji_events_rounded : Icons.flag_rounded,
+            size: 16,
+            color: color,
+          ),
+          const SizedBox(width: 6),
+          AnimatedSwitcher(
+            duration: const Duration(milliseconds: 250),
+            child: Text(
+              '$points',
+              key: ValueKey(points),
+              style: TextStyle(
+                color: color,
+                fontWeight: FontWeight.w900,
+                fontSize: 18,
+              ),
+            ),
+          ),
+          Text(
+            ' / 100',
+            style: TextStyle(
+              color: color,
+              fontWeight: FontWeight.w700,
+              fontSize: 12,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Text(
+            'PASS $passMark',
+            style: const TextStyle(
+              color: AppColors.textSecondary,
+              fontWeight: FontWeight.w800,
+              fontSize: 10.5,
+              letterSpacing: 0.5,
+            ),
           ),
         ],
       ),

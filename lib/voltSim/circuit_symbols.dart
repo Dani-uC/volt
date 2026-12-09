@@ -110,9 +110,12 @@ class CircuitSymbolPainter extends CustomPainter {
       case 'Variable resistor (rheostat)':
       case 'Thermistor (NTC)':
       case 'Thermistor (PTC)':
-      case 'Photoresistor (LDR)':
       case 'Varistor (MOV)':
         _drawResistor(canvas, line, p, paint);
+        break;
+
+      case 'Photoresistor (LDR)':
+        _drawLdr(canvas, line, p, paint);
         break;
 
       case 'Potentiometer':
@@ -537,6 +540,27 @@ class CircuitSymbolPainter extends CustomPainter {
 
     canvas.drawRect(path, paint);
     line(4.8, 1, 6, 1);
+  }
+
+  /// Light-dependent resistor: a resistor body with two arrows pointing at it
+  /// (the light). Kept inside the 6 x 2 footprint.
+  void _drawLdr(
+    Canvas canvas,
+    void Function(double, double, double, double) line,
+    Offset Function(double, double) p,
+    Paint paint,
+  ) {
+    line(0, 1, 1.2, 1);
+    canvas.drawRect(Rect.fromPoints(p(1.2, 0.72), p(4.8, 1.32)), paint);
+    line(4.8, 1, 6, 1);
+    for (final x in const [1.7, 2.7]) {
+      line(x, 0.05, x + 0.62, 0.62);
+      final head = Path()
+        ..moveTo(p(x + 0.2, 0.55).dx, p(x + 0.2, 0.55).dy)
+        ..lineTo(p(x + 0.62, 0.62).dx, p(x + 0.62, 0.62).dy)
+        ..lineTo(p(x + 0.5, 0.2).dx, p(x + 0.5, 0.2).dy);
+      canvas.drawPath(head, paint);
+    }
   }
 
   void _drawPotentiometer(

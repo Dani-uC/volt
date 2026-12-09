@@ -173,6 +173,8 @@ class LiveSimWindowState extends State<LiveSimWindow> {
           lessonTitle: widget.lessonTitle,
           autoRun: true,
           lessonSettings: widget.spec.settings,
+          lockParts: widget.spec.lockParts,
+          lockSettings: widget.spec.lockSettings,
         ),
       ),
     );

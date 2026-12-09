@@ -71,4 +71,16 @@ void main() {
     expect(WindowSpec.fromJson({'circuit': {}, 'scopeHeight': 9999}).scopeHeight,
         480);
   });
+
+  test('panel locks are stored with the window; off stays out of the JSON', () {
+    const w = WindowSpec(circuit: {}, lockParts: true, lockSettings: true);
+    final back = WindowSpec.fromJson(Map<String, dynamic>.from(w.toJson()));
+    expect(back.lockParts, isTrue);
+    expect(back.lockSettings, isTrue);
+    expect(w.copyWith(lockParts: false).lockSettings, isTrue);
+
+    final off = const WindowSpec(circuit: {}).toJson();
+    expect(off.containsKey('lockParts'), isFalse);
+    expect(off.containsKey('lockSettings'), isFalse);
+  });
 }

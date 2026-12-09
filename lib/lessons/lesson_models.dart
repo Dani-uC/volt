@@ -18,6 +18,12 @@ export 'circuit_task.dart';
 
 const int kLessonSchema = 1;
 
+/// Assessments are marked out of this many points.
+const double kAssessmentMarks = 100;
+
+/// Marks for one build-a-circuit step in an assessment.
+const double kBuildMarks = 15;
+
 enum StepType {
   intro('intro', 'Intro'),
   multipleChoice('multiple_choice', 'Multiple choice'),
@@ -142,6 +148,8 @@ class WindowSpec {
     this.settings = const {},
     this.showScope = false,
     this.scopeHeight = 240,
+    this.lockParts = false,
+    this.lockSettings = false,
   });
 
   /// Board JSON (see CircuitBoard.toJson).
@@ -161,6 +169,13 @@ class WindowSpec {
 
   /// Height of that oscilloscope window (logical pixels).
   final double scopeHeight;
+
+  /// Learners cannot open VoltSim's Parts panel from this window (or use the
+  /// AI assistant there).
+  final bool lockParts;
+
+  /// Learners cannot open VoltSim's Settings panel from this window.
+  final bool lockSettings;
 
   int get componentCount => (circuit['components'] as List?)?.length ?? 0;
 
@@ -182,6 +197,8 @@ class WindowSpec {
     scopeHeight: ((m['scopeHeight'] as num?)?.toDouble() ?? 240)
         .clamp(160.0, 480.0)
         .toDouble(),
+    lockParts: m['lockParts'] == true,
+    lockSettings: m['lockSettings'] == true,
   );
 
   Map<String, dynamic> toJson() => {
@@ -192,6 +209,8 @@ class WindowSpec {
     if (settings.isNotEmpty) 'settings': settings,
     if (showScope) 'showScope': true,
     if (showScope && scopeHeight != 240) 'scopeHeight': scopeHeight,
+    if (lockParts) 'lockParts': true,
+    if (lockSettings) 'lockSettings': true,
   };
 
   WindowSpec copyWith({
@@ -201,6 +220,8 @@ class WindowSpec {
     Map<String, dynamic>? settings,
     bool? showScope,
     double? scopeHeight,
+    bool? lockParts,
+    bool? lockSettings,
   }) => WindowSpec(
     circuit: circuit ?? this.circuit,
     adjust: adjust ?? this.adjust,
@@ -209,6 +230,8 @@ class WindowSpec {
     settings: settings ?? this.settings,
     showScope: showScope ?? this.showScope,
     scopeHeight: scopeHeight ?? this.scopeHeight,
+    lockParts: lockParts ?? this.lockParts,
+    lockSettings: lockSettings ?? this.lockSettings,
   );
 }
 
@@ -504,6 +527,32 @@ class Lesson {
   }
 
   int get questionCount => steps.where((s) => s.type.isQuestion).length;
+
+  /// Assessment marks per step (index-aligned with [steps]), adding up to
+  /// [kAssessmentMarks]. Each circuit build is worth [kBuildMarks]; the rest
+  /// is shared equally by the questions. Steps that aren't scored get 0.
+  /// (If builds alone would use up the marks, they share what is left after
+  /// reserving a tenth for the questions.)
+  List<double> get stepMarks {
+    final builds = steps.where((s) => s.type == StepType.circuitTask).length;
+    final questions = questionCount - builds;
+    var buildMark = kBuildMarks;
+    if (questions == 0) {
+      buildMark = builds == 0 ? 0 : kAssessmentMarks / builds;
+    } else if (builds * kBuildMarks > kAssessmentMarks * 0.9) {
+      buildMark = kAssessmentMarks * 0.9 / builds;
+    }
+    final questionMark =
+        questions == 0 ? 0.0 : (kAssessmentMarks - builds * buildMark) / questions;
+    return [
+      for (final s in steps)
+        s.type == StepType.circuitTask
+            ? buildMark
+            : s.type.isQuestion
+            ? questionMark
+            : 0.0,
+    ];
+  }
 
   /// First circuit in the lesson (used by "Replay in VoltSim").
   Map<String, dynamic>? get firstCircuit {

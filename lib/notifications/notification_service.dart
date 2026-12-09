@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart'
+    show AppLifecycleState, WidgetsBinding, WidgetsBindingObserver;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -38,7 +40,7 @@ class Announcement {
 /// Study reminders (scheduled on the device, work offline and when the app
 /// is closed) and announcements from the Volt team (delivered live while the
 /// app is open, and always waiting in the inbox).
-class AppNotifications {
+class AppNotifications with WidgetsBindingObserver {
   AppNotifications._();
   static final AppNotifications instance = AppNotifications._();
 
@@ -58,8 +60,17 @@ class AppNotifications {
     ('Ready for something new?', 'Pick up where you left off in Volt.'),
   ];
 
+  /// How long a notification may sit in the tray unopened before it removes
+  /// itself (Android). The message always stays in the in-app inbox.
+  static const _trayLifetime = Duration(hours: 4);
+
+  /// A message that arrives while the app is on screen only flashes briefly.
+  static const _foregroundLifetime = Duration(seconds: 8);
+
   final _plugin = FlutterLocalNotificationsPlugin();
   bool _ready = false;
+  bool _foreground = true;
+  bool _observing = false;
 
   /// Announcements the user has not opened yet.
   final ValueNotifier<int> unread = ValueNotifier<int>(0);
@@ -88,7 +99,11 @@ class AppNotifications {
         ),
       );
       _ready = true;
-      await applyReminders();
+      if (!_observing) {
+        _observing = true;
+        WidgetsBinding.instance.addObserver(this);
+      }
+      await clearDelivered();
     } catch (e) {
       debugPrint('Notifications unavailable: $e');
     }
@@ -102,6 +117,26 @@ class AppNotifications {
     });
     if (Supabase.instance.client.auth.currentSession != null) {
       unawaited(_startListening());
+    }
+  }
+
+  /// Opening the app counts as reading: everything Volt left in the tray
+  /// is removed, then the repeating reminders are put back.
+  Future<void> clearDelivered() async {
+    if (!_ready) return;
+    try {
+      // cancelAll also drops the pending reminders, so schedule them again.
+      await _plugin.cancelAll();
+    } catch (_) {}
+    await applyReminders();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    if (_foreground) {
+      unawaited(clearDelivered());
+      unawaited(refreshUnread());
     }
   }
 
@@ -190,13 +225,19 @@ class AppNotifications {
     }
   }
 
-  NotificationDetails _details(String channel, String name) =>
+  NotificationDetails _details(
+    String channel,
+    String name, {
+    Duration? lifetime = _trayLifetime,
+  }) =>
       NotificationDetails(
         android: AndroidNotificationDetails(
           channel,
           name,
           importance: Importance.high,
           priority: Priority.high,
+          autoCancel: true,
+          timeoutAfter: lifetime?.inMilliseconds,
         ),
         iOS: const DarwinNotificationDetails(),
       );
@@ -249,6 +290,7 @@ class AppNotifications {
     final p = await SharedPreferences.getInstance();
     await p.setString(_kSeen, DateTime.now().toUtc().toIso8601String());
     unread.value = 0;
+    unawaited(clearDelivered());
     try {
       await _db
           .from('user_notifications')
@@ -342,7 +384,11 @@ class AppNotifications {
         a.id.hashCode & 0x7fffffff,
         a.title,
         a.body,
-        _details('announcements', 'Messages from Volt'),
+        _details(
+          'announcements',
+          'Messages from Volt',
+          lifetime: _foreground ? _foregroundLifetime : _trayLifetime,
+        ),
       );
     } catch (_) {}
   }

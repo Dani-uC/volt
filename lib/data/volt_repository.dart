@@ -4,6 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../community/community_constants.dart' show kOwnerEmail;
 import '../lessons/demo_lesson.dart';
+import '../leaderboard/leagues.dart';
 import '../lessons/lesson_models.dart';
 
 /// Shortcut to the Supabase client (initialised in main.dart).
@@ -106,6 +107,10 @@ class LessonRow {
   final String moduleTitle;
   final bool courseIsDefault;
 
+  /// A module assessment (lesson content has "assessment": true).
+  final bool assessment;
+  final int passMark;
+
   const LessonRow({
     required this.id,
     required this.position,
@@ -116,12 +121,17 @@ class LessonRow {
     this.courseTitle = '',
     this.moduleTitle = '',
     this.courseIsDefault = false,
+    this.assessment = false,
+    this.passMark = 70,
   });
 
   factory LessonRow.fromMap(Map<String, dynamic> m) {
     final course = m['courses'] is Map ? m['courses'] as Map : const {};
     final module = m['modules'] is Map ? m['modules'] as Map : const {};
+    final content = m['content'] is Map ? m['content'] as Map : const {};
     return LessonRow(
+      assessment: content['assessment'] == true,
+      passMark: ((content['passMark'] as num?)?.toInt() ?? 70).clamp(1, 100),
       id: (m['id'] as num).toInt(),
       position: (m['position'] as num).toInt(),
       title: m['title'] as String,
@@ -139,8 +149,14 @@ class Ranker {
   final String id;
   final String name;
   final int xp;
+  final String? avatarUrl;
 
-  const Ranker(this.id, this.name, this.xp);
+  /// 1-based place in the whole ranking, when the source knows it.
+  final int? rank;
+
+  const Ranker(this.id, this.name, this.xp, [this.avatarUrl, this.rank]);
+
+  Ranker withRank(int r) => Ranker(id, name, xp, avatarUrl, r);
 
   factory Ranker.fromMap(Map<String, dynamic> m) {
     final username = (m['username'] as String?) ?? '';
@@ -148,7 +164,78 @@ class Ranker {
     final name = username.isNotEmpty
         ? username
         : (display.isNotEmpty ? display : 'learner');
-    return Ranker(m['id'] as String, name, (m['xp'] as num?)?.toInt() ?? 0);
+    return Ranker(m['id'] as String, name, (m['xp'] as num?)?.toInt() ?? 0,
+        m['avatar_url'] as String?, (m['rank'] as num?)?.toInt());
+  }
+}
+
+/// The worldwide ranking as the app shows it: the first places, plus the
+/// learners around the signed-in user when they are further down.
+class WorldBoard {
+  const WorldBoard(this.top, this.nearMe, this.myRank);
+
+  /// Places 1..N, best first.
+  final List<Ranker> top;
+
+  /// The user's neighbourhood (a few places either side, user included),
+  /// without anyone already in [top]. Empty when the user is in [top].
+  final List<Ranker> nearMe;
+  final int? myRank;
+
+  /// Builds the board from the full ordered list (dev session, or the
+  /// fallback when the server function isn't installed).
+  factory WorldBoard.fromSorted(List<Ranker> sorted, String? myId,
+      {int top = 15, int around = 3}) {
+    final ranked = [
+      for (var i = 0; i < sorted.length; i++) sorted[i].withRank(i + 1),
+    ];
+    final me = ranked.indexWhere((r) => r.id == myId);
+    final head = ranked.take(top).toList();
+    if (me < 0 || me < top) return WorldBoard(head, const [], me < 0 ? null : me + 1);
+    final from = (me - around).clamp(top, ranked.length);
+    final to = (me + around + 1).clamp(0, ranked.length);
+    return WorldBoard(head, ranked.sublist(from, to), me + 1);
+  }
+}
+
+/// What anyone may see of another learner. Built only from the public
+/// profile columns; email and every role/admin flag stay out of it.
+class PublicProfile {
+  final String id;
+  final String displayName;
+  final String username;
+  final int xp;
+  final int streak;
+  final int level;
+  final String? avatarUrl;
+  final DateTime? joined;
+  final bool isOwn;
+
+  const PublicProfile({
+    required this.id,
+    required this.displayName,
+    required this.username,
+    required this.xp,
+    required this.streak,
+    required this.level,
+    this.avatarUrl,
+    this.joined,
+    this.isOwn = false,
+  });
+
+  factory PublicProfile.fromMap(Map<String, dynamic> m, {String? ownId}) {
+    final p = Profile.fromMap(m);
+    return PublicProfile(
+      id: p.id,
+      displayName: p.displayName,
+      username: p.username,
+      xp: p.xp,
+      streak: p.streak,
+      level: p.level,
+      avatarUrl: p.avatarUrl,
+      joined: DateTime.tryParse((m['created_at'] as String?) ?? ''),
+      isOwn: ownId != null && ownId == p.id,
+    );
   }
 }
 
@@ -365,12 +452,119 @@ class VoltRepository {
         Ranker('dev-7', 'leo.circuits', 3110),
       ];
     }
-    final rows = await supabase
+    Future<List<Map<String, dynamic>>> run(String cols) => supabase
         .from('profiles')
-        .select('id, username, display_name, xp')
+        .select(cols)
         .order('xp', ascending: false)
         .limit(limit);
-    return rows.map(Ranker.fromMap).toList();
+    try {
+      return (await run('id, username, display_name, xp, avatar_url'))
+          .map(Ranker.fromMap)
+          .toList();
+    } catch (_) {
+      // avatar_url not migrated yet: rank without pictures.
+      return (await run('id, username, display_name, xp'))
+          .map(Ranker.fromMap)
+          .toList();
+    }
+  }
+
+  /// First [top] places worldwide, plus the user's surroundings.
+  static Future<WorldBoard> fetchWorldBoard(
+      {int top = 15, int around = 3}) async {
+    final me = currentUserId;
+    if (DevSession.active.value) {
+      return WorldBoard.fromSorted(await fetchLeaderboard(), me,
+          top: top, around: around);
+    }
+    try {
+      // volt_world_board (volt_world_ranking.sql) ranks the whole table on
+      // the server and returns just the rows needed.
+      final rows = await supabase.rpc('volt_world_board',
+          params: {'p_top': top, 'p_around': around}) as List;
+      final all = [
+        for (final r in rows) Ranker.fromMap(Map<String, dynamic>.from(r as Map)),
+      ]..sort((a, b) => (a.rank ?? 0).compareTo(b.rank ?? 0));
+      final head = all.where((r) => (r.rank ?? 1 << 30) <= top).toList();
+      final near = all.where((r) => (r.rank ?? 0) > top).toList();
+      final mine = all.where((r) => r.id == me).map((r) => r.rank).firstOrNull;
+      return WorldBoard(head, near, mine);
+    } catch (e) {
+      if (kDebugMode) debugPrint('[leaderboard] volt_world_board failed: $e');
+      // Function not installed yet: rank the first 500 locally.
+      return WorldBoard.fromSorted(await fetchLeaderboard(limit: 500), me,
+          top: top, around: around);
+    }
+  }
+
+  /// Everyone whose XP falls inside league [index], best first.
+  static Future<List<Ranker>> fetchLeagueBoard(int index,
+      {int limit = 50}) async {
+    final min = kLeagues[index].minXp;
+    final max = leagueMaxXp(index);
+    if (DevSession.active.value) {
+      final all = await fetchLeaderboard();
+      return all
+          .where((r) => r.xp >= min && (max == null || r.xp < max))
+          .toList();
+    }
+    Future<List<Map<String, dynamic>>> run(String cols) {
+      var q = supabase.from('profiles').select(cols).gte('xp', min);
+      if (max != null) q = q.lt('xp', max);
+      return q.order('xp', ascending: false).limit(limit);
+    }
+
+    try {
+      return (await run('id, username, display_name, xp, avatar_url'))
+          .map(Ranker.fromMap)
+          .toList();
+    } catch (_) {
+      return (await run('id, username, display_name, xp'))
+          .map(Ranker.fromMap)
+          .toList();
+    }
+  }
+
+  /// Keys of the badges [userId] has earned (read-only; user_badges is
+  /// readable by signed-in users, see volt_module_badges.sql).
+  static Future<Set<String>> fetchBadgeKeysFor(String userId) async {
+    if (DevSession.active.value) return {'first_spark', 'curious_mind'};
+    final rows = await supabase
+        .from('user_badges')
+        .select('badges(key)')
+        .eq('user_id', userId);
+    final out = <String>{};
+    for (final r in rows) {
+      final b = r['badges'];
+      if (b is Map && b['key'] is String) out.add(b['key'] as String);
+    }
+    return out;
+  }
+
+  /// Read-only view of another learner (RLS lets every signed-in user read
+  /// profiles; only the public fields are copied out).
+  static Future<PublicProfile?> fetchPublicProfile(String id) async {
+    if (DevSession.active.value) {
+      final all = await fetchLeaderboard();
+      for (final r in all) {
+        if (r.id == id) {
+          return PublicProfile(
+            id: r.id,
+            displayName: r.name,
+            username: r.name,
+            xp: r.xp,
+            streak: 3 + r.xp % 17,
+            level: 1 + r.xp ~/ 700,
+            isOwn: r.id == DevSession.userId,
+          );
+        }
+      }
+      return null;
+    }
+    final row =
+        await supabase.from('profiles').select().eq('id', id).maybeSingle();
+    if (row == null) return null;
+    return PublicProfile.fromMap(row, ownId: currentUserId);
   }
 
   // ---- learning path -----------------------------------------------
@@ -422,6 +616,8 @@ class VoltRepository {
             courseTitle: l.courseTitle ?? 'Volt Fundamentals',
             moduleTitle: l.moduleTitle ?? 'Getting started',
             courseIsDefault: (l.courseId ?? 'dev-course') == 'dev-course',
+            assessment: l.assessment,
+            passMark: l.passMark,
           ),
       ];
     }

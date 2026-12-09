@@ -181,8 +181,10 @@ final List<ComponentDef> kComponentCatalogue = [
     'temperatureK': 298.15,
   }),
   _part('Photoresistor (LDR)', 'ldr', 2, {
-    'referenceOhms': 10000.0,
-    'lux': 10.0,
+    'referenceOhms': 10000.0, // resistance at referenceLux
+    'lux': 10.0, // light falling on it now
+    'referenceLux': 10.0,
+    'gamma': 0.7, // how strongly light lowers the resistance
   }),
   _part('Varistor (MOV)', 'varistor', 2, {
     'referenceVoltage': 100.0,

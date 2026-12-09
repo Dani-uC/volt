@@ -337,6 +337,7 @@ class _ComponentPropertiesPanelState extends State<ComponentPropertiesPanel> {
       case 'k':
         return 'A/V²';
       case 'position':
+      case 'gamma':
       case 'dutyCycle':
       case 'turnsRatio':
       case 'coupling':

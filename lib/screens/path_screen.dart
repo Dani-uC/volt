@@ -26,6 +26,13 @@ class _Lesson {
   /// 1-based position inside its module.
   final int number;
 
+  /// Module assessment: always the last tile of its module.
+  final bool assessment;
+  final int passMark;
+
+  /// Locked because the assessment before it hasn't been passed yet.
+  final bool lockedByAssessment;
+
   const _Lesson(
     this.id,
     this.title,
@@ -38,6 +45,9 @@ class _Lesson {
     this.startsCourse = false,
     this.startsModule = false,
     this.number = 1,
+    this.assessment = false,
+    this.passMark = 70,
+    this.lockedByAssessment = false,
   });
 }
 
@@ -115,6 +125,14 @@ class _PathScreenState extends State<PathScreen> with WidgetsBindingObserver {
     // Courses: the default one first, then alphabetical. Inside a course the
     // lessons follow their order number, and they unlock one after another
     // PER COURSE (the same rule complete_lesson enforces on the server).
+    // A module's assessment always closes the module, wherever its order
+    // number sits. Modules keep the order of their first lesson.
+    final moduleStart = <String, int>{};
+    for (final r in rows) {
+      final k = '${r.courseId}/${r.moduleId}';
+      final cur = moduleStart[k];
+      if (cur == null || r.position < cur) moduleStart[k] = r.position;
+    }
     final sorted = [...rows]
       ..sort((a, b) {
         final d = (b.courseIsDefault ? 1 : 0).compareTo(a.courseIsDefault ? 1 : 0);
@@ -123,6 +141,10 @@ class _PathScreenState extends State<PathScreen> with WidgetsBindingObserver {
         if (t != 0) return t;
         final c = (a.courseId ?? '').compareTo(b.courseId ?? '');
         if (c != 0) return c;
+        final ma = moduleStart['${a.courseId}/${a.moduleId}']!;
+        final mb = moduleStart['${b.courseId}/${b.moduleId}']!;
+        if (ma != mb) return ma.compareTo(mb);
+        if (a.assessment != b.assessment) return a.assessment ? 1 : -1;
         return a.position.compareTo(b.position);
       });
 
@@ -130,12 +152,17 @@ class _PathScreenState extends State<PathScreen> with WidgetsBindingObserver {
     String? lastCourse;
     String? lastModule;
     var currentAssigned = false;
+    var currentIsAssessment = false;
     var number = 0;
     for (final r in sorted) {
       final newCourse = r.courseId != lastCourse;
       final newModule = newCourse || r.moduleId != lastModule;
-      if (newCourse) currentAssigned = false;
-      number = newModule ? 1 : number + 1;
+      if (newCourse) {
+        currentAssigned = false;
+        currentIsAssessment = false;
+      }
+      // Assessments aren't numbered; they keep the last lesson's number.
+      number = newModule ? 1 : (r.assessment ? number : number + 1);
       lastCourse = r.courseId;
       lastModule = r.moduleId;
 
@@ -145,6 +172,7 @@ class _PathScreenState extends State<PathScreen> with WidgetsBindingObserver {
       } else if (!currentAssigned) {
         state = NodeState.current;
         currentAssigned = true;
+        currentIsAssessment = r.assessment;
       } else {
         state = NodeState.locked;
       }
@@ -161,6 +189,10 @@ class _PathScreenState extends State<PathScreen> with WidgetsBindingObserver {
           startsCourse: newCourse,
           startsModule: newModule,
           number: number,
+          assessment: r.assessment,
+          passMark: r.passMark,
+          lockedByAssessment:
+              state == NodeState.locked && currentIsAssessment,
         ),
       );
     }
@@ -724,18 +756,22 @@ class _LessonTile extends StatelessWidget {
     final locked = lesson.state == NodeState.locked;
     final current = lesson.state == NodeState.current;
     final done = lesson.state == NodeState.done;
+    final test = lesson.assessment;
+    final tone = test ? AppColors.amber : AppColors.accent;
 
     return VoltItemCard(
       leading: VoltDisc(
         color: done
-            ? AppColors.accent
+            ? tone
             : current
-            ? AppColors.accent.withValues(alpha: 0.22)
+            ? tone.withValues(alpha: 0.22)
             : AppColors.surfaceHighest,
         child: done
             ? const Icon(Icons.check_rounded, size: 20, color: AppColors.background)
             : locked
             ? const Icon(Icons.lock_rounded, size: 16, color: AppColors.textMuted)
+            : test
+            ? Icon(Icons.assignment_turned_in_rounded, size: 18, color: tone)
             : Text(
                 '${lesson.number}',
                 style: const TextStyle(
@@ -745,10 +781,10 @@ class _LessonTile extends StatelessWidget {
                 ),
               ),
       ),
-      title: lesson.title,
+      title: test ? 'Assessment · ${lesson.title}' : lesson.title,
       subtitle:
-          '${lesson.minutes} min · ${done ? 'Completed' : current ? 'Up next' : 'Locked'}',
-      subtitleColor: current ? AppColors.accent : AppColors.textMuted,
+          '${test ? 'Pass ${lesson.passMark}% · ' : ''}${lesson.minutes} min · ${done ? 'Completed' : current ? 'Up next' : lesson.lockedByAssessment ? 'Pass the assessment first' : 'Locked'}',
+      subtitleColor: current ? tone : AppColors.textMuted,
       subtitleBold: current,
       highlighted: current,
       dimmed: locked,

@@ -816,6 +816,17 @@ class _StepEditorScreenState extends State<StepEditorScreen> {
                   ),
                 ],
               ),
+              const AdminLabel('Learner access in VoltSim'),
+              _lockSwitch(
+                'Lock the Parts panel (learners cannot add parts or use the AI)',
+                w.lockParts,
+                (on) => setState(() => s.window = w.copyWith(lockParts: on)),
+              ),
+              _lockSwitch(
+                'Lock the Settings panel',
+                w.lockSettings,
+                (on) => setState(() => s.window = w.copyWith(lockSettings: on)),
+              ),
               const AdminLabel('Oscilloscope'),
               Row(
                 children: [
@@ -873,6 +884,25 @@ class _StepEditorScreenState extends State<StepEditorScreen> {
       ),
     );
   }
+
+  Widget _lockSwitch(String text, bool value, ValueChanged<bool> onChanged) =>
+      Row(
+        children: [
+          Icon(
+            value ? Icons.lock_rounded : Icons.lock_open_rounded,
+            size: 18,
+            color: AppColors.textMuted,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              text,
+              style: const TextStyle(color: AppColors.textSecondary, fontSize: 13),
+            ),
+          ),
+          Switch(value: value, onChanged: onChanged),
+        ],
+      );
 
   String _adjustSummary(AdjustSpec a) =>
       '${a.label} ${formatEng(a.min, '', trim: true).trim()}–'

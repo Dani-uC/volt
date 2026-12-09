@@ -52,6 +52,8 @@ class VoltSimScreen extends StatefulWidget {
     this.autoRun = false,
     this.lessonSettings,
     this.onLessonSettingsChanged,
+    this.lockParts = false,
+    this.lockSettings = false,
   });
 
   /// Circuit as a JSON map (see [circuitToJson]) to open instead of an empty
@@ -83,6 +85,14 @@ class VoltSimScreen extends StatefulWidget {
   /// the lesson step can keep them. Also switches the screen to lesson
   /// settings even when [lessonSettings] is still empty.
   final void Function(Map<String, dynamic> settings)? onLessonSettingsChanged;
+
+  /// Set by a lesson author: the learner cannot open the Parts panel (so
+  /// cannot add parts; the AI assistant is hidden too, since it builds
+  /// circuits).
+  final bool lockParts;
+
+  /// Set by a lesson author: the learner cannot open the Settings panel.
+  final bool lockSettings;
 
   /// A circuit to load as soon as the screen opens (from the lab screen).
   final String? initialCircuitJson;
@@ -130,16 +140,6 @@ class _VoltSimScreenState extends State<VoltSimScreen>
   // Drawer states
   bool _partsOpen = false;
   bool _settingsOpen = false;
-
-  /// Pinned panels stay open while building: tapping the canvas, going back
-  /// or opening the other panel does not close them (only the pin, or the
-  /// panel's own tab, does).
-  bool _partsLocked = false;
-  bool _settingsLocked = false;
-
-  /// A panel is open that is not pinned (so back / a canvas tap closes it).
-  bool get _unpinnedOpen =>
-      (_partsOpen && !_partsLocked) || (_settingsOpen && !_settingsLocked);
 
   // Settings
   // Grid and snapping are always on (no longer user options).
@@ -370,81 +370,62 @@ class _VoltSimScreenState extends State<VoltSimScreen>
     super.dispose();
   }
 
-  /// Closes the panels that are not pinned.
   void _closeDrawers() {
     setState(() {
-      _partsOpen = _partsOpen && _partsLocked;
-      _settingsOpen = _settingsOpen && _settingsLocked;
+      _partsOpen = false;
+      _settingsOpen = false;
       _selectedIndex = 1; // Canvas
     });
   }
 
-  /// Wraps a side panel with a lock button in its top-right corner.
-  Widget _pinnable({
-    required bool locked,
-    required VoidCallback onToggle,
-    required Widget child,
-  }) {
-    return Stack(
-      children: [
-        Positioned.fill(child: child),
-        Positioned(
-          top: MediaQuery.of(context).padding.top + 6,
-          right: 6,
-          child: Tooltip(
-            message: locked ? 'Unlock panel' : 'Keep panel open',
-            child: Material(
-              color: locked ? const Color(0xFF46F0A0) : const Color(0xFF2A3342),
-              shape: const CircleBorder(),
-              child: InkWell(
-                customBorder: const CircleBorder(),
-                onTap: onToggle,
-                child: SizedBox(
-                  width: 34,
-                  height: 34,
-                  child: Icon(
-                    locked ? Icons.lock_rounded : Icons.lock_open_rounded,
-                    size: 18,
-                    color: locked ? const Color(0xFF06281A) : Colors.white70,
-                  ),
-                ),
-              ),
-            ),
-          ),
+  int _navNonce = 0;
+
+  /// A locked tab only explains itself; the panel stays shut and the bar
+  /// goes back to the Simulate tab.
+  void _lockedTabTapped(String what) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text('The $what panel is locked by the lesson author.'),
+          duration: const Duration(seconds: 2),
         ),
-      ],
-    );
+      );
+    setState(() {
+      _selectedIndex = 1;
+      _navNonce++; // rebuild the bar so the locked tab does not stay selected
+    });
   }
 
   void _onGNavTap(int index) {
+    if (index == 0 && widget.lockParts) return _lockedTabTapped('Parts');
+    if (index == 2 && widget.lockSettings) return _lockedTabTapped('Settings');
     setState(() {
       switch (index) {
         case 0: // Parts
           if (_partsOpen) {
             _partsOpen = false;
-            _partsLocked = false;
             _selectedIndex = 1;
           } else {
             _partsOpen = true;
-            if (!_settingsLocked) _settingsOpen = false;
+            _settingsOpen = false;
             _selectedIndex = 0;
           }
           break;
 
         case 1: // Canvas
-          _partsOpen = _partsOpen && _partsLocked;
-          _settingsOpen = _settingsOpen && _settingsLocked;
+          _partsOpen = false;
+          _settingsOpen = false;
           _selectedIndex = 1;
           break;
 
         case 2: // Settings
           if (_settingsOpen) {
             _settingsOpen = false;
-            _settingsLocked = false;
             _selectedIndex = 1;
           } else {
             _settingsOpen = true;
-            if (!_partsLocked) _partsOpen = false;
+            _partsOpen = false;
             _selectedIndex = 2;
           }
           break;
@@ -570,15 +551,17 @@ class _VoltSimScreenState extends State<VoltSimScreen>
       child: Focus(
         autofocus: true,
         child: PopScope(
-          canPop: !_unpinnedOpen,
+          canPop: !_partsOpen && !_settingsOpen,
           onPopInvokedWithResult: (didPop, result) {
             if (didPop) return;
-            if (_unpinnedOpen) _closeDrawers();
+            if (_partsOpen || _settingsOpen) {
+              _closeDrawers();
+            }
           },
           child: CanvasCaptureScope(
             boundaryKey: _captureKey,
             closeDrawers: () {
-              if (_unpinnedOpen) _closeDrawers();
+              if (_partsOpen || _settingsOpen) _closeDrawers();
             },
             child: Scaffold(
             backgroundColor: const Color(0xFF232A35),
@@ -625,7 +608,9 @@ class _VoltSimScreenState extends State<VoltSimScreen>
                     snapToGrid: _snapToGrid,
                     onSelectionChanged: _onComponentSelectionChanged,
                     onBackgroundTap: () {
-                      if (_unpinnedOpen) _closeDrawers();
+                      if (_partsOpen || _settingsOpen) {
+                        _closeDrawers();
+                      }
                     },
                     onTopologyChanged: () => sim.rebuild(board),
                     onInspect: _inspectOnScope,
@@ -654,62 +639,73 @@ class _VoltSimScreenState extends State<VoltSimScreen>
                     child: LogicAnalyzerPanel(sim: s),
                   ),
 
-                // Lesson context pill (when opened from a lesson window).
+                // Back to the lesson: a small round button (icon only, so it
+                // never covers the canvas).
                 if (widget.lessonTitle != null)
                   Positioned(
-                    left: 12,
+                    left: 10,
                     top: 10,
-                    child: Material(
-                      color: const Color(0xFF35D6B0),
-                      borderRadius: BorderRadius.circular(18),
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(18),
-                        onTap: () => Navigator.of(context).maybePop(),
-                        child: Padding(
-                          padding: const EdgeInsets.fromLTRB(8, 7, 14, 7),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Icon(
-                                Icons.chevron_left_rounded,
-                                size: 20,
-                                color: Color(0xFF04201A),
-                              ),
-                              Text(
-                                'Lesson · ${widget.lessonTitle}',
-                                style: const TextStyle(
-                                  color: Color(0xFF04201A),
-                                  fontWeight: FontWeight.w800,
-                                  fontSize: 13,
-                                ),
-                              ),
-                            ],
+                    child: Tooltip(
+                      message: 'Back to lesson · ${widget.lessonTitle}',
+                      child: Material(
+                        color: const Color(0xFF35D6B0),
+                        shape: const CircleBorder(),
+                        elevation: 3,
+                        child: InkWell(
+                          customBorder: const CircleBorder(),
+                          onTap: () => Navigator.of(context).maybePop(),
+                          child: const SizedBox(
+                            width: 40,
+                            height: 40,
+                            child: Icon(
+                              Icons.arrow_back_rounded,
+                              size: 22,
+                              color: Color(0xFF04201A),
+                            ),
                           ),
                         ),
                       ),
                     ),
                   ),
 
-                // Author mode: save the board back into the lesson step.
+                // Author mode / learner submit: save the board back into the
+                // lesson step. Icon only; the label is the tooltip.
                 if (widget.onSaveToLesson != null)
                   Positioned(
-                    right: 12,
+                    right: 10,
                     top: 10,
-                    child: FilledButton.icon(
-                      onPressed: () {
-                        widget.onSaveToLesson!(circuitToJson(board));
-                        Navigator.of(context).maybePop();
-                      },
-                      icon: const Icon(Icons.check_rounded, size: 18),
-                      label: Text(widget.saveToLessonLabel),
+                    child: Tooltip(
+                      message: widget.saveToLessonLabel,
+                      child: Material(
+                        color: const Color(0xFF46F0A0),
+                        shape: const CircleBorder(),
+                        elevation: 3,
+                        child: InkWell(
+                          customBorder: const CircleBorder(),
+                          onTap: () {
+                            widget.onSaveToLesson!(circuitToJson(board));
+                            Navigator.of(context).maybePop();
+                          },
+                          child: const SizedBox(
+                            width: 40,
+                            height: 40,
+                            child: Icon(
+                              Icons.check_rounded,
+                              size: 24,
+                              color: Color(0xFF06281A),
+                            ),
+                          ),
+                        ),
+                      ),
                     ),
                   ),
 
                 // AI assistant: round floating button, top-right corner
                 // (below the author's "Save to lesson" button when shown).
+                if (!widget.lockParts)
                 Positioned(
                   right: 12,
-                  top: widget.onSaveToLesson != null ? 64 : 10,
+                  top: widget.onSaveToLesson != null ? 58 : 10,
                   child: Tooltip(
                     message: 'AI assistant',
                     child: Material(
@@ -746,10 +742,7 @@ class _VoltSimScreenState extends State<VoltSimScreen>
                   child: Material(
                     elevation: 12,
                     color: const Color(0xFF1A1F29),
-                    child: _pinnable(
-                      locked: _partsLocked,
-                      onToggle: () => setState(() => _partsLocked = !_partsLocked),
-                      child: PartsDrawer(
+                    child: PartsDrawer(
                       categories: s is DigitalSimController
                           ? kDigitalCategories
                           : null,
@@ -775,7 +768,6 @@ class _VoltSimScreenState extends State<VoltSimScreen>
                         sim.rebuild(board);
                       },
                     ),
-                    ),
                   ),
                 ),
 
@@ -792,11 +784,7 @@ class _VoltSimScreenState extends State<VoltSimScreen>
                   child: Material(
                     elevation: 12,
                     color: const Color(0xFF1A1F29),
-                    child: _pinnable(
-                      locked: _settingsLocked,
-                      onToggle: () =>
-                          setState(() => _settingsLocked = !_settingsLocked),
-                      child: SettingsDrawer(
+                    child: SettingsDrawer(
                       sim: s is SimController ? s : null,
                       digitalSection: s is DigitalSimController
                           ? DigitalSpeedSection(sim: s)
@@ -815,7 +803,6 @@ class _VoltSimScreenState extends State<VoltSimScreen>
                         }
                       },
                     ),
-                    ),
                   ),
                 ),
               ],
@@ -829,6 +816,7 @@ class _VoltSimScreenState extends State<VoltSimScreen>
               padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 8),
               child: SafeArea(
                 child: GNav(
+                  key: ValueKey(_navNonce),
                   selectedIndex: _selectedIndex,
                   onTabChange: _onGNavTap,
                   backgroundColor: const Color(0xFF1A1F29),
@@ -840,10 +828,18 @@ class _VoltSimScreenState extends State<VoltSimScreen>
                     horizontal: 16,
                     vertical: 10,
                   ),
-                  tabs: const [
-                    GButton(icon: Icons.add, text: 'Parts'),
-                    GButton(icon: Icons.memory, text: 'Simulate'),
-                    GButton(icon: Icons.settings, text: 'Settings'),
+                  tabs: [
+                    GButton(
+                      icon: widget.lockParts ? Icons.lock_outline : Icons.add,
+                      text: 'Parts',
+                    ),
+                    const GButton(icon: Icons.memory, text: 'Simulate'),
+                    GButton(
+                      icon: widget.lockSettings
+                          ? Icons.lock_outline
+                          : Icons.settings,
+                      text: 'Settings',
+                    ),
                   ],
                 ),
               ),

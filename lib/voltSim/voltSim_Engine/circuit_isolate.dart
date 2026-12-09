@@ -510,6 +510,10 @@ Element _buildElement(
     case 'ldr':
       _requirePositiveParameter(spec, 'referenceOhms');
       _requirePositiveParameter(spec, 'lux');
+      if (p.containsKey('referenceLux')) {
+        _requirePositiveParameter(spec, 'referenceLux');
+      }
+      if (p.containsKey('gamma')) _requirePositiveParameter(spec, 'gamma');
       return c.addPhotoresistor(
         n[0],
         n[1],

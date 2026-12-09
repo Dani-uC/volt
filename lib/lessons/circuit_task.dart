@@ -246,7 +246,17 @@ Future<CircuitTaskResult> gradeCircuit(
       try {
         await sim.init();
         sim.rebuild(board);
-        sim.start(); // waits for the load if it is still running
+        // rebuild() is debounced and the engine load is asynchronous, so a
+        // start() issued right away would be ignored (nothing loaded yet).
+        // Wait for the circuit to be loaded, or for the reason it can't be.
+        final loadDeadline = DateTime.now().add(const Duration(seconds: 8));
+        while (!sim.circuitLoaded &&
+            sim.errors.isEmpty &&
+            sim.engineError == null &&
+            DateTime.now().isBefore(loadDeadline)) {
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        }
+        sim.start();
         final deadline = DateTime.now().add(const Duration(seconds: 5));
         while (sim.snapshot == null &&
             sim.errors.isEmpty &&
