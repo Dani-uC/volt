@@ -1,9 +1,13 @@
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart'
     show kIsWeb, defaultTargetPlatform, TargetPlatform;
+import 'package:flutter/gestures.dart' show TapGestureRecognizer;
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../data/volt_repository.dart';
+import '../legal/privacy_policy_screen.dart';
 import '../theme/app_theme.dart';
 import 'auth_errors.dart';
 import 'package:flutter_svg/flutter_svg.dart';
@@ -192,16 +196,23 @@ class _LoginScreenState extends State<LoginScreen> {
         children: [
           const _Brand(),
           const SizedBox(height: 42),
-          Text(
-            'Welcome back',
-            style: Theme.of(
-              context,
-            ).textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w700),
+          _Reveal(
+            index: 1,
+            child: Text(
+              'Welcome back',
+              style: Theme.of(context)
+                  .textTheme
+                  .headlineMedium
+                  ?.copyWith(fontWeight: FontWeight.w800),
+            ),
           ),
           const SizedBox(height: 8),
-          Text('Sign in to continue your electronics learning journey.'),
+          const _Reveal(
+            index: 2,
+            child: Text('Sign in to continue your electronics learning journey.'),
+          ),
           const SizedBox(height: 28),
-          _Field(
+          _Reveal(index: 3, child: _Field(
             controller: email,
             label: 'Email',
             hint: 'you@example.com',
@@ -209,9 +220,9 @@ class _LoginScreenState extends State<LoginScreen> {
             keyboardType: TextInputType.emailAddress,
             validator: (v) =>
                 v == null || !v.contains('@') ? 'Enter a valid email' : null,
-          ),
+          )),
           const SizedBox(height: 16),
-          _Field(
+          _Reveal(index: 4, child: _Field(
             controller: password,
             label: 'Password',
             hint: 'Enter your password',
@@ -227,32 +238,38 @@ class _LoginScreenState extends State<LoginScreen> {
             ),
             validator: (v) =>
                 v == null || v.isEmpty ? 'Enter your password' : null,
-          ),
+          )),
           Align(
             alignment: Alignment.centerRight,
             child: TextButton(
-              onPressed: () {},
-              child: Text('Forgot password?'),
+              onPressed: () => _forgotPassword(context, email.text.trim()),
+              child: const Text('Forgot password?'),
             ),
           ),
           const SizedBox(height: 8),
           if (failure != null) _ErrorBanner(failure!),
-          SizedBox(
-            height: 54,
-            child: FilledButton(
-              onPressed: loading ? null : login,
-              child: loading ? _buttonSpinner : Text('Log in'),
+          _Reveal(
+            index: 5,
+            child: SizedBox(
+              height: 54,
+              child: FilledButton(
+                onPressed: loading ? null : login,
+                child: loading ? _buttonSpinner : const Text('Log in'),
+              ),
             ),
           ),
           const SizedBox(height: 22),
           const _OrDivider(),
           const SizedBox(height: 18),
-          OutlinedButton.icon(
-            onPressed: () => _signInWithGoogle(context),
-            icon: const _GoogleLogo(),
-            label: Text('Continue with Google'),
-            style: OutlinedButton.styleFrom(
-              minimumSize: const Size.fromHeight(52),
+          _Reveal(
+            index: 6,
+            child: OutlinedButton.icon(
+              onPressed: () => _signInWithGoogle(context),
+              icon: const _GoogleLogo(),
+              label: const Text('Continue with Google'),
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size.fromHeight(52),
+              ),
             ),
           ),
           const SizedBox(height: 24),
@@ -269,6 +286,7 @@ class _LoginScreenState extends State<LoginScreen> {
               ),
             ],
           ),
+          const _PrivacyFooter(),
         ],
       ),
     ),
@@ -287,8 +305,16 @@ class _SignUpScreenState extends State<SignUpScreen> {
       email = TextEditingController(),
       password = TextEditingController(),
       confirm = TextEditingController();
-  bool obscure = true, obscureConfirm = true, terms = false, loading = false;
+  bool obscure = true, obscureConfirm = true, agreed = false, loading = false;
+  bool agreeError = false;
   AuthFailure? failure;
+
+  @override
+  void initState() {
+    super.initState();
+    password.addListener(() => setState(() {}));
+    confirm.addListener(() => setState(() {}));
+  }
 
   @override
   void dispose() {
@@ -300,11 +326,9 @@ class _SignUpScreenState extends State<SignUpScreen> {
   }
 
   Future<void> signUp() async {
-    if (!formKey.currentState!.validate()) return;
-    if (!terms) {
-      _snack(context, 'Please accept the Terms of Service and Privacy Policy.');
-      return;
-    }
+    final valid = formKey.currentState!.validate();
+    if (!agreed) setState(() => agreeError = true);
+    if (!valid || !agreed) return;
     setState(() {
       loading = true;
       failure = null;
@@ -336,77 +360,98 @@ class _SignUpScreenState extends State<SignUpScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(),
-    body: SafeArea(
-      child: Center(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(24, 8, 24, 32),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 460),
-            child: Form(
-              key: formKey,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const _Brand(),
-                  const SizedBox(height: 30),
-                  Text(
-                    'Create your account',
-                    style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text('Create your profile and keep your learning progress synced.'),
-                  const SizedBox(height: 26),
-                  _Field(
-                    controller: name,
-                    label: 'Full name',
-                    hint: 'Your name',
-                    icon: Icons.person_outline_rounded,
-                    validator: (v) => v == null || v.trim().isEmpty
-                        ? 'Enter your name'
-                        : null,
-                  ),
-                  const SizedBox(height: 16),
-                  _Field(
-                    controller: email,
-                    label: 'Email',
-                    hint: 'you@example.com',
-                    icon: Icons.email_outlined,
-                    keyboardType: TextInputType.emailAddress,
-                    validator: (v) => v == null || !v.contains('@')
-                        ? 'Enter a valid email'
-                        : null,
-                  ),
-                  const SizedBox(height: 16),
-                  _Field(
-                    controller: password,
-                    label: 'Password',
-                    hint: 'At least 8 characters',
-                    icon: Icons.lock_outline_rounded,
-                    obscure: obscure,
-                    suffix: IconButton(
-                      icon: Icon(
-                        obscure
-                            ? Icons.visibility_outlined
-                            : Icons.visibility_off_outlined,
-                      ),
-                      onPressed: () => setState(() => obscure = !obscure),
-                    ),
-                    validator: (v) => v == null || v.length < 8
-                        ? 'Use at least 8 characters'
-                        : null,
-                  ),
-                  const SizedBox(height: 16),
-                  _Field(
-                    controller: confirm,
-                    label: 'Confirm password',
-                    hint: 'Repeat your password',
-                    icon: Icons.verified_user_outlined,
-                    obscure: obscureConfirm,
-                    suffix: IconButton(
+  Widget build(BuildContext context) => _AuthScaffold(
+    showBack: true,
+    child: Form(
+      key: formKey,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const _Brand(),
+          const SizedBox(height: 30),
+          _Reveal(
+            index: 1,
+            child: Text(
+              'Create your account',
+              style: Theme.of(context)
+                  .textTheme
+                  .headlineMedium
+                  ?.copyWith(fontWeight: FontWeight.w800),
+            ),
+          ),
+          const SizedBox(height: 8),
+          const _Reveal(
+            index: 2,
+            child: Text(
+              'Join learners worldwide. Your progress stays synced across devices.',
+            ),
+          ),
+          const SizedBox(height: 26),
+          _Reveal(
+            index: 3,
+            child: _Field(
+              controller: name,
+              label: 'Full name',
+              hint: 'Your name',
+              icon: Icons.person_outline_rounded,
+              keyboardType: TextInputType.name,
+              validator: (v) =>
+                  v == null || v.trim().isEmpty ? 'Enter your name' : null,
+            ),
+          ),
+          const SizedBox(height: 16),
+          _Reveal(
+            index: 4,
+            child: _Field(
+              controller: email,
+              label: 'Email',
+              hint: 'you@example.com',
+              icon: Icons.email_outlined,
+              keyboardType: TextInputType.emailAddress,
+              validator: (v) {
+                final t = (v ?? '').trim();
+                final ok = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]{2,}$').hasMatch(t);
+                return ok ? null : 'Enter a valid email address';
+              },
+            ),
+          ),
+          const SizedBox(height: 16),
+          _Reveal(
+            index: 5,
+            child: _Field(
+              controller: password,
+              label: 'Password',
+              hint: 'At least 8 characters',
+              icon: Icons.lock_outline_rounded,
+              obscure: obscure,
+              suffix: IconButton(
+                icon: Icon(
+                  obscure
+                      ? Icons.visibility_outlined
+                      : Icons.visibility_off_outlined,
+                ),
+                onPressed: () => setState(() => obscure = !obscure),
+              ),
+              validator: (v) => v == null || v.length < 8
+                  ? 'Use at least 8 characters'
+                  : null,
+            ),
+          ),
+          const SizedBox(height: 10),
+          _Reveal(index: 6, child: _StrengthMeter(password: password.text)),
+          const SizedBox(height: 16),
+          _Reveal(
+            index: 7,
+            child: _Field(
+              controller: confirm,
+              label: 'Confirm password',
+              hint: 'Repeat your password',
+              icon: Icons.verified_user_outlined,
+              obscure: obscureConfirm,
+              suffix: confirm.text.isNotEmpty && confirm.text == password.text
+                  ? const Icon(Icons.check_circle_rounded,
+                      color: AppColors.accent)
+                  : IconButton(
                       icon: Icon(
                         obscureConfirm
                             ? Icons.visibility_outlined
@@ -415,94 +460,398 @@ class _SignUpScreenState extends State<SignUpScreen> {
                       onPressed: () =>
                           setState(() => obscureConfirm = !obscureConfirm),
                     ),
-                    validator: (v) =>
-                        v != password.text ? 'Passwords do not match' : null,
-                  ),
-                  CheckboxListTile(
-                    value: terms,
-                    onChanged: (v) => setState(() => terms = v ?? false),
-                    contentPadding: EdgeInsets.zero,
-                    controlAffinity: ListTileControlAffinity.leading,
-                    title: const Text(
-                      'I agree to the Terms of Service and Privacy Policy.',
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  if (failure != null) _ErrorBanner(failure!),
-                  SizedBox(
-                    height: 54,
-                    child: FilledButton(
-                      onPressed: loading ? null : signUp,
-                      child: loading
-                          ? _buttonSpinner
-                          : Text('Create account'),
-                    ),
-                  ),
-                  const SizedBox(height: 20),
-                  const _OrDivider(),
-                  const SizedBox(height: 16),
-                  OutlinedButton.icon(
-                    onPressed: () => _signInWithGoogle(context),
-                    icon: const _GoogleLogo(),
-                    label: Text('Sign up with Google'),
-                    style: OutlinedButton.styleFrom(
-                      minimumSize: const Size.fromHeight(52),
-                    ),
-                  ),
-                  const SizedBox(height: 20),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Text('Already have an account?'),
-                      TextButton(
-                        onPressed: () => Navigator.pop(context),
-                        child: Text('Log in'),
-                      ),
-                    ],
-                  ),
-                ],
+              validator: (v) =>
+                  v != password.text ? 'Passwords do not match' : null,
+            ),
+          ),
+          const SizedBox(height: 10),
+          _Reveal(
+            index: 8,
+            child: _AgreeRow(
+              value: agreed,
+              error: agreeError && !agreed,
+              onChanged: (v) => setState(() {
+                agreed = v;
+                if (v) agreeError = false;
+              }),
+            ),
+          ),
+          const SizedBox(height: 8),
+          if (failure != null) _ErrorBanner(failure!),
+          _Reveal(
+            index: 9,
+            child: SizedBox(
+              height: 54,
+              child: FilledButton(
+                onPressed: loading ? null : signUp,
+                child: loading ? _buttonSpinner : const Text('Create account'),
               ),
             ),
           ),
-        ),
+          const SizedBox(height: 20),
+          const _OrDivider(),
+          const SizedBox(height: 16),
+          _Reveal(
+            index: 10,
+            child: OutlinedButton.icon(
+              onPressed: agreed
+                  ? () => _signInWithGoogle(context)
+                  : () {
+                      setState(() => agreeError = true);
+                      _snack(context,
+                          'Please confirm you are 13+ and accept the Privacy Policy first.');
+                    },
+              icon: const _GoogleLogo(),
+              label: const Text('Sign up with Google'),
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size.fromHeight(52),
+              ),
+            ),
+          ),
+          const SizedBox(height: 20),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              const Text('Already have an account?'),
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Log in'),
+              ),
+            ],
+          ),
+          const _PrivacyFooter(),
+        ],
       ),
     ),
   );
+}
+
+/// "I am 13 or older and agree to the Privacy Policy" with a tappable link.
+class _AgreeRow extends StatefulWidget {
+  const _AgreeRow({
+    required this.value,
+    required this.error,
+    required this.onChanged,
+  });
+  final bool value, error;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  State<_AgreeRow> createState() => _AgreeRowState();
+}
+
+class _AgreeRowState extends State<_AgreeRow> {
+  late final TapGestureRecognizer _tap = TapGestureRecognizer()
+    ..onTap = () => PrivacyPolicyScreen.open(context);
+
+  @override
+  void dispose() {
+    _tap.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 200),
+      padding: const EdgeInsets.fromLTRB(4, 4, 8, 4),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: widget.error ? AppColors.danger : Colors.transparent,
+        ),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Checkbox(
+            value: widget.value,
+            onChanged: (v) => widget.onChanged(v ?? false),
+          ),
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: GestureDetector(
+                onTap: () => widget.onChanged(!widget.value),
+                child: Text.rich(
+                  TextSpan(
+                    style: const TextStyle(fontSize: 13.5, height: 1.4),
+                    children: [
+                      const TextSpan(text: 'I am 13 or older and I agree to the '),
+                      TextSpan(
+                        text: 'Privacy Policy',
+                        recognizer: _tap,
+                        style: const TextStyle(
+                          color: AppColors.accent,
+                          fontWeight: FontWeight.w800,
+                          decoration: TextDecoration.underline,
+                        ),
+                      ),
+                      const TextSpan(text: '.'),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Four-segment password strength bar with a label and a hint.
+class _StrengthMeter extends StatelessWidget {
+  const _StrengthMeter({required this.password});
+  final String password;
+
+  static int score(String p) {
+    if (p.isEmpty) return 0;
+    var s = 0;
+    if (p.length >= 8) s++;
+    if (RegExp(r'[a-z]').hasMatch(p) && RegExp(r'[A-Z]').hasMatch(p)) s++;
+    if (RegExp(r'\d').hasMatch(p)) s++;
+    if (RegExp(r'[^A-Za-z0-9]').hasMatch(p) || p.length >= 12) s++;
+    return s;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = score(password);
+    const labels = ['', 'Weak', 'Fair', 'Good', 'Strong'];
+    final colors = [
+      Colors.transparent,
+      AppColors.danger,
+      const Color(0xFFFFB54D),
+      const Color(0xFF9ADB5B),
+      AppColors.accent,
+    ];
+    final color = colors[s];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            for (var i = 0; i < 4; i++)
+              Expanded(
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 250),
+                  height: 5,
+                  margin: EdgeInsets.only(right: i == 3 ? 0 : 6),
+                  decoration: BoxDecoration(
+                    color: i < s ? color : AppColors.border,
+                    borderRadius: BorderRadius.circular(3),
+                  ),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        AnimatedSwitcher(
+          duration: const Duration(milliseconds: 200),
+          child: Text(
+            password.isEmpty
+                ? 'Use 8+ characters with upper and lower case, a number and a symbol.'
+                : labels[s],
+            key: ValueKey(password.isEmpty ? 'hint' : s),
+            style: TextStyle(
+              fontSize: 12,
+              color: password.isEmpty ? AppColors.textMuted : color,
+              fontWeight: password.isEmpty ? FontWeight.w400 : FontWeight.w800,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
 }
 
 class _AuthScaffold extends StatelessWidget {
   final Widget child;
-  const _AuthScaffold({required this.child});
+  final bool showBack;
+  const _AuthScaffold({required this.child, this.showBack = false});
   @override
   Widget build(BuildContext context) => Scaffold(
-    body: SafeArea(
-      child: Center(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(24, 28, 24, 32),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 460),
-            child: child,
+    body: Stack(
+      children: [
+        const Positioned.fill(child: _AuthBackdrop()),
+        SafeArea(
+          child: Center(
+            child: SingleChildScrollView(
+              padding: EdgeInsets.fromLTRB(24, showBack ? 56 : 28, 24, 32),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 460),
+                child: child,
+              ),
+            ),
           ),
         ),
-      ),
+        if (showBack)
+          SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.all(8),
+              child: IconButton(
+                tooltip: 'Back',
+                icon: const Icon(Icons.arrow_back_rounded),
+                onPressed: () => Navigator.maybePop(context),
+              ),
+            ),
+          ),
+      ],
     ),
   );
 }
 
-class _Brand extends StatelessWidget {
+/// Slowly drifting glow orbs over the app background.
+class _AuthBackdrop extends StatefulWidget {
+  const _AuthBackdrop();
+  @override
+  State<_AuthBackdrop> createState() => _AuthBackdropState();
+}
+
+class _AuthBackdropState extends State<_AuthBackdrop>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    duration: const Duration(seconds: 18),
+  )..repeat();
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return IgnorePointer(
+      child: AnimatedBuilder(
+        animation: _c,
+        builder: (_, __) => CustomPaint(painter: _OrbPainter(_c.value)),
+      ),
+    );
+  }
+}
+
+class _OrbPainter extends CustomPainter {
+  _OrbPainter(this.t);
+  final double t;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    void orb(double fx, double fy, double r, Color c, double phase) {
+      final a = (t + phase) * 2 * math.pi;
+      final dx = math.cos(a) * size.width * 0.06;
+      final dy = math.sin(a * 0.8) * size.height * 0.04;
+      final center = Offset(size.width * fx + dx, size.height * fy + dy);
+      final paint = Paint()
+        ..shader = RadialGradient(
+          colors: [c.withValues(alpha: 0.30), c.withValues(alpha: 0)],
+        ).createShader(Rect.fromCircle(center: center, radius: r));
+      canvas.drawCircle(center, r, paint);
+    }
+
+    orb(0.12, 0.10, size.width * 0.75, AppColors.accent, 0.0);
+    orb(0.95, 0.45, size.width * 0.65, const Color(0xFF4C8DFF), 0.33);
+    orb(0.20, 0.95, size.width * 0.70, const Color(0xFF8A5CFF), 0.66);
+
+    // Faint circuit-board grid.
+    final grid = Paint()
+      ..color = AppColors.accent.withValues(alpha: 0.035)
+      ..strokeWidth = 1;
+    const step = 36.0;
+    for (double x = 0; x < size.width; x += step) {
+      canvas.drawLine(Offset(x, 0), Offset(x, size.height), grid);
+    }
+    for (double y = 0; y < size.height; y += step) {
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), grid);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_OrbPainter old) => old.t != t;
+}
+
+/// Fades and slides its child up, a beat after the previous [index].
+class _Reveal extends StatefulWidget {
+  const _Reveal({required this.index, required this.child});
+  final int index;
+  final Widget child;
+  @override
+  State<_Reveal> createState() => _RevealState();
+}
+
+class _RevealState extends State<_Reveal> {
+  bool _shown = false;
+
+  @override
+  void initState() {
+    super.initState();
+    Future<void>.delayed(Duration(milliseconds: 70 * widget.index), () {
+      if (mounted) setState(() => _shown = true);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedOpacity(
+    opacity: _shown ? 1 : 0,
+    duration: const Duration(milliseconds: 450),
+    curve: Curves.easeOut,
+    child: AnimatedSlide(
+      offset: _shown ? Offset.zero : const Offset(0, 0.12),
+      duration: const Duration(milliseconds: 450),
+      curve: Curves.easeOutCubic,
+      child: widget.child,
+    ),
+  );
+}
+
+/// Logo with a gently pulsing glow.
+class _Brand extends StatefulWidget {
   const _Brand();
+  @override
+  State<_Brand> createState() => _BrandState();
+}
+
+class _BrandState extends State<_Brand> with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 2200),
+  )..repeat(reverse: true);
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) => Row(
     mainAxisAlignment: MainAxisAlignment.center,
     children: [
-      Container(
-        width: 42,
-        height: 42,
-        decoration: BoxDecoration(
-          color: AppColors.accent,
-          borderRadius: BorderRadius.circular(12),
+      AnimatedBuilder(
+        animation: _c,
+        builder: (_, child) => Container(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(12),
+            boxShadow: [
+              BoxShadow(
+                color: AppColors.accent.withValues(alpha: 0.25 + 0.35 * _c.value),
+                blurRadius: 12 + 16 * _c.value,
+              ),
+            ],
+          ),
+          child: child,
         ),
-        child: const Icon(Icons.bolt_rounded, color: Colors.white, size: 26),
+        child: Container(
+          width: 42,
+          height: 42,
+          decoration: BoxDecoration(
+            color: AppColors.accent,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: const Icon(Icons.bolt_rounded, color: Colors.white, size: 26),
+        ),
       ),
       const SizedBox(width: 12),
       const Text(
@@ -515,6 +864,65 @@ class _Brand extends StatelessWidget {
       ),
     ],
   );
+}
+
+/// "Privacy Policy" link shown under the auth forms.
+class _PrivacyFooter extends StatelessWidget {
+  const _PrivacyFooter();
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(top: 4),
+    child: TextButton(
+      onPressed: () => PrivacyPolicyScreen.open(context),
+      child: const Text(
+        'Privacy Policy',
+        style: TextStyle(fontSize: 12.5, color: AppColors.textMuted),
+      ),
+    ),
+  );
+}
+
+Future<void> _forgotPassword(BuildContext context, String prefill) async {
+  final c = TextEditingController(text: prefill);
+  final email = await showDialog<String>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('Reset password'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Text("Enter your email and we'll send you a reset link."),
+          const SizedBox(height: 12),
+          TextField(
+            controller: c,
+            keyboardType: TextInputType.emailAddress,
+            autofocus: true,
+            decoration: const InputDecoration(
+              labelText: 'Email',
+              prefixIcon: Icon(Icons.email_outlined),
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+        FilledButton(
+          onPressed: () => Navigator.pop(ctx, c.text.trim()),
+          child: const Text('Send link'),
+        ),
+      ],
+    ),
+  );
+  c.dispose();
+  if (email == null || !email.contains('@') || !context.mounted) return;
+  try {
+    await supabase.auth.resetPasswordForEmail(email);
+    if (context.mounted) {
+      _snack(context, 'If an account exists for $email, a reset link is on its way.');
+    }
+  } catch (e) {
+    if (context.mounted) _snack(context, describeAuthError(e).message);
+  }
 }
 
 class _Field extends StatelessWidget {

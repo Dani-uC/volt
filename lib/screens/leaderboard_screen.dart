@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:material_ui/material_ui.dart';
 import '../data/volt_repository.dart';
 import '../theme/app_theme.dart';
+import '../community/community_widgets.dart' show UserAvatar;
 import '../leaderboard/leagues.dart';
 import '../widget/async_states.dart';
 import 'public_profile_screen.dart';
@@ -27,7 +28,9 @@ class _Board {
 }
 
 class _LeaderboardScreenState extends State<LeaderboardScreen> {
-  bool _worldwide = false;
+  /// Remembered across rebuilds of this screen's State.
+  static bool _lastWorldwide = false;
+  bool _worldwide = _lastWorldwide;
   int _league = 0;
   int? _myXp;
   Object? _error;
@@ -130,6 +133,7 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
   void _setWorldwide(bool w) {
     if (_worldwide == w) return;
     _worldwide = w;
+    _lastWorldwide = w;
     _reload(jumpToMe: w);
   }
 
@@ -279,7 +283,7 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
   }
 }
 
-/// League / Worldwide switch.
+/// League / Worldwide switch: two pills in a rounded track, with a ripple.
 class _ModeToggle extends StatelessWidget {
   final bool worldwide;
   final ValueChanged<bool> onChanged;
@@ -287,38 +291,36 @@ class _ModeToggle extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    Widget seg(String label, IconData icon, bool selected, VoidCallback tap) {
+    Widget seg(String label, IconData icon, bool value) {
+      final selected = worldwide == value;
+      final fg = selected ? AppColors.background : AppColors.textSecondary;
       return Expanded(
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: tap,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 180),
-            padding: const EdgeInsets.symmetric(vertical: 10),
-            decoration: BoxDecoration(
-              color: selected ? AppColors.accent : Colors.transparent,
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(icon,
-                    size: 17,
-                    color: selected
-                        ? AppColors.background
-                        : AppColors.textSecondary),
-                const SizedBox(width: 6),
-                Text(
-                  label,
-                  style: TextStyle(
-                    fontWeight: FontWeight.w800,
-                    fontSize: 13,
-                    color: selected
-                        ? AppColors.background
-                        : AppColors.textSecondary,
+        child: Material(
+          color: selected ? AppColors.accent : Colors.transparent,
+          borderRadius: BorderRadius.circular(12),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(12),
+            onTap: () {
+              debugPrint('[leaderboard] toggle -> ${value ? 'worldwide' : 'leagues'}');
+              onChanged(value);
+            },
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 10),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(icon, size: 17, color: fg),
+                  const SizedBox(width: 6),
+                  Text(
+                    label,
+                    style: TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 13,
+                      color: fg,
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
@@ -333,8 +335,8 @@ class _ModeToggle extends StatelessWidget {
       ),
       child: Row(
         children: [
-          seg('Leagues', Icons.shield_rounded, !worldwide, () => onChanged(false)),
-          seg('Worldwide', Icons.public_rounded, worldwide, () => onChanged(true)),
+          seg('Leagues', Icons.shield_rounded, false),
+          seg('Worldwide', Icons.public_rounded, true),
         ],
       ),
     );
@@ -483,14 +485,10 @@ class _PodiumSpot extends StatelessWidget {
             child: Icon(Icons.emoji_events_rounded,
                 color: AppColors.amber, size: 22),
           ),
-        CircleAvatar(
+        UserAvatar(
+          name: ranker.name,
+          url: ranker.avatarUrl,
           radius: place == 1 ? 26 : 22,
-          backgroundColor: AppColors.background,
-          child: Text(
-            ranker.name[0].toUpperCase(),
-            style: TextStyle(
-                color: color, fontWeight: FontWeight.w800, fontSize: 18),
-          ),
         ),
         const SizedBox(height: 8),
         Text(ranker.name,
@@ -557,15 +555,7 @@ class _RankTile extends StatelessWidget {
                     color: AppColors.textMuted)),
           ),
           const SizedBox(width: 10),
-          CircleAvatar(
-            radius: 18,
-            backgroundColor: AppColors.background,
-            child: Text(
-              ranker.name[0].toUpperCase(),
-              style: const TextStyle(
-                  color: AppColors.blue, fontWeight: FontWeight.w800),
-            ),
-          ),
+          UserAvatar(name: ranker.name, url: ranker.avatarUrl, radius: 18),
           const SizedBox(width: 12),
           Expanded(
             child: Text(

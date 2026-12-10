@@ -1,4 +1,6 @@
 import 'package:flutter/foundation.dart' show kDebugMode, debugPrint;
+import '../account/delete_account_screen.dart';
+import '../legal/privacy_policy_screen.dart';
 import '../notifications/notification_service.dart';
 import '../notifications/notification_settings_screen.dart';
 import 'package:material_ui/material_ui.dart';
@@ -763,6 +765,23 @@ class SettingsScreen extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 22),
+          const _SettingsGroupTitle('PRIVACY & ACCOUNT'),
+          const SizedBox(height: 10),
+          _SettingsTile(
+            icon: Icons.privacy_tip_outlined,
+            label: 'Privacy policy',
+            onTap: () => PrivacyPolicyScreen.open(context),
+          ),
+          _SettingsTile(
+            icon: Icons.delete_forever_outlined,
+            label: 'Delete account',
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => const DeleteAccountScreen(),
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
           _SettingsTile(
             icon: Icons.logout_rounded,
             label: 'Log out',
