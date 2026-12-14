@@ -127,6 +127,7 @@ class VoltPostCard extends StatelessWidget {
                       name: post.authorName,
                       url: post.avatarUrl,
                       anonymous: post.isAnonymous,
+                      userId: post.authorId,
                       radius: 24,
                     ),
                     const SizedBox(width: 10),

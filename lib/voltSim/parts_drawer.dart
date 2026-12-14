@@ -130,6 +130,7 @@ class PartsDrawer extends StatelessWidget {
     'Pulse current source',
     'Square-wave voltage source',
     'Square-wave current source',
+    'PWM voltage source',
     'Triangle-wave source',
     'Sawtooth-wave source',
     'Sinusoidal voltage source',

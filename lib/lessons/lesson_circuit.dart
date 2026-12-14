@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import '../voltSim/circuit_model.dart';
+import '../digitalSim/digital_palette.dart' show kDigitalPalette;
 import '../voltSim/circuit_serializer.dart';
 
 /// Loads a lesson's stored circuit (the standard `voltsim-circuit` JSON map,
@@ -8,9 +9,20 @@ import '../voltSim/circuit_serializer.dart';
 ///
 /// Returns an empty list on success, or a list with one human-readable
 /// problem if the circuit couldn't be read (the board is left untouched).
-List<String> loadCircuitMap(CircuitBoard board, Map<String, dynamic> json) {
+List<String> loadCircuitMap(
+  CircuitBoard board,
+  Map<String, dynamic> json, {
+  bool digital = false,
+}) {
   try {
-    final doc = decodeCircuit(jsonEncode(json));
+    // A circuit file says which simulator it was built for; the digital one
+    // needs the digital parts catalogue.
+    final isDigital = digital || json['simulator'] == kSimulatorDigital;
+    final doc = decodeCircuit(
+      jsonEncode({...json, if (isDigital) 'simulator': kSimulatorDigital}),
+      catalogue: isDigital ? kDigitalPalette : null,
+      simulator: isDigital ? kSimulatorDigital : kSimulatorAnalog,
+    );
     board.loadCircuit(
       newComponents: doc.components,
       newWires: doc.wires,

@@ -202,6 +202,7 @@ CircuitDocument decodeCircuit(
 
   final defs = <String, ComponentDef>{
     for (final d in (catalogue ?? kComponentPalette)) d.type: d,
+    kJunctionComponent.type: kJunctionComponent,
   };
 
   final rawComponents = root['components'];

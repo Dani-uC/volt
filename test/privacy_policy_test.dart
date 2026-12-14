@@ -10,7 +10,7 @@ void main() {
         for (final b in s.blocks) ...[b.text, ...b.items],
       ],
     ].join('\n');
-    expect(all, contains('Kalu Daniel Okafor'));
+    expect(all, contains('Troonics'));
     expect(all, contains('Nsukka, Enugu, Nigeria'));
     expect(all, contains('Delete account'));
     expect(all, contains(kPrivacyEmail));

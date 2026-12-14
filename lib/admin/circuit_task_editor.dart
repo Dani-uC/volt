@@ -148,6 +148,17 @@ class _CircuitTaskEditorState extends State<CircuitTaskEditor> {
               ),
           ],
         ),
+        const AdminLabel('Learner access in VoltSim'),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          dense: true,
+          title: const Text(
+            'Lock the Settings panel',
+            style: TextStyle(fontSize: 13),
+          ),
+          value: _t.lockSettings,
+          onChanged: (on) => _changed(() => _t.lockSettings = on),
+        ),
         const AdminLabel('Checks — all must pass'),
         for (var i = 0; i < _t.checks.length; i++)
           _CheckCard(

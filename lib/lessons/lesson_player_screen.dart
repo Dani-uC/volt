@@ -624,7 +624,17 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
                   ),
                   onPressed: _confirmQuit,
                 ),
-                const Spacer(),
+                // The right-hand group scales down instead of overflowing in a
+                // narrow window (the step previewer, small phones).
+                Expanded(
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerRight,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
                 if (showAsk)
                   GestureDetector(
                     onTap: () => openLessonDiscussion(
@@ -723,6 +733,11 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
                     ),
                   ),
                 ],
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
               ],
             ),
           ),
@@ -857,6 +872,7 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
           initialCircuit: _taskResult?.circuit ?? spec.start,
           lessonTitle: widget.lesson.title,
           saveToLessonLabel: 'Submit circuit',
+          lockSettings: spec.lockSettings,
           onSaveToLesson: (json) => submitted = json,
         ),
       ),

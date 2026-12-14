@@ -61,6 +61,11 @@ DigitalNetlist buildDigitalNetlist(CircuitBoard board) {
   final components = <PlacedComponent>[];
   final seenLabels = <String>{};
   for (final c in board.components.values) {
+    if (c.def.isJunction) {
+      // A wire junction only joins wires; it is not a part.
+      parent[PinRef(c.id, 0)] = PinRef(c.id, 0);
+      continue;
+    }
     final type = c.def.engineType;
     if (type == null || !kDigitalPartByEngineType.containsKey(type)) {
       errors.add(

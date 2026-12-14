@@ -71,6 +71,7 @@ const Map<String, int> engineTerminalCounts = {
   'pulseVoltageSource': 2,
   'pulseCurrentSource': 2,
   'squareWaveVoltageSource': 2,
+  'pwmVoltageSource': 2,
   'squareWaveCurrentSource': 2,
   'triangleWaveSource': 2,
   'sawtoothWaveSource': 2,
@@ -646,6 +647,22 @@ Element _buildElement(
         riseTime: (p['riseTime'] ?? 0.0).toDouble(),
         fallTime: (p['fallTime'] ?? 0.0).toDouble(),
       );
+    case 'pwmVoltageSource':
+      _requireFiniteParameter(spec, 'amplitude');
+      _requirePositiveParameter(spec, 'frequencyHz');
+      _requireFiniteParameter(spec, 'dutyPercent');
+      {
+        final period = 1.0 / p['frequencyHz']!.toDouble();
+        final duty = (p['dutyPercent']!.toDouble() / 100.0).clamp(0.001, 0.999);
+        return c.addPulseVoltageSource(
+          n[0],
+          n[1],
+          low: 0.0,
+          high: p['amplitude']!.toDouble(),
+          period: period,
+          pulseWidth: period * duty,
+        );
+      }
     case 'squareWaveVoltageSource':
       _requireFiniteParameter(spec, 'amplitude');
       _requirePositiveParameter(spec, 'frequencyHz');

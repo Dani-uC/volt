@@ -83,4 +83,31 @@ void main() {
     expect(off.containsKey('lockParts'), isFalse);
     expect(off.containsKey('lockSettings'), isFalse);
   });
+
+  test('simulator type: digital is stored; analog (default) stays out', () {
+    const d = WindowSpec(circuit: {}, simulator: 'digital');
+    final back = WindowSpec.fromJson(Map<String, dynamic>.from(d.toJson()));
+    expect(back.isDigital, isTrue);
+    expect(d.copyWith(showScope: true).simulator, 'digital');
+    expect(d.copyWith(simulator: 'analog').isDigital, isFalse);
+    expect(const WindowSpec(circuit: {}).toJson().containsKey('simulator'),
+        isFalse);
+    expect(WindowSpec.fromJson({'circuit': {}, 'simulator': 'bogus'}).isDigital,
+        isFalse);
+  });
+
+  test('simulator type follows a loaded digital circuit', () {
+    final w = WindowSpec.fromJson({
+      'circuit': {'simulator': 'digital', 'components': []},
+    });
+    expect(w.isDigital, isTrue);
+    expect(WindowSpec.circuitSimulator(w.circuit), 'digital');
+    expect(
+      WindowSpec.fromJson({
+        'circuit': {'simulator': 'digital'},
+        'simulator': 'analog',
+      }).isDigital,
+      isTrue, // the circuit itself is digital, so it can only run there
+    );
+  });
 }

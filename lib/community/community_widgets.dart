@@ -1,6 +1,7 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:material_ui/material_ui.dart';
+import '../screens/public_profile_screen.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
 import '../theme/app_theme.dart';
@@ -26,17 +27,37 @@ class UserAvatar extends StatelessWidget {
   final bool anonymous;
   final double radius;
 
+  /// When set (and the author is not anonymous), tapping the avatar opens
+  /// that user's profile.
+  final String? userId;
+
   const UserAvatar({
     super.key,
     required this.name,
     this.url,
     this.anonymous = false,
     this.radius = 18,
+    this.userId,
   });
 
   @override
   Widget build(BuildContext context) {
     final hasUrl = !anonymous && url != null && url!.isNotEmpty;
+    final avatar = _avatar(hasUrl);
+    final id = userId;
+    if (anonymous || id == null || id.isEmpty) return avatar;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => PublicProfileScreen(userId: id, nameHint: name),
+        ),
+      ),
+      child: avatar,
+    );
+  }
+
+  Widget _avatar(bool hasUrl) {
     return CircleAvatar(
       radius: radius,
       backgroundColor: AppColors.accentTint,

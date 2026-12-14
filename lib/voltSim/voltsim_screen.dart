@@ -38,7 +38,7 @@ enum SimulatorMode { analog, digital }
 class VoltSimScreen extends StatefulWidget {
   const VoltSimScreen({
     super.key,
-    this.mode = SimulatorMode.analog,
+    this.mode,
     this.isActive = true,
     this.onSwitchSimulator,
     this.initialCircuitJson,
@@ -101,7 +101,9 @@ class VoltSimScreen extends StatefulWidget {
   final String? initialCloudId;
   final String? initialCircuitName;
 
-  final SimulatorMode mode;
+  /// Which simulator to open. Null = follow the circuit being opened (a
+  /// circuit saved from the digital simulator says so), else analog.
+  final SimulatorMode? mode;
 
   /// False while another simulator is showing: a running simulation is
   /// paused so it does not burn CPU in the background.
@@ -119,7 +121,22 @@ class _VoltSimScreenState extends State<VoltSimScreen>
   // Phosphor green, same as the VoltSim toolbar / drawers.
   static const _aiGreen = Color(0xFF46F0A0);
 
-  late final SimView sim = widget.mode == SimulatorMode.digital
+  late final SimulatorMode _mode = widget.mode ?? _modeOfCircuit();
+
+  SimulatorMode _modeOfCircuit() {
+    Object? sim = widget.initialCircuit?['simulator'];
+    if (sim == null && widget.initialCircuitJson != null) {
+      try {
+        final d = jsonDecode(widget.initialCircuitJson!);
+        if (d is Map) sim = d['simulator'];
+      } catch (_) {}
+    }
+    return sim == kSimulatorDigital
+        ? SimulatorMode.digital
+        : SimulatorMode.analog;
+  }
+
+  late final SimView sim = _mode == SimulatorMode.digital
       ? DigitalSimController()
       : SimController();
   final board = CircuitBoard();
@@ -146,7 +163,7 @@ class _VoltSimScreenState extends State<VoltSimScreen>
   final bool _gridType = true;
   final bool _snapToGrid = true;
 
-  String get _simulatorId => widget.mode == SimulatorMode.digital
+  String get _simulatorId => _mode == SimulatorMode.digital
       ? kSimulatorDigital
       : kSimulatorAnalog;
 
@@ -220,7 +237,7 @@ class _VoltSimScreenState extends State<VoltSimScreen>
   Future<void> _restoreDraft() async {
     final draft = await VoltSimDrafts.load(_simulatorId);
     if (draft == null || !mounted || board.components.isNotEmpty) return;
-    final digital = widget.mode == SimulatorMode.digital;
+    final digital = _mode == SimulatorMode.digital;
     final CircuitDocument doc;
     try {
       doc = decodeCircuit(
@@ -288,11 +305,14 @@ class _VoltSimScreenState extends State<VoltSimScreen>
 
   bool _autoStarted = false;
 
-  /// Lessons open VoltSim already running (analog engine only).
+  /// Lessons open VoltSim already running.
   void _autoStartWhenReady() {
     final s = sim;
-    if (_autoStarted || s is! SimController) return;
-    if (!s.circuitLoaded || s.running) return;
+    if (_autoStarted || s.running) return;
+    final ready = s is SimController
+        ? s.circuitLoaded
+        : s is DigitalSimController && s.hasCircuit;
+    if (!ready) return;
     _autoStarted = true;
     s.removeListener(_autoStartWhenReady);
     s.start();
@@ -316,7 +336,7 @@ class _VoltSimScreenState extends State<VoltSimScreen>
             ? null
             : jsonEncode(widget.initialCircuit));
     if (text == null) return;
-    final digital = widget.mode == SimulatorMode.digital;
+    final digital = _mode == SimulatorMode.digital;
     try {
       final doc = decodeCircuit(
         text,
@@ -626,18 +646,10 @@ class _VoltSimScreenState extends State<VoltSimScreen>
                 // inside the full-size area; empty space stays click-through.
                 if (s is SimController)
                   Positioned.fill(child: SimOutputPanel(key: _outputKey, sim: s))
-                // Digital: logic analyzer (timing diagram) in the top-left.
+                // Digital: floating logic analyzer (drag it by its title bar),
+                // the counterpart of the analog monitor.
                 else if (s is DigitalSimController)
-                  Positioned(
-                    left: 8,
-                    top: 8,
-                    // Leave the right-hand 72px free for the AI button so the
-                    // analyzer never sits underneath it.
-                    width: (MediaQuery.sizeOf(context).width - 8 - 72)
-                        .clamp(200.0, 440.0)
-                        .toDouble(),
-                    child: LogicAnalyzerPanel(sim: s),
-                  ),
+                  Positioned.fill(child: LogicAnalyzerPanel(sim: s)),
 
                 // Back to the lesson: a small round button (icon only, so it
                 // never covers the canvas).
@@ -683,7 +695,9 @@ class _VoltSimScreenState extends State<VoltSimScreen>
                         child: InkWell(
                           customBorder: const CircleBorder(),
                           onTap: () {
-                            widget.onSaveToLesson!(circuitToJson(board));
+                            widget.onSaveToLesson!(
+                              circuitToJson(board, simulator: _simulatorId),
+                            );
                             Navigator.of(context).maybePop();
                           },
                           child: const SizedBox(

@@ -82,6 +82,7 @@ flutter:
 
   assets:
     - assets/sounds/
+    - assets/images/volt_mark.png
 
 flutter_launcher_icons:
   android: true

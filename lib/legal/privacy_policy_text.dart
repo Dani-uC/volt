@@ -1,4 +1,4 @@
-// GENERATED from the Volt privacy policy source (keep in sync with docs/privacy.html).
+// GENERATED from the Volt privacy policy source - edit docs/privacy.html's source, not this file.
 // Text is rendered by lib/legal/privacy_policy_screen.dart. **bold** marks emphasis.
 
 class PolicyBlock {
@@ -22,7 +22,7 @@ const kPrivacyEmail = 'volt.circuits@gmail.com';
 
 const kPolicyIntro = <String>[
   'Volt ("Volt", "we", "us", "our") is a mobile app that teaches electronics through short lessons, a circuit simulator called VoltSim, an AI assistant and a learner community. This policy explains what personal information we collect, why we collect it, who we share it with, and the choices you have. By creating an account or using Volt you agree to this policy.',
-  'Volt is operated by **Kalu Daniel Okafor**, Nsukka, Enugu, Nigeria. You can reach us at **volt.circuits@gmail.com**.',
+  'Volt is operated by **Troonics**, Nsukka, Enugu, Nigeria. You can reach us at **volt.circuits@gmail.com**.',
 ];
 
 const kPolicySections = <PolicySection>[
@@ -117,6 +117,6 @@ const kPolicySections = <PolicySection>[
   ]),
   PolicySection('12. Contact us', [
     PolicyBlock.p('Questions or requests about privacy: **volt.circuits@gmail.com**'),
-    PolicyBlock.p('**Kalu Daniel Okafor**, Nsukka, Enugu, Nigeria'),
+    PolicyBlock.p('**Troonics**, Nsukka, Enugu, Nigeria'),
   ]),
 ];

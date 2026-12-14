@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'component_palette.dart' show kJunctionComponent;
 import '../digitalSim/engine/digital_parts_info.dart'
     show digitalReferencePrefix;
 
@@ -15,6 +16,7 @@ class ComponentDef {
     this.isGround = false,
     this.defaultRotationQuarterTurns = 2,
     this.isLabel = false,
+    this.isJunction = false,
   }) : assert(
          pins.every(
            (p) => p.dx == p.dx.roundToDouble() && p.dy == p.dy.roundToDouble(),
@@ -72,6 +74,11 @@ class ComponentDef {
   /// True for the "Text label" palette entry. It is not a component: tapping
   /// it adds a [CircuitNote] (free text on the canvas) instead.
   final bool isLabel;
+
+  /// A wire junction: a one-pin node that exists only to join a wire to the
+  /// middle of another wire. It has no body, takes no room, is never
+  /// simulated and is created by the canvas, not placed from the drawer.
+  final bool isJunction;
 }
 
 /// Free text placed on the canvas to describe a circuit. It has no pins, is
@@ -245,6 +252,8 @@ class CircuitBoard extends ChangeNotifier {
   }
 
   Offset _constrainPosition(PlacedComponent component, Offset position) {
+    // Parts always sit on the grid.
+    position = Offset(position.dx.roundToDouble(), position.dy.roundToDouble());
     final bounds = _componentBounds(component, position: position);
     var dx = 0.0;
     var dy = 0.0;
@@ -263,7 +272,7 @@ class CircuitBoard extends ChangeNotifier {
 
   bool _hasCollision(Rect bounds, {String? ignoreId}) {
     for (final other in components.values) {
-      if (other.id == ignoreId) continue;
+      if (other.id == ignoreId || other.def.isJunction) continue;
       // Rect.overlaps treats edge-touching footprints as non-overlapping.
       if (bounds.overlaps(_componentBounds(other))) return true;
     }
@@ -273,7 +282,7 @@ class CircuitBoard extends ChangeNotifier {
   bool _hasPlacementClearance(Rect bounds, {String? ignoreId}) {
     final spacedBounds = bounds.inflate(componentSpacing);
     for (final other in components.values) {
-      if (other.id == ignoreId) continue;
+      if (other.id == ignoreId || other.def.isJunction) continue;
       if (spacedBounds.overlaps(_componentBounds(other))) return false;
     }
     return true;
@@ -680,7 +689,9 @@ class CircuitBoard extends ChangeNotifier {
     final bounds = _componentBounds(moving);
     return {
       for (final other in components.values)
-        if (other.id != movingId && bounds.overlaps(_componentBounds(other)))
+        if (other.id != movingId &&
+            !other.def.isJunction &&
+            bounds.overlaps(_componentBounds(other)))
           other.id,
     };
   }
@@ -816,6 +827,7 @@ class CircuitBoard extends ChangeNotifier {
     wires.removeWhere(
       (_, w) => w.fromRef.componentId == id || w.toRef.componentId == id,
     );
+    _tidyJunctions();
     notifyListeners();
   }
 
@@ -980,7 +992,89 @@ class CircuitBoard extends ChangeNotifier {
     if (!wires.containsKey(id)) return;
     _recordBeforeMutation();
     wires.remove(id);
+    _tidyJunctions();
     notifyListeners();
+  }
+
+  // ----------------------------------------------------------- junctions
+
+  /// Joins [pin] to the middle of wire [wireId] at [point] (grid units, on
+  /// the wire): the wire is split by a junction there and the junction is
+  /// wired to [pin]. One undo step. Returns false if nothing was joined.
+  bool connectPinToWire(PinRef pin, String wireId, Offset point) {
+    final wire = wires[wireId];
+    if (wire == null || wire.fromRef == pin || wire.toRef == pin) return false;
+    _recordBeforeMutation();
+    final id = 'c${_nextId++}';
+    components[id] = PlacedComponent(
+      id: id,
+      def: kJunctionComponent,
+      // The pin is the footprint's centre.
+      gridPosition:
+          point -
+          Offset(
+            kJunctionComponent.size.width / 2,
+            kJunctionComponent.size.height / 2,
+          ),
+      rotationQuarterTurns: 0,
+      label: 'J$_nextId',
+    );
+    final junction = PinRef(id, 0);
+    wires.remove(wireId);
+    final a = 'w${_nextId++}';
+    wires[a] = Wire(id: a, fromRef: wire.fromRef, toRef: junction);
+    final b = 'w${_nextId++}';
+    wires[b] = Wire(id: b, fromRef: junction, toRef: wire.toRef);
+    final c = 'w${_nextId++}';
+    wires[c] = Wire(id: c, fromRef: pin, toRef: junction);
+    notifyListeners();
+    return true;
+  }
+
+  /// Removes junctions that no longer join anything: with no wire, or one,
+  /// they go; with exactly two they are a plain bend of one wire again, so the
+  /// two wires are merged back into one.
+  bool _tidyJunctions() {
+    var changed = false;
+    var again = true;
+    while (again) {
+      again = false;
+      for (final c in components.values.toList()) {
+        if (!c.def.isJunction) continue;
+        final mine = wires.values
+            .where(
+              (w) =>
+                  w.fromRef.componentId == c.id || w.toRef.componentId == c.id,
+            )
+            .toList();
+        if (mine.length >= 3) continue;
+        components.remove(c.id);
+        for (final w in mine) {
+          wires.remove(w.id);
+        }
+        if (mine.length == 2) {
+          final p = mine[0].fromRef.componentId == c.id
+              ? mine[0].toRef
+              : mine[0].fromRef;
+          final q = mine[1].fromRef.componentId == c.id
+              ? mine[1].toRef
+              : mine[1].fromRef;
+          final duplicate = wires.values.any(
+            (w) =>
+                (w.fromRef == p && w.toRef == q) ||
+                (w.fromRef == q && w.toRef == p),
+          );
+          if (p != q && !duplicate) {
+            final id = 'w${_nextId++}';
+            wires[id] = Wire(id: id, fromRef: p, toRef: q);
+          }
+        }
+        changed = true;
+        again = true;
+        break;
+      }
+    }
+    return changed;
   }
 
   Offset pinWorldPosition(PinRef ref) =>

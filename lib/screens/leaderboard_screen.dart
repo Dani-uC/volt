@@ -132,9 +132,14 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
 
   void _setWorldwide(bool w) {
     if (_worldwide == w) return;
-    _worldwide = w;
     _lastWorldwide = w;
-    _reload(jumpToMe: w);
+    // The mode, the request and the rebuild all change in one setState, so
+    // the toggle always repaints with the list it is about to load.
+    setState(() {
+      _worldwide = w;
+      _future = _load();
+    });
+    if (w) _jumpToMeSoon();
   }
 
   Widget _controls() {
@@ -209,14 +214,19 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
               }
               final firstRank = 4;
               final items = <Widget>[];
+              var keyed = false; // a GlobalKey may exist only once
+              final seen = <String>{};
               for (var i = 0; i < board.list.length; i++) {
                 if (board.gapBefore == i) {
                   items.add(_YourPositionDivider(rank: board.myRank));
                 }
                 final r = board.list[i];
+                if (!seen.add(r.id)) continue; // never show a learner twice
                 final mine = r.id == myId;
+                final useKey = mine && !keyed;
+                if (useKey) keyed = true;
                 items.add(Padding(
-                  key: mine ? _myKey : null,
+                  key: useKey ? _myKey : ValueKey('rank-${r.id}'),
                   padding: const EdgeInsets.only(bottom: 10),
                   child: _RankTile(
                     rank: r.rank ?? (i + firstRank),
@@ -295,32 +305,33 @@ class _ModeToggle extends StatelessWidget {
       final selected = worldwide == value;
       final fg = selected ? AppColors.background : AppColors.textSecondary;
       return Expanded(
-        child: Material(
-          color: selected ? AppColors.accent : Colors.transparent,
-          borderRadius: BorderRadius.circular(12),
-          child: InkWell(
-            borderRadius: BorderRadius.circular(12),
-            onTap: () {
-              debugPrint('[leaderboard] toggle -> ${value ? 'worldwide' : 'leagues'}');
-              onChanged(value);
-            },
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 10),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(icon, size: 17, color: fg),
-                  const SizedBox(width: 6),
-                  Text(
-                    label,
-                    style: TextStyle(
-                      fontWeight: FontWeight.w800,
-                      fontSize: 13,
-                      color: fg,
-                    ),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () {
+            debugPrint('[leaderboard] toggle -> ${value ? 'worldwide' : 'leagues'}');
+            onChanged(value);
+          },
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 180),
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            decoration: BoxDecoration(
+              color: selected ? AppColors.accent : Colors.transparent,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(icon, size: 17, color: fg),
+                const SizedBox(width: 6),
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: 13,
+                    color: fg,
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         ),

@@ -203,7 +203,7 @@ final List<ComponentDef> kComponentCatalogue = [
   }),
   _part('Transformer', 'transformer', 4, {'turnsRatio': 1.0}),
 
-  // 2. Independent sources (12)
+  // 2. Independent sources (13)
   _part('DC voltage source', 'voltageSource', 2, {'volts': 5.0}),
   _part('DC current source', 'currentSource', 2, {'amps': 0.01}),
   _part('AC voltage source', 'acVoltageSource', 2, {
@@ -233,6 +233,11 @@ final List<ComponentDef> kComponentCatalogue = [
   _part('Square-wave current source', 'squareWaveCurrentSource', 2, {
     'amplitude': 0.01,
     'frequencyHz': 50.0,
+  }),
+  _part('PWM voltage source', 'pwmVoltageSource', 2, {
+    'amplitude': 5.0,
+    'frequencyHz': 1000.0,
+    'dutyPercent': 50.0,
   }),
   _part('Triangle-wave source', 'triangleWaveSource', 2, {
     'amplitude': 5.0,
@@ -505,6 +510,16 @@ final ComponentDef kGroundComponent = ComponentDef(
   isGround: true,
   // Upright: pin on top, bars underneath (the usual schematic orientation).
   defaultRotationQuarterTurns: 0,
+);
+
+/// Wire junction: joins a wire to the middle of another wire. Created by the
+/// canvas, never listed in [kComponentPalette].
+final ComponentDef kJunctionComponent = ComponentDef(
+  type: 'Junction',
+  size: const Size(2, 2),
+  pins: const [Offset(1, 1)],
+  defaultRotationQuarterTurns: 0,
+  isJunction: true,
 );
 
 /// "Text label": not a component. Tapping it in the drawer adds a free text

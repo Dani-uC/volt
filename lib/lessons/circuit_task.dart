@@ -130,8 +130,15 @@ class TaskCheck {
 }
 
 class CircuitTaskSpec {
-  CircuitTaskSpec({this.start, List<TaskCheck>? checks})
-    : checks = checks ?? [];
+  CircuitTaskSpec({
+    this.start,
+    List<TaskCheck>? checks,
+    this.lockSettings = false,
+  }) : checks = checks ?? [];
+
+  /// The author keeps learners out of VoltSim's Settings panel while they
+  /// build this circuit.
+  bool lockSettings;
 
   /// Circuit the learner starts from (null = empty board).
   Map<String, dynamic>? start;
@@ -141,6 +148,7 @@ class CircuitTaskSpec {
     start: m['start'] is Map
         ? Map<String, dynamic>.from(m['start'] as Map)
         : null,
+    lockSettings: m['lockSettings'] == true,
     checks: [
       for (final c in (m['checks'] as List? ?? const []))
         TaskCheck.fromJson(Map<String, dynamic>.from(c as Map)),
@@ -149,6 +157,7 @@ class CircuitTaskSpec {
 
   Map<String, dynamic> toJson() => {
     if (start != null && circuitComponentCount(start!) > 0) 'start': start,
+    if (lockSettings) 'lockSettings': true,
     'checks': [for (final c in checks) c.toJson()],
   };
 

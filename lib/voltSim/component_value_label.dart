@@ -35,6 +35,7 @@ const Map<String, _Headline> _headlines = {
   'pulseCurrentSource': _Headline('high', 'A'),
   'squareWaveVoltageSource': _Headline('amplitude', 'V'),
   'squareWaveCurrentSource': _Headline('amplitude', 'A'),
+  'pwmVoltageSource': _Headline('amplitude', 'V'),
   'triangleWaveSource': _Headline('amplitude', 'V'),
   'sawtoothWaveSource': _Headline('amplitude', 'V'),
   'sinusoidalVoltageSource': _Headline('amplitude', 'V'),

@@ -4,7 +4,6 @@ import 'circuit_model.dart';
 import 'sim_display_options.dart';
 import 'sim_view.dart';
 import 'voltSim_Engine/scope_trace.dart' show formatEngineering;
-import 'wire_hops.dart';
 
 // ====================================================================
 // WIRE PAINTER
@@ -51,7 +50,7 @@ class WirePainter extends CustomPainter {
 
   // Unit grid edges already used by a routed wire -> the net (any pin of it)
   // that owns them. A wire of a DIFFERENT net may cross an owned edge
-  // perpendicularly (drawn as a hop) but never run along it, so two
+  // perpendicularly (plain crossing, no dot) but never run along it, so two
   // unrelated wires can no longer merge into one line.
   final Map<int, PinRef> _edgeOwner = {};
   PinRef? _routingNet;
@@ -149,12 +148,9 @@ class WirePainter extends CustomPainter {
     'wirePolyline',
   );
 
-  /// Hop radius as a fraction of the grid cell.
-  static const _hopRadiusFraction = 0.22;
-
-  // Painted (hop-carrying) paths, rebuilt only when a route path changes.
-  Map<String, Path>? _hopPaths;
-  Map<String, Path>? _hopSources;
+  // Junction dots, rebuilt only when a route path changes.
+  List<_Junction>? _junctions;
+  Map<String, Path>? _junctionSources;
 
   static const _turnPenalty = 8.0;
   static const _maxIterations = 60000;
@@ -329,16 +325,68 @@ class WirePainter extends CustomPainter {
     );
   }
 
+  /// Nearest grid point on wire [wireId] to [p] (canvas pixels), in grid
+  /// units, or null if the wire is unknown or the nearest point is one of its
+  /// own ends (a tap by a pin should not make a junction there).
+  Offset? snapToWire(String wireId, Offset p) {
+    final route = _ensureRoutes()[wireId];
+    final pts = route == null ? null : _polylines[route];
+    if (pts == null || pts.length < 2) return null;
+    Offset? best;
+    var bestDist = double.infinity;
+    for (var i = 0; i + 1 < pts.length; i++) {
+      final a = pts[i];
+      final b = pts[i + 1];
+      final horizontal = (a.dy - b.dy).abs() < 0.5;
+      final vertical = (a.dx - b.dx).abs() < 0.5;
+      if (horizontal == vertical) continue; // diagonal stub: skip
+      Offset q;
+      if (horizontal) {
+        final lo = math.min(a.dx, b.dx), hi = math.max(a.dx, b.dx);
+        final x = ((p.dx / cellSize).round() * cellSize)
+            .clamp(lo, hi)
+            .toDouble();
+        q = Offset(x, a.dy);
+      } else {
+        final lo = math.min(a.dy, b.dy), hi = math.max(a.dy, b.dy);
+        final y = ((p.dy / cellSize).round() * cellSize)
+            .clamp(lo, hi)
+            .toDouble();
+        q = Offset(a.dx, y);
+      }
+      final d = (q - p).distanceSquared;
+      if (d < bestDist) {
+        bestDist = d;
+        best = q;
+      }
+    }
+    if (best == null) return null;
+    if ((best - pts.first).distance < cellSize * 0.4 ||
+        (best - pts.last).distance < cellSize * 0.4) {
+      return null;
+    }
+    return Offset(
+      (best.dx / cellSize).roundToDouble(),
+      (best.dy / cellSize).roundToDouble(),
+    );
+  }
+
   /// Routed (cached) path of every wire.
   Map<String, Path> _allRoutes() => _ensureRoutes();
 
-  /// Paths to paint: the routed path with line-hop bumps where this wire
-  /// crosses a wire of a different net. Cosmetic only; hit-testing and
-  /// the route cache keep the original paths.
-  Map<String, Path> _paintPaths(Map<String, Path> routes) {
-    final cachedSources = _hopSources;
-    final cachedPaths = _hopPaths;
-    if (cachedSources != null && cachedPaths != null) {
+  /// Junction dots, one per electrical node where three or more conductors
+  /// meet (a wire branching off another, or two wires leaving a pin in
+  /// different directions). Wires that only cross get no dot.
+  ///
+  /// Every wire of one net is merged first: the wires are split into unit
+  /// grid edges and identical edges collapse into one, so several wires that
+  /// share a stretch of conductor (for example all leaving the same pin) are
+  /// one conductor, and the dot lands where they actually diverge, not on
+  /// the pin. A component terminal counts as one more conductor at its pin.
+  List<_Junction> _junctionsFor(Map<String, Path> routes) {
+    final cachedSources = _junctionSources;
+    final cached = _junctions;
+    if (cachedSources != null && cached != null) {
       var same = cachedSources.length == routes.length;
       if (same) {
         for (final e in routes.entries) {
@@ -348,10 +396,9 @@ class WirePainter extends CustomPainter {
           }
         }
       }
-      if (same) return cachedPaths;
+      if (same) return cached;
     }
 
-    // Nets: union-find over pins joined by wires.
     final parent = <PinRef, PinRef>{};
     PinRef find(PinRef p) {
       var r = p;
@@ -370,33 +417,89 @@ class WirePainter extends CustomPainter {
       if (a != b) parent[a] = b;
     }
 
-    final hopWires = <HopWire>[];
+    // net -> unit edges (as sorted key pairs) and pin nodes.
+    final edges = <PinRef, Set<_PtPair>>{};
+    final pinNodes = <PinRef, Set<_Pt>>{};
     for (final entry in board.wires.entries) {
       final route = routes[entry.key];
-      final points = route == null ? null : _polylines[route];
-      if (points == null || points.length < 2) continue;
-      hopWires.add(
-        HopWire(
-          id: entry.key,
-          net: find(entry.value.fromRef),
-          points: points,
-        ),
-      );
-    }
-
-    final radius = cellSize * _hopRadiusFraction;
-    final hops = computeWireHops(hopWires, radius: radius);
-
-    final painted = <String, Path>{};
-    for (final w in hopWires) {
-      final wireHops = hops[w.id];
-      if (wireHops != null && wireHops.isNotEmpty) {
-        painted[w.id] = buildHopPath(w.points, wireHops, radius);
+      final pts = route == null ? null : _polylines[route];
+      if (pts == null || pts.length < 2) continue;
+      final net = find(entry.value.fromRef);
+      final set = edges.putIfAbsent(net, () => <_PtPair>{});
+      final pins = pinNodes.putIfAbsent(net, () => <_Pt>{});
+      pins
+        ..add(_Pt.of(pts.first))
+        ..add(_Pt.of(pts.last));
+      for (var i = 0; i + 1 < pts.length; i++) {
+        _addUnitEdges(set, pts[i], pts[i + 1]);
       }
     }
-    _hopSources = Map<String, Path>.of(routes);
-    _hopPaths = painted;
-    return painted;
+
+    final out = <_Junction>[];
+    for (final e in edges.entries) {
+      final degree = <_Pt, int>{};
+      for (final pair in e.value) {
+        degree[pair.a] = (degree[pair.a] ?? 0) + 1;
+        degree[pair.b] = (degree[pair.b] ?? 0) + 1;
+      }
+      for (final pin in pinNodes[e.key] ?? const <_Pt>{}) {
+        degree[pin] = (degree[pin] ?? 0) + 1; // the component's own terminal
+      }
+      degree.forEach((pt, d) {
+        if (d >= 3) out.add(_Junction(Offset(pt.x / 2, pt.y / 2), e.key));
+      });
+    }
+
+    _junctionSources = Map<String, Path>.of(routes);
+    _junctions = out;
+    return out;
+  }
+
+  /// Splits one polyline segment at every grid line it passes so that wires
+  /// sharing a stretch produce identical edges.
+  void _addUnitEdges(Set<_PtPair> set, Offset a, Offset b) {
+    final horizontal = (a.dy - b.dy).abs() < 0.5;
+    final vertical = (a.dx - b.dx).abs() < 0.5;
+    final points = <Offset>[a];
+    if (horizontal != vertical) {
+      final from = horizontal ? a.dx : a.dy;
+      final to = horizontal ? b.dx : b.dy;
+      final lo = math.min(from, to);
+      final hi = math.max(from, to);
+      final cuts = <double>[];
+      var k = (lo / cellSize).floor() + 1;
+      for (; k * cellSize < hi - 0.5; k++) {
+        final v = k * cellSize;
+        if (v > lo + 0.5) cuts.add(v);
+      }
+      if (from > to) cuts.sort((x, y) => y.compareTo(x));
+      for (final v in cuts) {
+        points.add(horizontal ? Offset(v, a.dy) : Offset(a.dx, v));
+      }
+    }
+    points.add(b);
+    for (var i = 0; i + 1 < points.length; i++) {
+      final p = _Pt.of(points[i]);
+      final q = _Pt.of(points[i + 1]);
+      if (p == q) continue;
+      set.add(_PtPair(p, q));
+    }
+  }
+
+  void _drawJunctions(Canvas canvas, List<_Junction> junctions, double vMax) {
+    final radius = math.max(3.2, cellSize * 0.17);
+    final paint = Paint()..style = PaintingStyle.fill;
+    final snap = sim?.snapshot;
+    for (final j in junctions) {
+      final logic = sim?.logicColorAtPin(j.net);
+      if (logic != null) {
+        paint.color = logic;
+      } else {
+        final v = snap == null ? null : sim!.voltageAtPin(j.net);
+        paint.color = v == null ? _idle : _colorForVoltage(v, vMax);
+      }
+      canvas.drawCircle(j.position, radius, paint);
+    }
   }
 
   // ---------------------------------------------------------------
@@ -424,14 +527,13 @@ class WirePainter extends CustomPainter {
     final simTime = snap?.simTime ?? 0.0;
 
     final routes = _allRoutes();
-    final paintPaths = _paintPaths(routes);
+    final junctions = _junctionsFor(routes);
 
     for (final entry in board.wires.entries) {
       final wire = entry.value;
       final isSelected = wire.id == selectedWireId;
 
-      // Same route, with line-hop bumps at crossings of other nets.
-      final path = paintPaths[entry.key] ?? routes[entry.key]!;
+      final path = routes[entry.key]!;
 
       // Digital mode: colour the wire by the logic level on its net
       // (high / low / unknown / floating) and skip voltage and current
@@ -481,6 +583,8 @@ class WirePainter extends CustomPainter {
         if (opts.wireCurrentValues) _drawWireCurrentLabel(canvas, path, current);
       }
     }
+
+    _drawJunctions(canvas, junctions, vMax);
 
     if (options.nodeVoltages && snap != null) {
       _drawNodeVoltages(canvas);
@@ -939,6 +1043,7 @@ class _Obstacles {
     var maxY = -(1 << 30);
 
     for (final c in board.components.values) {
+      if (c.def.isJunction) continue; // a junction takes no room
       final w = c.def.size.width;
       final h = c.def.size.height;
 
@@ -1071,4 +1176,44 @@ class _Heap {
     }
     return top;
   }
+}
+
+/// A point on the wire lattice, in half pixels so it can be compared exactly.
+class _Pt {
+  const _Pt(this.x, this.y);
+  factory _Pt.of(Offset o) => _Pt((o.dx * 2).round(), (o.dy * 2).round());
+
+  final int x;
+  final int y;
+
+  @override
+  bool operator ==(Object other) =>
+      other is _Pt && other.x == x && other.y == y;
+
+  @override
+  int get hashCode => Object.hash(x, y);
+}
+
+/// An undirected edge between two lattice points.
+class _PtPair {
+  _PtPair(_Pt p, _Pt q)
+    : a = (p.x < q.x || (p.x == q.x && p.y <= q.y)) ? p : q,
+      b = (p.x < q.x || (p.x == q.x && p.y <= q.y)) ? q : p;
+
+  final _Pt a;
+  final _Pt b;
+
+  @override
+  bool operator ==(Object other) =>
+      other is _PtPair && other.a == a && other.b == b;
+
+  @override
+  int get hashCode => Object.hash(a, b);
+}
+
+/// Where three or more conductors of one net meet.
+class _Junction {
+  const _Junction(this.position, this.net);
+  final Offset position;
+  final PinRef net;
 }

@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart' show kDebugMode, debugPrint;
 import '../account/delete_account_screen.dart';
 import '../legal/privacy_policy_screen.dart';
 import '../notifications/notification_service.dart';
+import '../voltSim/sound_service.dart';
 import '../notifications/notification_settings_screen.dart';
 import 'package:material_ui/material_ui.dart';
 import '../data/media_repository.dart';
@@ -752,6 +753,7 @@ class SettingsScreen extends StatelessWidget {
               ),
             ),
           ),
+          const _SoundTile(),
           const SizedBox(height: 22),
           const _SettingsGroupTitle('COMMUNITY'),
           const SizedBox(height: 10),
@@ -803,6 +805,56 @@ class _SettingsGroupTitle extends StatelessWidget {
     return Text(
       title,
       style: Theme.of(context).textTheme.labelSmall,
+    );
+  }
+}
+
+/// One switch for the app's sounds (lessons, answers, badges). VoltSim keeps
+/// its own switch in its settings drawer.
+class _SoundTile extends StatelessWidget {
+  const _SoundTile();
+
+  @override
+  Widget build(BuildContext context) {
+    final sound = SoundService.instance;
+    sound.ensureLoaded();
+    return ValueListenableBuilder<bool>(
+      valueListenable: sound.appEnabled,
+      builder: (context, on, _) => Container(
+        margin: const EdgeInsets.only(bottom: 10),
+        decoration: panelDecoration(radius: 16),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+        child: Row(
+          children: [
+            Icon(
+              on ? Icons.volume_up_rounded : Icons.volume_off_rounded,
+              size: 20,
+              color: AppColors.textSecondary,
+            ),
+            const SizedBox(width: 14),
+            const Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Sound effects',
+                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                  ),
+                  SizedBox(height: 2),
+                  Text(
+                    'Lessons, answers and badges. VoltSim has its own switch.',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: AppColors.textMuted,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Switch(value: on, onChanged: sound.setAppEnabled),
+          ],
+        ),
+      ),
     );
   }
 }

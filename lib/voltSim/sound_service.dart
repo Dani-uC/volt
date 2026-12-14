@@ -12,9 +12,20 @@ class SoundService {
   static final SoundService instance = SoundService._();
 
   static const _prefsKey = 'sound_enabled';
+  static const _appPrefsKey = 'app_sound_enabled';
 
-  /// Listen to this for the settings switch.
+  /// VoltSim's own switch (in its settings drawer): the simulator's effects.
   final ValueNotifier<bool> enabled = ValueNotifier<bool>(true);
+
+  /// The app-wide switch (Settings screen): lesson, answer and badge sounds.
+  /// It does not touch VoltSim, which has its own switch above.
+  final ValueNotifier<bool> appEnabled = ValueNotifier<bool>(true);
+
+  static bool _isAppSound(Sfx sfx) =>
+      sfx == Sfx.complete ||
+      sfx == Sfx.badge ||
+      sfx == Sfx.correct ||
+      sfx == Sfx.wrong;
 
   Future<void>? _loading;
   int _mutes = 0;
@@ -28,6 +39,15 @@ class SoundService {
     try {
       final prefs = await SharedPreferences.getInstance();
       enabled.value = prefs.getBool(_prefsKey) ?? true;
+      appEnabled.value = prefs.getBool(_appPrefsKey) ?? true;
+    } catch (_) {}
+  }
+
+  Future<void> setAppEnabled(bool value) async {
+    appEnabled.value = value;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_appPrefsKey, value);
     } catch (_) {}
   }
 
@@ -54,7 +74,7 @@ class SoundService {
     // before the first await, while that block is still running.
     if (_mutes > 0) return;
     await ensureLoaded();
-    if (!enabled.value) return;
+    if (!(_isAppSound(sfx) ? appEnabled.value : enabled.value)) return;
     try {
       final player = _players.putIfAbsent(sfx, () {
         final p = AudioPlayer();

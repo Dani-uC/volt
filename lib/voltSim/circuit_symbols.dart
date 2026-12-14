@@ -161,6 +161,9 @@ class CircuitSymbolPainter extends CustomPainter {
       case 'Square-wave voltage source':
         _drawVoltageSource(canvas, line, p, paint, wave: _Wave.square);
         break;
+      case 'PWM voltage source':
+        _drawVoltageSource(canvas, line, p, paint, wave: _Wave.pulse);
+        break;
       case 'Triangle-wave source':
         _drawVoltageSource(canvas, line, p, paint, wave: _Wave.triangle);
         break;
@@ -606,23 +609,25 @@ class CircuitSymbolPainter extends CustomPainter {
     final cell = math.min(p(1, 0).dx - p(0, 0).dx, p(0, 1).dy - p(0, 0).dy);
     final center = p(3.0, 1.0);
     final intensity = ledIntensity.clamp(0.0, 1.0).toDouble();
+    // Glow strength follows the current linearly: a trickle gives a faint
+    // glow, the full rated current the full one.
 
     // The unpowered LED is colourless: only its normal symbol outline remains.
     // When forward current is present, build a bright multi-layer glow. The
     // blurred layers intentionally extend beyond the diode triangle.
     if (intensity > 0.001) {
       final outerGlow = Paint()
-        ..color = ledColor.withValues(alpha: 0.38 + intensity * 0.42)
+        ..color = ledColor.withValues(alpha: 0.05 + intensity * 0.75)
         ..maskFilter = MaskFilter.blur(
           BlurStyle.normal,
-          cell * (0.65 + intensity * 0.75),
+          cell * (0.45 + intensity * 0.95),
         );
-      canvas.drawCircle(center, cell * (1.15 + intensity * 0.55), outerGlow);
+      canvas.drawCircle(center, cell * (0.8 + intensity * 0.9), outerGlow);
 
       final innerGlow = Paint()
-        ..color = ledColor.withValues(alpha: 0.62 + intensity * 0.36)
+        ..color = ledColor.withValues(alpha: 0.08 + intensity * 0.88)
         ..maskFilter = MaskFilter.blur(BlurStyle.normal, cell * 0.58);
-      canvas.drawCircle(center, cell * (0.82 + intensity * 0.28), innerGlow);
+      canvas.drawCircle(center, cell * (0.7 + intensity * 0.4), innerGlow);
     }
 
     line(0, 1, 2.1, 1);
@@ -636,7 +641,7 @@ class CircuitSymbolPainter extends CustomPainter {
 
     if (intensity > 0.001) {
       final fill = Paint()
-        ..color = ledColor.withValues(alpha: 0.42 + intensity * 0.52);
+        ..color = ledColor.withValues(alpha: 0.12 + intensity * 0.82);
       canvas.drawPath(triangle, fill);
     }
     canvas.drawPath(triangle, paint);
@@ -645,7 +650,7 @@ class CircuitSymbolPainter extends CustomPainter {
     // Light rays brighten and extend outside the triangle only while on.
     if (intensity > 0.001) {
       final rayGlow = Paint()
-        ..color = ledColor.withValues(alpha: 0.8)
+        ..color = ledColor.withValues(alpha: 0.1 + intensity * 0.7)
         ..strokeWidth = cell * 0.24
         ..strokeCap = StrokeCap.round
         ..maskFilter = MaskFilter.blur(BlurStyle.normal, cell * 0.35);

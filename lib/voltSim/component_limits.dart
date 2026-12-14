@@ -38,7 +38,7 @@ const Map<String, List<LimitSpec>> kBlowLimits = {
 
 /// "Will not work below this" thresholds (parameter key -> default).
 const Map<String, Map<String, double>> kMinimums = {
-  'led': {'minCurrent': 0.0002},
+  'led': {'minCurrent': 0.0005},
   'dcMotor': {'minCurrent': 0.005},
   'acMotor': {'minCurrent': 0.005},
 };

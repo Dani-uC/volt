@@ -6,6 +6,7 @@ import 'data/volt_repository.dart';
 import 'notifications/notification_service.dart';
 import 'screens/auth_gate.dart';
 import 'screens/onboarding_screen.dart';
+import 'screens/splash_screen.dart';
 import 'theme/app_theme.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -53,7 +54,34 @@ class VoltApp extends StatelessWidget {
       theme: AppTheme.light,
       darkTheme: AppTheme.dark,
       themeMode: ThemeMode.dark,
-      home: AuthGate(onboardingSeen: onboardingSeen),
+      home: _Root(onboardingSeen: onboardingSeen),
     );
   }
+}
+
+/// Plays the logo splash once, then hands over to the auth gate.
+class _Root extends StatefulWidget {
+  const _Root({required this.onboardingSeen});
+  final bool onboardingSeen;
+
+  @override
+  State<_Root> createState() => _RootState();
+}
+
+class _RootState extends State<_Root> {
+  bool _splash = true;
+
+  @override
+  Widget build(BuildContext context) => AnimatedSwitcher(
+    duration: const Duration(milliseconds: 400),
+    child: _splash
+        ? SplashScreen(
+            key: const ValueKey('splash'),
+            onDone: () => setState(() => _splash = false),
+          )
+        : AuthGate(
+            key: const ValueKey('gate'),
+            onboardingSeen: widget.onboardingSeen,
+          ),
+  );
 }

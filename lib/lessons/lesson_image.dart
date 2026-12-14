@@ -22,8 +22,7 @@ bool isSvgUrl(String url) {
 }
 
 /// The picture itself, drawn into whatever box it is given: a raster image
-/// (cover or contain) or an SVG (always whole, on white so line drawings with
-/// a transparent background stay readable).
+/// (cover or contain) or an SVG (always whole, on the app background).
 class LessonPicture extends StatelessWidget {
   const LessonPicture({super.key, required this.url, this.fit = 'cover'});
 
@@ -50,7 +49,7 @@ class LessonPicture extends StatelessWidget {
     const loading = Center(child: CircularProgressIndicator());
     if (isSvgUrl(url)) {
       return ColoredBox(
-        color: Colors.white,
+        color: AppColors.background,
         child: Padding(
           padding: const EdgeInsets.all(8),
           child: SvgPicture.network(

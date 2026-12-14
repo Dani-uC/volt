@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../data/volt_repository.dart';
 import '../legal/privacy_policy_screen.dart';
+import '../widgets/volt_wordmark.dart';
 import '../theme/app_theme.dart';
 import 'auth_errors.dart';
 import 'package:flutter_svg/flutter_svg.dart';
@@ -826,43 +827,22 @@ class _BrandState extends State<_Brand> with SingleTickerProviderStateMixin {
   }
 
   @override
-  Widget build(BuildContext context) => Row(
-    mainAxisAlignment: MainAxisAlignment.center,
-    children: [
-      AnimatedBuilder(
-        animation: _c,
-        builder: (_, child) => Container(
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(12),
-            boxShadow: [
-              BoxShadow(
-                color: AppColors.accent.withValues(alpha: 0.25 + 0.35 * _c.value),
-                blurRadius: 12 + 16 * _c.value,
-              ),
-            ],
-          ),
-          child: child,
+  Widget build(BuildContext context) => Center(
+    child: AnimatedBuilder(
+      animation: _c,
+      builder: (_, child) => DecoratedBox(
+        decoration: BoxDecoration(
+          boxShadow: [
+            BoxShadow(
+              color: AppColors.accent.withValues(alpha: 0.10 + 0.18 * _c.value),
+              blurRadius: 18 + 18 * _c.value,
+            ),
+          ],
         ),
-        child: Container(
-          width: 42,
-          height: 42,
-          decoration: BoxDecoration(
-            color: AppColors.accent,
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: const Icon(Icons.bolt_rounded, color: Colors.white, size: 26),
-        ),
+        child: child,
       ),
-      const SizedBox(width: 12),
-      const Text(
-        'VOLT',
-        style: TextStyle(
-          fontSize: 24,
-          fontWeight: FontWeight.w800,
-          letterSpacing: 3,
-        ),
-      ),
-    ],
+      child: const VoltWordmark(height: 40),
+    ),
   );
 }
 

@@ -17,6 +17,7 @@ const Map<String, List<String>> kAnalogPinRoles = {
   'pulseVoltageSource': ['+', '-'],
   'squareWaveVoltageSource': ['+', '-'],
   'sinusoidalVoltageSource': ['+', '-'],
+  'pwmVoltageSource': ['+', '-'],
   'triangleWaveSource': ['+', '-'],
   'sawtoothWaveSource': ['+', '-'],
   'currentSource': ['from', 'to'],

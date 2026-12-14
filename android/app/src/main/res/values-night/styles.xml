@@ -5,6 +5,6 @@
     </style>
 
     <style name="NormalTheme" parent="@android:style/Theme.Black.NoTitleBar">
-        <item name="android:windowBackground">#010E21</item>
+        <item name="android:windowBackground">#07111C</item>
     </style>
 </resources>

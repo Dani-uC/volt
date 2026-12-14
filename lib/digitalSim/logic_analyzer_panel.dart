@@ -32,6 +32,7 @@ class _LogicAnalyzerPanelState extends State<LogicAnalyzerPanel> {
   static const _maxRows = 10;
 
   bool _expanded = true;
+  Offset _offset = const Offset(8, 8);
 
   Widget _iconButton(IconData icon, String tooltip, VoidCallback onPressed) {
     return IconButton(
@@ -72,6 +73,26 @@ class _LogicAnalyzerPanelState extends State<LogicAnalyzerPanel> {
 
   @override
   Widget build(BuildContext context) {
+    // Floats over the canvas: drag it by its title bar. Only the panel itself
+    // takes touches, the empty space stays click-through.
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final maxW = constraints.maxWidth.isFinite ? constraints.maxWidth : 800.0;
+        final maxH = constraints.maxHeight.isFinite ? constraints.maxHeight : 600.0;
+        // Keep the right-hand 72px free for the AI button.
+        final width = (maxW - 8 - 72).clamp(200.0, 440.0).toDouble();
+        final left = _offset.dx.clamp(0.0, (maxW - width).clamp(0.0, maxW)).toDouble();
+        final top = _offset.dy.clamp(0.0, (maxH - 48).clamp(0.0, maxH)).toDouble();
+        return Stack(
+          children: [
+            Positioned(left: left, top: top, width: width, child: _panelBody()),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _panelBody() {
     return ListenableBuilder(
       listenable: widget.sim,
       builder: (context, _) {
@@ -81,11 +102,12 @@ class _LogicAnalyzerPanelState extends State<LogicAnalyzerPanel> {
             .take(_maxRows)
             .toList();
 
-        return Container(
-          decoration: BoxDecoration(
-            color: _panel,
-            borderRadius: BorderRadius.circular(10),
-          ),
+        return Material(
+          color: _panel,
+          elevation: 8,
+          borderRadius: BorderRadius.circular(10),
+          clipBehavior: Clip.antiAlias,
+          child: Padding(
           padding: const EdgeInsets.all(10),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -93,9 +115,12 @@ class _LogicAnalyzerPanelState extends State<LogicAnalyzerPanel> {
             children: [
               GestureDetector(
                 behavior: HitTestBehavior.opaque,
-                onTap: () => setState(() => _expanded = !_expanded),
+                onDoubleTap: () => setState(() => _expanded = !_expanded),
+                onPanUpdate: (d) => setState(() => _offset += d.delta),
                 child: Row(
                   children: [
+                    const Icon(Icons.drag_indicator, size: 16, color: _dim),
+                    const SizedBox(width: 2),
                     const Text(
                       'Logic analyzer',
                       style: TextStyle(
@@ -114,10 +139,17 @@ class _LogicAnalyzerPanelState extends State<LogicAnalyzerPanel> {
                       ),
                     ),
                     const SizedBox(width: 6),
-                    Icon(
-                      _expanded ? Icons.expand_less : Icons.expand_more,
-                      size: 18,
-                      color: _dim,
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => setState(() => _expanded = !_expanded),
+                      child: Padding(
+                        padding: const EdgeInsets.all(4),
+                        child: Icon(
+                          _expanded ? Icons.expand_less : Icons.expand_more,
+                          size: 18,
+                          color: _dim,
+                        ),
+                      ),
                     ),
                   ],
                 ),
@@ -212,6 +244,7 @@ class _LogicAnalyzerPanelState extends State<LogicAnalyzerPanel> {
                 ],
               ],
             ],
+          ),
           ),
         );
       },
@@ -354,7 +387,6 @@ class DigitalSpeedSection extends StatelessWidget {
   final DigitalSimController sim;
 
   static const _textDim = Color(0xFF7C8798);
-  static const _border = Color(0xFF232A35);
   static const _phosphor = Color(0xFF46F0A0);
 
   @override
@@ -370,14 +402,36 @@ class DigitalSpeedSection extends StatelessWidget {
               'Simulation speed: ${DigitalSimController.speedLabel(sim.speed)}',
               style: const TextStyle(color: _textDim, fontSize: 13),
             ),
-            Slider(
-              activeColor: _phosphor,
-              inactiveColor: _border,
-              min: 0,
-              max: last.toDouble(),
-              divisions: last,
-              value: sim.speedIndex.toDouble(),
-              onChanged: (v) => sim.setSpeedIndex(v.round()),
+            Row(
+              children: [
+                IconButton.outlined(
+                  tooltip: 'Slower',
+                  onPressed: sim.speedIndex > 0
+                      ? () => sim.setSpeedIndex(sim.speedIndex - 1)
+                      : null,
+                  icon: const Icon(Icons.remove_rounded),
+                ),
+                Expanded(
+                  child: Center(
+                    child: Text(
+                      DigitalSimController.speedLabel(sim.speed),
+                      style: const TextStyle(
+                        color: _phosphor,
+                        fontSize: 18,
+                        fontWeight: FontWeight.w800,
+                        fontFamily: 'monospace',
+                      ),
+                    ),
+                  ),
+                ),
+                IconButton.outlined(
+                  tooltip: 'Faster',
+                  onPressed: sim.speedIndex < last
+                      ? () => sim.setSpeedIndex(sim.speedIndex + 1)
+                      : null,
+                  icon: const Icon(Icons.add_rounded),
+                ),
+              ],
             ),
             const Text(
               'Simulated time per real second. At 1x a 1 Hz clock blinks '

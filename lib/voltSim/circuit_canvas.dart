@@ -457,6 +457,32 @@ class CircuitCanvasState extends State<CircuitCanvas> {
   // TWO-TAP WIRING
   // ============================================================
 
+  /// The painter of the latest build (it owns the routes taps snap to).
+  WirePainter? wirePainterForTaps;
+
+  /// Finishes the wire being drawn on the middle of [wireId]: the wire is
+  /// split by a junction at the grid point nearest the tap. A tap right at
+  /// one end of the wire joins that end's pin instead.
+  void _connectPendingToWire(String wireId, Offset tap) {
+    final pending = _selectedWirePin;
+    final wire = widget.board.wires[wireId];
+    if (pending == null || wire == null) return;
+    final point = wirePainterForTaps?.snapToWire(wireId, tap);
+    if (point == null) {
+      final a = widget.board.pinWorldPosition(wire.fromRef) * cellSize;
+      final b = widget.board.pinWorldPosition(wire.toRef) * cellSize;
+      _onPinTap((tap - a).distance <= (tap - b).distance
+          ? wire.fromRef
+          : wire.toRef);
+      return;
+    }
+    if (!widget.board.connectPinToWire(pending, wireId, point)) return;
+    widget.onTopologyChanged?.call();
+    setState(() {
+      _selectedWirePin = null;
+    });
+  }
+
   void _onPinTap(PinRef pin) {
     // FIRST TAP
     if (_selectedWirePin == null) {
@@ -572,6 +598,37 @@ class CircuitCanvasState extends State<CircuitCanvas> {
     });
 
     widget.onSelectionChanged?.call(null);
+  }
+
+  /// Tap targets over hand-operated digital inputs on a read-only board.
+  List<Widget> _readOnlyInputTargets() {
+    final sim = widget.sim;
+    if (!sim.isDigital) return const [];
+    return [
+      for (final c in widget.board.components.values)
+        if (sim.floatingToggleLabel(c) != null)
+          Builder(
+            builder: (context) {
+              final w = c.def.size.width * cellSize;
+              final h = c.def.size.height * cellSize;
+              final odd = ((c.rotationQuarterTurns % 4) + 4) % 2 == 1;
+              final cx = c.gridPosition.dx * cellSize + w / 2;
+              final cy = c.gridPosition.dy * cellSize + h / 2;
+              final ew = odd ? h : w;
+              final eh = odd ? w : h;
+              return Positioned(
+                left: cx - ew / 2,
+                top: cy - eh / 2,
+                width: ew,
+                height: eh,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => sim.pressFloatingToggle(c, widget.board),
+                ),
+              );
+            },
+          ),
+    ];
   }
 
   void _handleBackgroundTap() {
@@ -699,6 +756,7 @@ class CircuitCanvasState extends State<CircuitCanvas> {
       selectedWireId: _selectedWireId,
       options: widget.displayOptions,
     );
+    wirePainterForTaps = wirePainter;
 
     final selectedComponent = _selectedComponentId == null
         ? null
@@ -741,7 +799,12 @@ class CircuitCanvasState extends State<CircuitCanvas> {
             maxScale: 5.0,
             constrained: false,
             boundaryMargin: const EdgeInsets.all(500),
-            child: IgnorePointer(
+            child: SizedBox(
+              width: canvasSize,
+              height: canvasSize,
+              child: Stack(
+                children: [
+                  IgnorePointer(
               ignoring: widget.readOnly,
               child: SizedBox(
               width: canvasSize,
@@ -782,7 +845,13 @@ class CircuitCanvasState extends State<CircuitCanvas> {
                       );
 
                       if (wireId != null) {
-                        _selectWire(wireId);
+                        if (_selectedWirePin != null) {
+                          // A wire is being drawn from a pin: finish it on
+                          // this wire.
+                          _connectPendingToWire(wireId, details.localPosition);
+                        } else {
+                          _selectWire(wireId);
+                        }
                       } else {
                         _handleBackgroundTap();
                       }
@@ -817,6 +886,14 @@ class CircuitCanvasState extends State<CircuitCanvas> {
                               .contains(component.id),
                       onTap: () {
                         _selectComponent(component.id);
+                        // Digital inputs (toggle switch, 4-bit input) are
+                        // operated by tapping the part itself.
+                        if (widget.sim.floatingToggleLabel(component) != null) {
+                          widget.sim.pressFloatingToggle(
+                            component,
+                            widget.board,
+                          );
+                        }
                       },
                       onPress: () => _holdFired = false,
                       onHold: () {
@@ -840,6 +917,27 @@ class CircuitCanvasState extends State<CircuitCanvas> {
                       onMoveEnd: _endMove,
                     ),
 
+                  // NAME / VALUE LABELS: placed together so no two labels (or a
+                  // label and a note / another part) ever overlap.
+                  _LabelLayer(
+                    board: widget.board,
+                    sim: widget.sim,
+                    cellSize: cellSize,
+                    selectedId: _selectedComponentId,
+                    collidingIds: _movingComponentId == null
+                        ? const <String>{}
+                        : widget.board
+                              .collidingComponentIds(_movingComponentId!)
+                              .toSet(),
+                  ),
+
+                  // DIGITAL INPUT SWITCHES: flip toggles right on the canvas.
+                  _InputSwitches(
+                    board: widget.board,
+                    sim: widget.sim,
+                    cellSize: cellSize,
+                  ),
+
                   // TEXT LABELS: free notes describing the circuit
                   for (final note in widget.board.notes.values)
                     _NoteWidget(
@@ -849,28 +947,6 @@ class CircuitCanvasState extends State<CircuitCanvas> {
                       cellSize: cellSize,
                       readOnly: widget.readOnly,
                     ),
-
-                  // FLOATING INPUT BUTTONS (digital simulator)
-                  //
-                  // Hand-operated inputs (toggle switches, the 4-bit input)
-                  // get a small button riding above the part, so they can be
-                  // flipped without opening the properties panel. It is drawn
-                  // after the components so it sits on top and receives the
-                  // tap, and it lives inside the zoomable scene so it pans,
-                  // zooms and moves with the part.
-                  for (final component in widget.board.components.values)
-                    if (widget.sim.floatingToggleLabel(component) != null)
-                      _FloatingToggle(
-                        key: ValueKey('toggle-${component.id}'),
-                        component: component,
-                        label: widget.sim.floatingToggleLabel(component)!,
-                        on: widget.sim.floatingToggleOn(component),
-                        cellSize: cellSize,
-                        onPressed: () => widget.sim.pressFloatingToggle(
-                          component,
-                          widget.board,
-                        ),
-                      ),
 
                   // TRANSISTOR DETAIL CARDS: live operating point, drawn on the
                   // canvas beside the part (opened from its properties panel).
@@ -899,6 +975,12 @@ class CircuitCanvasState extends State<CircuitCanvas> {
                 ],
               ),
             ),
+            ),
+                  // A read-only board (lesson window) still lets the learner
+                  // flip digital inputs; only those parts take touches.
+                  if (widget.readOnly) ..._readOnlyInputTargets(),
+                ],
+              ),
             ),
           ),
         ),
@@ -1058,10 +1140,14 @@ class _AnimatedComponentSymbolState extends State<_AnimatedComponentSymbol>
   double get _current =>
       widget.sim.currentThroughComponent(widget.component) ?? 0.0;
 
+  /// Like a real 5 mm indicator LED: nothing visible below about half a
+  /// milliamp, then brightness rises in step with the current up to the usual
+  /// 20 mA rating.
+  static const double kLedLightThreshold = 5e-4;
+  static const double kLedFullBrightness = 0.020;
+
   double get _forwardLedCurrent =>
-      _current > minimumOf(widget.component, 'minCurrent', 2e-4)
-      ? _current
-      : 0.0;
+      _current > kLedLightThreshold ? _current : 0.0;
 
   /// +1 / -1: direction of the rotor animation (sign of the real speed).
   double _spinDir = 1.0;
@@ -1199,7 +1285,10 @@ class _AnimatedComponentSymbolState extends State<_AnimatedComponentSymbol>
     final ledColor =
         _ledColors[colorIndex.clamp(0, _ledColors.length - 1).toInt()];
     final baseLedIntensity = def.engineType == 'led'
-        ? (_forwardLedCurrent / 0.012).clamp(0.0, 1.0).toDouble()
+        ? ((_forwardLedCurrent - kLedLightThreshold) /
+                  (kLedFullBrightness - kLedLightThreshold))
+              .clamp(0.0, 1.0)
+              .toDouble()
         : 0.0;
     final pulse = _ledPulse;
     final pulseFactor = pulse == null ? 1.0 : 0.82 + pulse.value * 0.18;
@@ -1282,6 +1371,29 @@ class _PlacedComponentWidget extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final def = component.def;
+
+    if (def.isJunction) {
+      // Only a pin to wire to: no body, no label, not draggable.
+      const hit = 32.0;
+      final cx = (component.gridPosition.dx + def.size.width / 2) * cellSize;
+      final cy = (component.gridPosition.dy + def.size.height / 2) * cellSize;
+      return Positioned(
+        left: cx - hit / 2,
+        top: cy - hit / 2,
+        width: hit,
+        height: hit,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => onPinTap(0),
+          child: Center(
+            // The dot itself is drawn by the wire layer.
+            child: selectedWirePin == PinRef(component.id, 0)
+                ? const _PinIndicator(selected: true)
+                : const SizedBox.shrink(),
+          ),
+        ),
+      );
+    }
 
     final width = def.size.width * cellSize;
     final height = def.size.height * cellSize;
@@ -1408,82 +1520,6 @@ class _PlacedComponentWidget extends StatelessWidget {
               ),
             ),
             ),
-          ),
-
-          // NAME / VALUE LABELS (screen space)
-          //
-          // Laid out outside the ROTATED bounding box of the symbol, so a
-          // label can never sit on top of the part (or its pins) however it
-          // is turned. Value goes above, name (plus the transistor type)
-          // below.
-          Builder(
-            builder: (context) {
-              final odd = turns.isOdd;
-              final ex = odd ? height : width;
-              final ey = odd ? width : height;
-              final cx = pad + baseWidth / 2;
-              final cy = pad + baseHeight / 2;
-              const labelW = 160.0;
-              final isTransistor = isTransistorPart(component);
-              final name = isTransistor
-                  ? '${component.label} · ${transistorTypeTag(component)}'
-                  : component.label;
-              return Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  Positioned(
-                    left: cx - labelW / 2,
-                    width: labelW,
-                    bottom: hitHeight - (cy - ey / 2 - 4),
-                    child: IgnorePointer(
-                      child: Center(
-                        child: _ComponentValueLabel(
-                          component: component,
-                          sim: sim,
-                        ),
-                      ),
-                    ),
-                  ),
-                  Positioned(
-                    left: cx - labelW / 2,
-                    width: labelW,
-                    top: cy + ey / 2 + 4,
-                    child: IgnorePointer(
-                      child: Center(
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 6,
-                            vertical: 2,
-                          ),
-                          decoration: BoxDecoration(
-                            color: isCollisionTarget
-                                ? const Color(0xFFB4232C)
-                                : isSelected
-                                ? const Color(0xFF5B93FF)
-                                : isTransistor
-                                ? const Color(0xFF2B3A55)
-                                : const Color(0xFF26313D),
-                            borderRadius: BorderRadius.circular(5),
-                          ),
-                          child: Text(
-                            name,
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontSize: isTransistor ? 10 : 9,
-                              fontFamily: 'monospace',
-                              fontWeight: isTransistor
-                                  ? FontWeight.w700
-                                  : FontWeight.w500,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              );
-            },
           ),
 
           // INDEPENDENT PIN HIT AREAS
@@ -1931,83 +1967,359 @@ class _HoldDetectorState extends State<_HoldDetector> {
   }
 }
 
+/// The headline value (4.7 kΩ, 9 V, 1200 rpm ...) drawn opposite the name.
+/// Motors listen to the simulation so their speed stays live.
 // ==================================================================
-// FLOATING INPUT BUTTON
+// COMPONENT LABELS: collision-free layout
 // ==================================================================
 
-/// A small pill centred above a hand-operated input, showing its value
-/// (0/1, or a hex digit) and flipping it when tapped.
-///
-/// It is a sibling of the component in the scene stack rather than a child:
-/// Flutter only delivers taps inside a parent's bounds, and the part's hit
-/// box has no spare room above the symbol.
-class _FloatingToggle extends StatelessWidget {
-  const _FloatingToggle({
-    super.key,
-    required this.component,
-    required this.label,
-    required this.on,
+class _LabelItem {
+  _LabelItem(this.componentId, this.isValue, this.size);
+  final String componentId;
+  final bool isValue;
+  final Size size;
+  Rect? rect;
+}
+
+/// Draws every part's value label and name label, choosing positions so that
+/// no label overlaps another label, a text note, or another part's body.
+/// Each label starts at its usual spot (value above the part, name below)
+/// and only moves, step by step, when that spot is taken.
+class _LabelLayer extends StatelessWidget {
+  const _LabelLayer({
+    required this.board,
+    required this.sim,
     required this.cellSize,
-    required this.onPressed,
+    required this.selectedId,
+    required this.collidingIds,
   });
 
-  final PlacedComponent component;
-  final String label;
-  final bool on;
+  final CircuitBoard board;
+  final SimView sim;
   final double cellSize;
-  final VoidCallback onPressed;
+  final String? selectedId;
+  final Set<String> collidingIds;
 
-  static const double _buttonWidth = 40;
-  static const double _buttonHeight = 22;
-  static const double _gap = 6;
+  static const double _gap = 4;
+
+  static Rect _bodyRect(PlacedComponent c, double cellSize) {
+    final turns = ((c.rotationQuarterTurns % 4) + 4) % 4;
+    final w = c.def.size.width * cellSize;
+    final h = c.def.size.height * cellSize;
+    final ex = turns.isOdd ? h : w;
+    final ey = turns.isOdd ? w : h;
+    final cx = (c.gridPosition.dx + c.def.size.width / 2) * cellSize;
+    final cy = (c.gridPosition.dy + c.def.size.height / 2) * cellSize;
+    return Rect.fromCenter(center: Offset(cx, cy), width: ex, height: ey);
+  }
+
+  Rect _noteRect(CircuitNote n) {
+    final painter = TextPainter(
+      text: TextSpan(
+        text: n.text.isEmpty ? 'Tap to edit' : n.text,
+        style: TextStyle(fontSize: CircuitNote.fontFor(n.size), height: 1.25),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout(maxWidth: 404);
+    return Rect.fromLTWH(
+      n.position.dx * cellSize,
+      n.position.dy * cellSize,
+      painter.width + 16,
+      painter.height + 8,
+    );
+  }
+
+  String _nameOf(PlacedComponent c) => isTransistorPart(c)
+      ? '${c.label} · ${transistorTypeTag(c)}'
+      : c.label;
+
+  Map<String, Rect> _layout(List<PlacedComponent> parts, List<_LabelItem> items) {
+    final bodies = {for (final c in parts) c.id: _bodyRect(c, cellSize)};
+    final fixed = <Rect>[
+      for (final n in board.notes.values) _noteRect(n).inflate(2),
+      for (final c in parts)
+        if (sim.floatingToggleLabel(c) != null)
+          _InputSwitches.rectFor(c, cellSize).inflate(2),
+    ];
+    final placed = <Rect>[];
+
+    bool free(Rect r, String ownId) {
+      for (final f in fixed) {
+        if (f.overlaps(r)) return false;
+      }
+      for (final p in placed) {
+        if (p.inflate(1).overlaps(r)) return false;
+      }
+      for (final e in bodies.entries) {
+        if (e.key == ownId) continue;
+        if (e.value.inflate(2).overlaps(r)) return false;
+      }
+      return true;
+    }
+
+    // Names first (they are always shown), then values.
+    items.sort((a, b) {
+      if (a.isValue != b.isValue) return a.isValue ? 1 : -1;
+      return a.componentId.compareTo(b.componentId);
+    });
+
+    for (final item in items) {
+      final body = bodies[item.componentId]!;
+      final w = item.size.width;
+      final h = item.size.height;
+      final step = h + 2;
+      final cx = body.center.dx;
+      final cy = body.center.dy;
+
+      Rect above(int k) =>
+          Rect.fromLTWH(cx - w / 2, body.top - _gap - h - k * step, w, h);
+      Rect below(int k) =>
+          Rect.fromLTWH(cx - w / 2, body.bottom + _gap + k * step, w, h);
+      Rect right(int k) {
+        final off = ((k + 1) ~/ 2) * step * (k.isOdd ? -1 : 1);
+        return Rect.fromLTWH(body.right + 6, cy - h / 2 + off, w, h);
+      }
+
+      Rect left(int k) {
+        final off = ((k + 1) ~/ 2) * step * (k.isOdd ? -1 : 1);
+        return Rect.fromLTWH(body.left - 6 - w, cy - h / 2 + off, w, h);
+      }
+
+      final primary = item.isValue ? above : below;
+      final secondary = item.isValue ? below : above;
+      final candidates = <Rect>[
+        for (var k = 0; k < 4; k++) primary(k),
+        for (var k = 0; k < 4; k++) secondary(k),
+        for (var k = 0; k < 5; k++) right(k),
+        for (var k = 0; k < 5; k++) left(k),
+        for (var k = 4; k < 14; k++) primary(k),
+        for (var k = 4; k < 14; k++) secondary(k),
+      ];
+      Rect chosen = primary(0);
+      for (final r in candidates) {
+        if (free(r, item.componentId)) {
+          chosen = r;
+          break;
+        }
+      }
+      item.rect = chosen;
+      placed.add(chosen);
+    }
+    return {
+      for (final i in items) '${i.componentId}|${i.isValue}': i.rect!,
+    };
+  }
 
   @override
   Widget build(BuildContext context) {
-    final def = component.def;
-    final width = def.size.width * cellSize;
-    final height = def.size.height * cellSize;
-    final turns = ((component.rotationQuarterTurns % 4) + 4) % 4;
+    return ListenableBuilder(
+      listenable: board,
+      builder: (context, _) {
+        final parts = board.components.values
+            .where((c) => !c.def.isJunction)
+            .toList();
+        final items = <_LabelItem>[];
+        final valueText = <String, String>{};
+        for (final c in parts) {
+          final name = _nameOf(c);
+          final t = isTransistorPart(c);
+          items.add(
+            _LabelItem(c.id, false, Size(name.length * (t ? 6.0 : 5.5) + 16, 18)),
+          );
+          final v = componentValueLabel(
+            c,
+            motorCurrent: 0.0,
+            motorOmega: 0.0,
+            running: false,
+          );
+          if (v != null) {
+            // Motors show a live reading; reserve a generous width for it.
+            final len = isMotorPart(c) ? max(v.length, 12) : v.length;
+            valueText[c.id] = v;
+            items.add(_LabelItem(c.id, true, Size(len * 5.6 + 16, 18)));
+          }
+        }
+        final rects = _layout(parts, items);
+        final byId = {for (final c in parts) c.id: c};
+        return Stack(
+          clipBehavior: Clip.none,
+          children: [
+            for (final c in parts) ...[
+              if (rects['${c.id}|true'] case final r?)
+                _slot(
+                  r,
+                  _ComponentValueLabel(component: byId[c.id]!, sim: sim),
+                ),
+              _slot(
+                rects['${c.id}|false']!,
+                _NameChip(
+                  name: _nameOf(c),
+                  transistor: isTransistorPart(c),
+                  colliding: collidingIds.contains(c.id),
+                  selected: c.id == selectedId,
+                ),
+              ),
+            ],
+          ],
+        );
+      },
+    );
+  }
 
-    // Components rotate about their centre, so the centre is unchanged and
-    // only the vertical half-extent swaps for quarter turns of 1 and 3.
-    final centerX = component.gridPosition.dx * cellSize + width / 2;
-    final centerY = component.gridPosition.dy * cellSize + height / 2;
-    final halfHeight = (turns.isOdd ? width : height) / 2;
+  Widget _slot(Rect r, Widget child) => Positioned(
+    left: r.center.dx - 110,
+    width: 220,
+    top: r.top,
+    child: IgnorePointer(child: Center(child: child)),
+  );
+}
 
-    final accent = on ? const Color(0xFF46F0A0) : const Color(0xFF8A94A3);
+class _NameChip extends StatelessWidget {
+  const _NameChip({
+    required this.name,
+    required this.transistor,
+    required this.colliding,
+    required this.selected,
+  });
 
-    return Positioned(
-      left: centerX - _buttonWidth / 2,
-      top: centerY - halfHeight - _gap - _buttonHeight,
-      width: _buttonWidth,
-      height: _buttonHeight,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onPressed,
-        child: Container(
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: const Color(0xFF1A1F29),
-            borderRadius: BorderRadius.circular(11),
-            border: Border.all(color: accent, width: 1.5),
-          ),
-          child: Text(
-            label,
-            style: TextStyle(
-              color: accent,
-              fontSize: 12,
-              fontWeight: FontWeight.w700,
-              fontFamily: 'monospace',
-            ),
-          ),
+  final String name;
+  final bool transistor;
+  final bool colliding;
+  final bool selected;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: colliding
+            ? const Color(0xFFB4232C)
+            : selected
+            ? const Color(0xFF5B93FF)
+            : transistor
+            ? const Color(0xFF2B3A55)
+            : const Color(0xFF26313D),
+        borderRadius: BorderRadius.circular(5),
+      ),
+      child: Text(
+        name,
+        textAlign: TextAlign.center,
+        style: TextStyle(
+          color: Colors.white,
+          fontSize: transistor ? 10 : 9,
+          fontFamily: 'monospace',
+          fontWeight: transistor ? FontWeight.w700 : FontWeight.w500,
         ),
       ),
     );
   }
 }
 
-/// The headline value (4.7 kΩ, 9 V, 1200 rpm ...) drawn opposite the name.
-/// Motors listen to the simulation so their speed stays live.
+
+// ==================================================================
+// DIGITAL INPUT SWITCHES (on the canvas)
+// ==================================================================
+
+/// A little slide switch above each digital input part: one for a toggle,
+/// four (D3..D0) for a 4-bit input. Tap a switch to flip that bit.
+class _InputSwitches extends StatelessWidget {
+  const _InputSwitches({
+    required this.board,
+    required this.sim,
+    required this.cellSize,
+  });
+
+  final CircuitBoard board;
+  final SimView sim;
+  final double cellSize;
+
+  static const double _w = 24, _h = 13, _gap = 5;
+
+  static int _bits(PlacedComponent c) =>
+      c.def.engineType == 'dgInput4' ? 4 : 1;
+
+  /// The row of switches, in canvas pixels.
+  static Rect rectFor(PlacedComponent c, double cellSize) {
+    final body = _LabelLayer._bodyRect(c, cellSize);
+    final n = _bits(c);
+    final width = n * _w + (n - 1) * _gap;
+    return Rect.fromLTWH(
+      body.center.dx - width / 2,
+      body.top - 4 - _h,
+      width,
+      _h,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: board,
+      builder: (context, _) {
+        final children = <Widget>[];
+        for (final c in board.components.values) {
+          if (sim.floatingToggleLabel(c) == null) continue;
+          final raw = c.params['value'];
+          final value = raw is num ? raw.round() : 0;
+          final row = rectFor(c, cellSize);
+          final n = _bits(c);
+          for (var i = 0; i < n; i++) {
+            final bit = n - 1 - i; // most significant bit on the left
+            final on = (value >> bit) & 1 == 1;
+            children.add(
+              Positioned(
+                left: row.left + i * (_w + _gap) - 4,
+                top: row.top - 4,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () {
+                    final next = on ? (value & ~(1 << bit)) : (value | (1 << bit));
+                    board.setComponentParamValue(c.id, 'value', next);
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.all(4),
+                    child: _SlideSwitch(on: on),
+                  ),
+                ),
+              ),
+            );
+          }
+        }
+        return Stack(clipBehavior: Clip.none, children: children);
+      },
+    );
+  }
+}
+
+class _SlideSwitch extends StatelessWidget {
+  const _SlideSwitch({required this.on});
+  final bool on;
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 120),
+      width: _InputSwitches._w,
+      height: _InputSwitches._h,
+      alignment: on ? Alignment.centerRight : Alignment.centerLeft,
+      padding: const EdgeInsets.all(1.5),
+      decoration: BoxDecoration(
+        color: on ? const Color(0xFF2FD07F) : const Color(0xFF3A4757),
+        borderRadius: BorderRadius.circular(_InputSwitches._h / 2),
+      ),
+      child: Container(
+        width: _InputSwitches._h - 3,
+        height: _InputSwitches._h - 3,
+        decoration: const BoxDecoration(
+          color: Colors.white,
+          shape: BoxShape.circle,
+        ),
+      ),
+    );
+  }
+}
+
+
 class _ComponentValueLabel extends StatelessWidget {
   const _ComponentValueLabel({required this.component, required this.sim});
 

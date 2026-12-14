@@ -5,6 +5,8 @@ import '../voltSim/circuit_canvas.dart';
 import '../voltSim/circuit_model.dart';
 import '../voltSim/circuit_serializer.dart';
 import '../voltSim/voltSim_Engine/sim_controller.dart';
+import '../digitalSim/digital_sim_controller.dart';
+import '../voltSim/sim_view.dart';
 import '../voltSim/sim_display_options.dart';
 import '../voltSim/voltsim_prefs.dart' show LessonSimSettings;
 import '../voltSim/voltsim_screen.dart';
@@ -43,7 +45,16 @@ class LiveSimWindow extends StatefulWidget {
 }
 
 class LiveSimWindowState extends State<LiveSimWindow> {
-  final SimController sim = SimController();
+  late final SimView sim = widget.spec.isDigital
+      ? DigitalSimController()
+      : SimController();
+
+  bool get _ready {
+    final s = sim;
+    return s is SimController
+        ? s.circuitLoaded
+        : s is DigitalSimController && s.hasCircuit;
+  }
   final CircuitBoard board = CircuitBoard();
   final GlobalKey<CircuitCanvasState> _canvasKey =
       GlobalKey<CircuitCanvasState>();
@@ -61,6 +72,15 @@ class LiveSimWindowState extends State<LiveSimWindow> {
 
   List<AdjustSpec> get _adjust => widget.spec.adjust;
 
+  /// What the footer offers. A digital toggle switch is flipped with its own
+  /// on-canvas button, so it gets no +/- stepper (or slider) here.
+  List<AdjustSpec> get _shownAdjust => [
+    for (final a in _adjust)
+      if (!(widget.spec.isDigital &&
+          _component(a.component)?.def.engineType == 'dgToggle'))
+        a,
+  ];
+
   @override
   void initState() {
     super.initState();
@@ -68,7 +88,11 @@ class LiveSimWindowState extends State<LiveSimWindow> {
       final o = _options = SimDisplayOptions.scoped(widget.spec.settings);
       LessonSimSettings.apply(sim, o, widget.spec.settings);
     }
-    _missingTypes = loadCircuitMap(board, widget.spec.circuit);
+    _missingTypes = loadCircuitMap(
+      board,
+      widget.spec.circuit,
+      digital: widget.spec.isDigital,
+    );
     // Starting values, applied straight to the freshly loaded parts.
     for (final a in _adjust) {
       final c = _component(a.component);
@@ -95,9 +119,11 @@ class LiveSimWindowState extends State<LiveSimWindow> {
 
   /// Once the circuit is loaded, put the step's readouts on the inline scope.
   void _seedInlineScope() {
-    if (_scopeSeeded || !widget.spec.showScope || !sim.circuitLoaded) return;
+    final s = sim;
+    if (_scopeSeeded || !widget.spec.showScope || s is! SimController) return;
+    if (!s.circuitLoaded) return;
     _scopeSeeded = true;
-    seedScopeChannels(sim, board, widget.spec.readouts);
+    seedScopeChannels(s, board, widget.spec.readouts);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _scopeKey.currentState?.revealScope();
     });
@@ -109,14 +135,16 @@ class LiveSimWindowState extends State<LiveSimWindow> {
       color: LessonColors.canvas,
       child: Stack(
         children: [
-          Positioned.fill(child: SimOutputPanel(key: _scopeKey, sim: sim)),
+          Positioned.fill(
+            child: SimOutputPanel(key: _scopeKey, sim: sim as SimController),
+          ),
         ],
       ),
     );
   }
 
   void _autoStart() {
-    if (_autoStarted || !sim.circuitLoaded || sim.running) return;
+    if (_autoStarted || !_ready || sim.running) return;
     _autoStarted = true;
     sim.start();
   }
@@ -154,7 +182,7 @@ class LiveSimWindowState extends State<LiveSimWindow> {
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => LessonScopeScreen(
-          sim: sim,
+          sim: sim as SimController,
           board: board,
           lessonTitle: widget.lessonTitle,
           readouts: widget.spec.readouts,
@@ -169,12 +197,20 @@ class LiveSimWindowState extends State<LiveSimWindow> {
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => VoltSimScreen(
-          initialCircuit: circuitToJson(board),
+          initialCircuit: circuitToJson(
+            board,
+            simulator: widget.spec.isDigital
+                ? kSimulatorDigital
+                : kSimulatorAnalog,
+          ),
           lessonTitle: widget.lessonTitle,
           autoRun: true,
           lessonSettings: widget.spec.settings,
           lockParts: widget.spec.lockParts,
           lockSettings: widget.spec.lockSettings,
+          mode: widget.spec.isDigital
+              ? SimulatorMode.digital
+              : SimulatorMode.analog,
         ),
       ),
     );
@@ -232,7 +268,7 @@ class LiveSimWindowState extends State<LiveSimWindow> {
             ),
           ),
           _footer(),
-          if (widget.spec.showScope) _inlineScope(),
+          if (widget.spec.showScope && !widget.spec.isDigital) _inlineScope(),
         ],
       ),
     );
@@ -279,7 +315,7 @@ class LiveSimWindowState extends State<LiveSimWindow> {
               ),
             ),
           ),
-          if (widget.interactive)
+          if (widget.interactive && !widget.spec.isDigital)
             IconButton(
               tooltip: 'Oscilloscope',
               visualDensity: VisualDensity.compact,
@@ -333,7 +369,7 @@ class LiveSimWindowState extends State<LiveSimWindow> {
           );
         }
 
-        if (widget.interactive && _adjust.length > 1) {
+        if (widget.interactive && _shownAdjust.length > 1) {
           children.add(
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
@@ -341,8 +377,8 @@ class LiveSimWindowState extends State<LiveSimWindow> {
                 spacing: 8,
                 runSpacing: 6,
                 children: [
-                  for (var i = 0; i < _adjust.length; i++)
-                    _chip(i, _adjust[i]),
+                  for (var i = 0; i < _shownAdjust.length; i++)
+                    _chip(i, _shownAdjust[i]),
                 ],
               ),
             ),
@@ -355,8 +391,8 @@ class LiveSimWindowState extends State<LiveSimWindow> {
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
             child: Row(
               children: [
-                if (widget.interactive && _adjust.isNotEmpty) ...[
-                  ..._stepper(_adjust[_selected.clamp(0, _adjust.length - 1)]),
+                if (widget.interactive && _shownAdjust.isNotEmpty) ...[
+                  ..._stepper(_shownAdjust[_selected.clamp(0, _shownAdjust.length - 1)]),
                   const SizedBox(width: 12),
                 ],
                 const Spacer(),

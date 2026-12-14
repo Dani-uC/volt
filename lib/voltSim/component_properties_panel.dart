@@ -404,6 +404,7 @@ class _ComponentPropertiesPanelState extends State<ComponentPropertiesPanel> {
         'sinusoidalVoltageSource',
         'pulseVoltageSource',
         'squareWaveVoltageSource',
+        'pwmVoltageSource',
         'triangleWaveSource',
         'sawtoothWaveSource',
       }.contains(candidate.def.engineType);
@@ -737,7 +738,10 @@ class _ComponentPropertiesPanelState extends State<ComponentPropertiesPanel> {
                   const SizedBox(height: 14),
 
                   for (final key in component.params.keys.where(
-                    (k) => !_isHiddenParam(component, k),
+                    (k) =>
+                        !_isHiddenParam(component, k) &&
+                        // Digital inputs are flipped on the canvas.
+                        !(k == 'value' && _isDigitalInput(component)),
                   )) ...[
                     _FieldLabel(key),
                     const SizedBox(height: 4),
@@ -816,6 +820,11 @@ class _ComponentPropertiesPanelState extends State<ComponentPropertiesPanel> {
     );
   }
 }
+
+/// Digital input parts (single toggle, 4-bit input) are flipped with switches
+/// instead of a typed value.
+bool _isDigitalInput(PlacedComponent c) =>
+    c.def.engineType == 'dgToggle' || c.def.engineType == 'dgInput4';
 
 /// Label above a value that may be long (wraps instead of overflowing).
 class _StateBlock extends StatelessWidget {

@@ -150,7 +150,17 @@ class WindowSpec {
     this.scopeHeight = 240,
     this.lockParts = false,
     this.lockSettings = false,
+    this.simulator = 'analog',
   });
+
+  /// Which simulator runs this window: 'analog' (circuit solver, default) or
+  /// 'digital' (logic simulator).
+  final String simulator;
+
+  /// A circuit that says it is digital can only run in the digital simulator,
+  /// whatever the window's own setting says.
+  bool get isDigital =>
+      simulator == 'digital' || circuit['simulator'] == 'digital';
 
   /// Board JSON (see CircuitBoard.toJson).
   final Map<String, dynamic> circuit;
@@ -199,7 +209,20 @@ class WindowSpec {
         .toDouble(),
     lockParts: m['lockParts'] == true,
     lockSettings: m['lockSettings'] == true,
+    // An explicit window setting wins; otherwise follow the circuit itself
+    // (a circuit file saved from the digital simulator says so).
+    simulator:
+        (m['simulator'] ?? (m['circuit'] is Map ? (m['circuit'] as Map)['simulator'] : null)) ==
+            'digital'
+        ? 'digital'
+        : 'analog',
   );
+
+  /// The simulator a stored circuit was built for, or null when it does not say.
+  static String? circuitSimulator(Map<String, dynamic> circuit) {
+    final v = circuit['simulator'];
+    return v == 'digital' || v == 'analog' ? v as String : null;
+  }
 
   Map<String, dynamic> toJson() => {
     'circuit': circuit,
@@ -211,6 +234,7 @@ class WindowSpec {
     if (showScope && scopeHeight != 240) 'scopeHeight': scopeHeight,
     if (lockParts) 'lockParts': true,
     if (lockSettings) 'lockSettings': true,
+    if (isDigital) 'simulator': 'digital',
   };
 
   WindowSpec copyWith({
@@ -222,6 +246,7 @@ class WindowSpec {
     double? scopeHeight,
     bool? lockParts,
     bool? lockSettings,
+    String? simulator,
   }) => WindowSpec(
     circuit: circuit ?? this.circuit,
     adjust: adjust ?? this.adjust,
@@ -232,6 +257,7 @@ class WindowSpec {
     scopeHeight: scopeHeight ?? this.scopeHeight,
     lockParts: lockParts ?? this.lockParts,
     lockSettings: lockSettings ?? this.lockSettings,
+    simulator: simulator ?? this.simulator,
   );
 }
 

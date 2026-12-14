@@ -98,12 +98,16 @@ class DigitalSimController extends SimView {
   double windowNs = 1e9;
   static const int _maxTracePoints = 4000;
 
+  bool _userZoomed = false;
+
   void zoomIn() {
+    _userZoomed = true;
     windowNs = (windowNs / 2).clamp(10.0, 1e12);
     notifyListeners();
   }
 
   void zoomOut() {
+    _userZoomed = true;
     windowNs = (windowNs * 2).clamp(10.0, 1e12);
     notifyListeners();
   }
@@ -169,7 +173,7 @@ class DigitalSimController extends SimView {
           _record(n, c.netValue(n), 0);
         }
         _circuit = c;
-        _autoWindow(net);
+        if (!_userZoomed) _autoWindow(net);
       } on ArgumentError catch (e) {
         _errors = [e.message.toString()];
       } on StateError catch (e) {

@@ -783,16 +783,55 @@ class _StepEditorScreenState extends State<StepEditorScreen> {
                   ),
                 ],
               ),
+              const AdminLabel('Simulator type'),
+              Wrap(
+                spacing: 8,
+                children: [
+                  for (final t in const [
+                    ('analog', 'Analog'),
+                    ('digital', 'Digital'),
+                  ])
+                    ChoiceChip(
+                      label: Text(t.$2),
+                      selected: (w.isDigital ? 'digital' : 'analog') == t.$1,
+                      onSelected: (_) {
+                        if ((w.isDigital ? 'digital' : 'analog') == t.$1) return;
+                        // Parts differ between the engines, so the circuit
+                        // starts empty for the new type.
+                        // A loaded circuit that already belongs to the chosen
+                        // type is kept; anything else starts empty.
+                        final keep =
+                            WindowSpec.circuitSimulator(w.circuit) == t.$1;
+                        setState(
+                          () => s.window = w.copyWith(
+                            simulator: t.$1,
+                            circuit: keep ? null : const <String, dynamic>{},
+                            showScope: t.$1 == 'digital' ? false : null,
+                          ),
+                        );
+                      },
+                    ),
+                ],
+              ),
+              if (w.isDigital)
+                const Padding(
+                  padding: EdgeInsets.only(top: 6),
+                  child: Text(
+                    'Digital windows use the logic simulator (no oscilloscope).',
+                    style: TextStyle(color: AppColors.textSecondary, fontSize: 12),
+                  ),
+                ),
               const SizedBox(height: 10),
               Wrap(
                 spacing: 8,
                 runSpacing: 8,
                 children: [
-                  _ActionChip(
-                    label: 'Battery + resistor',
-                    icon: Icons.bolt_rounded,
-                    onTap: () => setState(() => s.window = _presetWindow()),
-                  ),
+                  if (!w.isDigital)
+                    _ActionChip(
+                      label: 'Battery + resistor',
+                      icon: Icons.bolt_rounded,
+                      onTap: () => setState(() => s.window = _presetWindow()),
+                    ),
                   _ActionChip(
                     label: 'Build in VoltSim',
                     icon: Icons.edit_rounded,
@@ -838,7 +877,9 @@ class _StepEditorScreenState extends State<StepEditorScreen> {
                   ),
                   Switch(
                     value: w.showScope,
-                    onChanged: (on) => setState(
+                    onChanged: w.isDigital
+                        ? null
+                        : (on) => setState(
                       () => s.window = w.copyWith(showScope: on),
                     ),
                   ),
@@ -912,6 +953,7 @@ class _StepEditorScreenState extends State<StepEditorScreen> {
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => VoltSimScreen(
+          mode: w.isDigital ? SimulatorMode.digital : SimulatorMode.analog,
           initialCircuit: w.componentCount == 0 ? null : w.circuit,
           // Settings changed in VoltSim's settings drawer belong to this
           // lesson window, not to the author's own VoltSim settings.

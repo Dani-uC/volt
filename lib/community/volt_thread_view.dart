@@ -478,6 +478,7 @@ class _VerifiedAnswerCard extends StatelessWidget {
               UserAvatar(
                 name: comment.authorName,
                 url: comment.avatarUrl,
+                userId: comment.authorId,
                 radius: 12,
               ),
               const SizedBox(width: 8),
@@ -645,6 +646,7 @@ class _CommentThreadState extends State<_CommentThread> {
           url: c.avatarUrl,
           radius: avatar / 2,
           anonymous: c.authorId == null,
+          userId: c.authorId,
         ),
         const SizedBox(width: _gap),
         Expanded(
