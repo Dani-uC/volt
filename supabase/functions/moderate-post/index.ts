@@ -16,6 +16,26 @@ import { adminClient, authenticate } from "../_shared/auth.ts";
 import { consumeQuota, envInt } from "../_shared/quota.ts";
 import { GeminiError, generateJson } from "../_shared/gemini.ts";
 import {
+  estimatePromptTokens,
+  fallbackChain,
+  loadModelConfig,
+  thinkingBoth,
+  worstCaseCallUsd,
+} from "../_shared/ai_models.ts";
+import type { Tier } from "../_shared/ai_models.ts";
+import { finalDecision, insertStatusFor, runModeration } from "../_shared/moderation_flow.ts";
+import type { PassResult } from "../_shared/moderation_flow.ts";
+import {
+  BudgetDenied,
+  BudgetGuard,
+  checkBudget,
+  isDuplicateRequest,
+  recordUsage,
+  releaseHold,
+  sha1Hex,
+  UsageTracker,
+} from "../_shared/ai_usage.ts";
+import {
   buildModerationUserText,
   decide,
   MODERATION_SYSTEM_PROMPT,
@@ -117,6 +137,34 @@ Deno.serve(async (req) => {
     return errorJson(403, "not_enrolled", "Join this course space before posting.");
   }
 
+  // ---------- idempotency (double tap / automatic retry / two devices) ----------
+  // 1) the same post was already saved in the last 5 minutes: answer with it.
+  //    This runs BEFORE quota and Gemini, so a retry costs nothing.
+  const { data: existing } = await admin
+    .from("volt_posts")
+    .select("id, moderation_status")
+    .eq("author_id", user.id)
+    .eq("space_id", spaceId)
+    .eq("post_type", postType)
+    .eq("title", title)
+    .eq("body", text)
+    .gte("created_at", new Date(Date.now() - 5 * 60_000).toISOString())
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (existing) {
+    const st = existing.moderation_status === "published" ? "published" : "pending_review";
+    return json({ status: st, post_id: existing.id, tier: null, duplicate: true, message: userMessage(st) });
+  }
+  // 2) the same post is being moderated right now (30 s slot). Fails open: the
+  //    lookup above and the budget still protect cost and duplicates.
+  const postFingerprint = await sha1Hex(
+    [user.id, spaceId, lessonId ?? "", postType, title, text, mediaUrls.join(","), isAnonymous].join("|"),
+  );
+  if (await isDuplicateRequest(admin, user.id, `post:${postFingerprint}`, new Date(), 30)) {
+    return errorJson(409, "duplicate_request", "That post is already being checked. Please wait a moment.");
+  }
+
   // ---------- quota ----------
   const denied = await consumeQuota(admin, user.id, [
     { kind: "moderation", bucket: "minute", limit: envInt("MODERATION_PER_MIN", 6) },
@@ -162,57 +210,161 @@ Deno.serve(async (req) => {
   }
 
   const started = Date.now();
-  const model = Deno.env.get("GEMINI_MODERATION_MODEL") ?? "gemini-2.5-flash";
-  const budget = Deno.env.get("GEMINI_MODERATION_THINKING_BUDGET");
+  const cfg = loadModelConfig();
+  // GEMINI_MODERATION_MODEL (legacy) used to pin one model and silently turn the
+  // two-stage check off. It is now IGNORED, so an old secret cannot weaken
+  // moderation. Use GEMINI_MODERATION_MODEL_LITE / _STANDARD to choose models.
+  if (Deno.env.get("GEMINI_MODERATION_MODEL")) {
+    console.warn("GEMINI_MODERATION_MODEL is ignored; unset it or use GEMINI_MODERATION_MODEL_LITE/_STANDARD.");
+  }
+  const modCfg = {
+    ...cfg,
+    models: {
+      ...cfg.models,
+      lite: Deno.env.get("GEMINI_MODERATION_MODEL_LITE")?.trim() || cfg.models.lite,
+      standard: Deno.env.get("GEMINI_MODERATION_MODEL_STANDARD")?.trim() || cfg.models.standard,
+    },
+  };
+  modCfg.models.pro = cfg.proEnabled ? cfg.models.pro : modCfg.models.standard;
+  const budgetEnv = Deno.env.get("GEMINI_MODERATION_THINKING_BUDGET");
+  const tracker = new UsageTracker();
+  const moderationFallback = Deno.env.get("GEMINI_MODERATION_FALLBACK_MODEL") || undefined;
 
-  let verdict = null;
   let errorDetail: string | null = null;
+  let errorKind: string | null = null;
+  let verdict = null as Awaited<ReturnType<typeof runModeration>>["verdict"];
+  let usedTier: Tier = modCfg.routing ? "lite" : "standard";
+  let model = modCfg.models[usedTier];
+  let escalated = false;
+  let escalationReason: string | null = null;
+  const initialModel = model;
 
-  if (!imagesOk) {
-    errorDetail = "could not load attached images";
-  } else {
+  const userContent = {
+    role: "user",
+    parts: [
+      {
+        text: buildModerationUserText({
+          post_type: postType,
+          title,
+          body: text,
+          image_count: paths.length,
+          lesson_title: lessonTitle,
+          course_title: spaceRow?.name ?? null,
+        }),
+      },
+      ...parts,
+    ],
+  };
+
+  // Worst-case cost of one pass (prompt + output cap at the dearest model that
+  // pass could use). The reservation covers BOTH passes up front.
+  const promptTokens = estimatePromptTokens(MODERATION_SYSTEM_PROMPT, [userContent]);
+  const passBound = (tier: Tier) =>
+    worstCaseCallUsd({
+      models: [modCfg.models[tier], ...fallbackChain(tier, modCfg, moderationFallback)],
+      promptTokens,
+      maxOutputTokens: 512,
+    });
+  const bothPasses = modCfg.routing ? passBound("lite") + passBound("standard") : passBound("standard");
+
+  let guard: BudgetGuard | null = null;
+  let holdId: string | null = null;
+
+  /** One moderation pass; never throws. A failed pass has no verdict. */
+  const pass = async (tier: Tier, modelId: string): Promise<PassResult> => {
     try {
+      await guard!.ensure(tracker.costUsd + passBound(tier));
       const result = await generateJson({
         apiKey: Deno.env.get("GEMINI_API_KEY") ?? "",
-        model,
-        fallbackModel: Deno.env.get("GEMINI_MODERATION_FALLBACK_MODEL") || undefined,
+        model: modelId,
+        // Standard never falls back to Lite: no verdict => review queue.
+        fallbackModels: fallbackChain(tier, modCfg, moderationFallback),
         system: MODERATION_SYSTEM_PROMPT,
-        contents: [{
-          role: "user",
-          parts: [
-            {
-              text: buildModerationUserText({
-                post_type: postType,
-                title,
-                body: text,
-                image_count: paths.length,
-                lesson_title: lessonTitle,
-                course_title: spaceRow?.name ?? null,
-              }),
-            },
-            ...parts,
-          ],
-        }],
+        contents: [userContent],
         schema: verdictSchema,
         temperature: 0,
         maxOutputTokens: 512,
         timeoutMs: 20_000,
         deadlineMs: envInt("MODERATION_DEADLINE_MS", 40_000),
-        maxAttempts: 4,
-        thinkingBudget: budget === undefined || budget === "" ? undefined : parseInt(budget, 10),
+        maxAttempts: 3,
+        ...(budgetEnv !== undefined && budgetEnv !== "" && tier === "standard"
+          ? { thinkingBudget: parseInt(budgetEnv, 10) }
+          : thinkingBoth(modelId, tier === "lite" ? "off" : "low")),
       });
-      verdict = normaliseVerdict(result.data);
-      if (!verdict) errorDetail = "model returned an unusable verdict";
+      tracker.add(result.ledger);
+      const v = normaliseVerdict(result.data);
+      return {
+        verdict: v,
+        model: result.model,
+        errorDetail: v ? null : "model returned an unusable verdict",
+        errorKind: v ? null : "unusable",
+      };
     } catch (e) {
-      errorDetail = e instanceof GeminiError ? `${e.kind}: ${e.message}` : String(e);
+      tracker.addError(e);
+      if (e instanceof BudgetDenied) {
+        return { verdict: null, model: modelId, errorDetail: `ai budget (${e.scope})`, errorKind: "budget" };
+      }
+      return {
+        verdict: null,
+        model: modelId,
+        errorDetail: e instanceof GeminiError ? `${e.kind}: ${e.message}` : String(e),
+        errorKind: e instanceof GeminiError ? e.kind : "internal",
+      };
     }
+  };
+
+  await checkBudget(admin, user.id); // raises one-off spend alerts
+  if (!imagesOk) {
+    errorDetail = "could not load attached images";
+  } else {
+    const opened = await BudgetGuard.open(admin, user.id, "moderation", bothPasses);
+    if (!opened.ok) {
+      // Spending limit reached OR the spending database cannot be trusted:
+      // no AI call. The post waits in the review queue (never published, never lost).
+      errorDetail = `ai budget (${opened.scope})`;
+      errorKind = "budget";
+      if (opened.scope === "unavailable" || opened.scope === "config") {
+        console.error("moderation: spending control unavailable; post goes to review");
+      }
+    } else {
+      guard = opened.guard;
+      holdId = guard.holdId;
+      const r = await runModeration(modCfg, pass);
+      verdict = r.verdict;
+      usedTier = r.usedTier;
+      model = r.model;
+      escalated = r.escalated;
+      escalationReason = r.escalationReason;
+      errorDetail = r.errorDetail;
+      errorKind = r.errorKind;
+    }
+  }
+  if (tracker.calls === 0) await releaseHold(admin, holdId);
+  else {
+    await recordUsage(admin, {
+      userId: user.id,
+      feature: "moderation",
+      tier: usedTier,
+      complexity: "low",
+      model,
+      tracker,
+      success: !!verdict,
+      errorKind: verdict ? null : errorKind ?? "unusable",
+      escalated,
+      escalationReason,
+      latencyMs: Date.now() - started,
+      fellBack: model !== modCfg.models[usedTier],
+      requestedModel: initialModel,
+      holdId,
+      cfg: modCfg,
+    });
   }
 
   // ---------- route ----------
   // No usable verdict (Gemini down / rate-limited / bad output) => review queue,
   // never a silent drop and never a silent publish.
-  const decision = verdict ? decide(verdict) : "error_review";
-  const insertStatus = decision === "published" ? "published" : "pending_review";
+  const decision = finalDecision({ verdict });
+  const insertStatus = insertStatusFor(decision);
   const latency = Date.now() - started;
 
   const logBase = {

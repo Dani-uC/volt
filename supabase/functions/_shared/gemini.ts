@@ -23,9 +23,11 @@ export class GeminiError extends Error {
   status: number;
   /** True when trying again later could succeed (429 / 5xx / timeout). */
   retryable: boolean;
-  /** "quota" | "timeout" | "blocked" | "bad_response" | "http" | "config" */
+  /** "quota" | "timeout" | "blocked" | "bad_response" | "truncated" | "http" | "config" */
   kind: string;
   retryAfterMs?: number;
+  /** Billed responses seen before this error was thrown (see GenerateResult.ledger). */
+  ledger: UsageEntry[] = [];
 
   constructor(
     message: string,
@@ -48,6 +50,11 @@ export interface GenerateOptions {
   model: string;
   /** Tried instead of [model] after a 429 (e.g. a lighter model with its own quota). */
   fallbackModel?: string;
+  /**
+   * Ordered models to move to when the current one is rate limited, slow,
+   * overloaded (5xx) or does not exist (404). Each is tried at most once.
+   */
+  fallbackModels?: string[];
   system: string;
   contents: GeminiContent[];
   /** Gemini responseSchema (OpenAPI subset). Omit for free-form JSON. */
@@ -60,6 +67,8 @@ export interface GenerateOptions {
   deadlineMs?: number;
   maxAttempts?: number;
   /** Gemini 2.5 models only (tokens; 0 = off where allowed). Not sent to Gemini 3+. */
+  /** Per-model thinking settings; wins over thinkingBudget / thinkingLevel. */
+  thinkingFor?: (model: string) => { thinkingBudget?: number; thinkingLevel?: string };
   thinkingBudget?: number;
   /** Gemini 3+ models only ("minimal" | "low" | "medium" | "high"). Not sent to 2.5. */
   thinkingLevel?: string;
@@ -78,6 +87,31 @@ export interface GenerateResult {
   attempts: number;
   latencyMs: number;
   usage?: { promptTokens?: number; outputTokens?: number };
+  /**
+   * Every billed response of this call (also unusable ones that were retried),
+   * so cost accounting never misses a paid attempt.
+   */
+  ledger: UsageEntry[];
+}
+
+export interface UsageEntry {
+  model: string;
+  promptTokens: number;
+  outputTokens: number;
+  thinkingTokens: number;
+  cachedTokens: number;
+}
+
+function usageEntry(model: string, meta: any): UsageEntry | null {
+  if (!meta || typeof meta !== "object") return null;
+  const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+  return {
+    model,
+    promptTokens: n(meta.promptTokenCount),
+    outputTokens: n(meta.candidatesTokenCount),
+    thinkingTokens: n(meta.thoughtsTokenCount),
+    cachedTokens: n(meta.cachedContentTokenCount),
+  };
 }
 
 const BASE = "https://generativelanguage.googleapis.com/v1beta/models";
@@ -133,7 +167,18 @@ export function extractText(body: any): string {
     .join("");
 }
 
+/** Calls Gemini; every billed response is recorded on the result or the error. */
 export async function generateJson(opts: GenerateOptions): Promise<GenerateResult> {
+  const ledger: UsageEntry[] = [];
+  try {
+    return await run(opts, ledger);
+  } catch (e) {
+    if (e instanceof GeminiError) e.ledger = ledger;
+    throw e;
+  }
+}
+
+async function run(opts: GenerateOptions, ledger: UsageEntry[]): Promise<GenerateResult> {
   if (!opts.apiKey) {
     throw new GeminiError("GEMINI_API_KEY is not configured", 500, "config", false);
   }
@@ -145,7 +190,23 @@ export async function generateJson(opts: GenerateOptions): Promise<GenerateResul
   const maxAttempts = opts.maxAttempts ?? 4;
   const perAttempt = opts.timeoutMs ?? 25_000;
 
-  let model = opts.model;
+  const chain = [
+    opts.model,
+    ...(opts.fallbackModels ?? []),
+    ...(opts.fallbackModel ? [opts.fallbackModel] : []),
+  ].filter((m, i, a) => !!m && a.indexOf(m) === i);
+  let modelIdx = 0;
+  let model = chain[0];
+  /** Moves to the next untried model; false when there is none. */
+  const advance = (): boolean => {
+    if (modelIdx + 1 >= chain.length) return false;
+    modelIdx++;
+    model = chain[modelIdx];
+    return true;
+  };
+  // Unusable-but-billed answers (empty / invalid JSON) are retried at most
+  // once: every such answer is paid for.
+  let badRetries = 0;
   let last: GeminiError | null = null;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -164,11 +225,17 @@ export async function generateJson(opts: GenerateOptions): Promise<GenerateResul
     // Gemini 3+ takes a level (sending a budget to Gemini 3 is deprecated, and
     // sending both is an error). This also keeps a fallback model of a
     // different family working.
+    // [thinkingFor] (when given) decides per attempt model, so a fallback to a
+    // model that rejects the value (e.g. "minimal" on Gemini 3.8 Flash) still
+    // gets a valid setting.
+    const think = opts.thinkingFor
+      ? opts.thinkingFor(model)
+      : { thinkingBudget: opts.thinkingBudget, thinkingLevel: opts.thinkingLevel };
     const is25 = /^gemini-2\.5/.test(model);
-    if (is25 && opts.thinkingBudget !== undefined) {
-      generationConfig.thinkingConfig = { thinkingBudget: opts.thinkingBudget };
-    } else if (!is25 && opts.thinkingLevel !== undefined) {
-      generationConfig.thinkingConfig = { thinkingLevel: opts.thinkingLevel };
+    if (is25 && think.thinkingBudget !== undefined) {
+      generationConfig.thinkingConfig = { thinkingBudget: think.thinkingBudget };
+    } else if (!is25 && think.thinkingLevel !== undefined) {
+      generationConfig.thinkingConfig = { thinkingLevel: think.thinkingLevel };
     }
 
     const controller = new AbortController();
@@ -200,6 +267,8 @@ export async function generateJson(opts: GenerateOptions): Promise<GenerateResul
       } catch (_) { /* non-JSON error body */ }
 
       if (res.ok) {
+        const billed = usageEntry(attemptModel, payload?.usageMetadata);
+        if (billed) ledger.push(billed);
         const block = payload?.promptFeedback?.blockReason;
         if (block) {
           throw new GeminiError(
@@ -212,13 +281,24 @@ export async function generateJson(opts: GenerateOptions): Promise<GenerateResul
         const text = extractText(payload);
         if (!text) {
           const fr = payload?.candidates?.[0]?.finishReason ?? "unknown";
+          if (fr === "MAX_TOKENS") {
+            // The answer was cut off by the output limit: asking again with the
+            // same limit would just pay for another cut-off answer.
+            throw new GeminiError(
+              "Gemini hit the output token limit",
+              200,
+              "truncated",
+              false,
+            );
+          }
           // MAX_TOKENS / SAFETY / empty: not worth hammering, but one retry is cheap.
           last = new GeminiError(
             `Gemini returned no text (finishReason=${fr})`,
             200,
             fr === "SAFETY" ? "blocked" : "bad_response",
-            fr !== "SAFETY",
+            fr !== "SAFETY" && badRetries < 1,
           );
+          badRetries++;
           if (!last.retryable) throw last;
           await sleep(Math.min(600 * attempt, Math.max(0, deadline - Date.now() - 500)));
           continue;
@@ -227,7 +307,17 @@ export async function generateJson(opts: GenerateOptions): Promise<GenerateResul
         try {
           data = JSON.parse(stripFences(text));
         } catch (_) {
-          last = new GeminiError("Gemini returned invalid JSON", 200, "bad_response", true);
+          if (payload?.candidates?.[0]?.finishReason === "MAX_TOKENS") {
+            throw new GeminiError("Gemini hit the output token limit", 200, "truncated", false);
+          }
+          badRetries++;
+          last = new GeminiError(
+            "Gemini returned invalid JSON",
+            200,
+            "bad_response",
+            badRetries <= 1,
+          );
+          if (!last.retryable) throw last;
           await sleep(Math.min(600 * attempt, Math.max(0, deadline - Date.now() - 500)));
           continue;
         }
@@ -241,6 +331,7 @@ export async function generateJson(opts: GenerateOptions): Promise<GenerateResul
             promptTokens: payload?.usageMetadata?.promptTokenCount,
             outputTokens: payload?.usageMetadata?.candidatesTokenCount,
           },
+          ledger,
         };
       }
 
@@ -256,14 +347,18 @@ export async function generateJson(opts: GenerateOptions): Promise<GenerateResul
           !daily,
           retryAfter,
         );
-        if (daily && !opts.fallbackModel) throw last;
-        // A different model has its own quota bucket.
-        if (opts.fallbackModel && model !== opts.fallbackModel) {
-          model = opts.fallbackModel;
-          continue; // try the fallback immediately
-        }
+        // A different model has its own quota bucket: try it immediately.
+        if (advance()) continue;
+        if (daily) throw last;
+      } else if (res.status === 404 && advance()) {
+        // The configured model id no longer exists / is not enabled for this
+        // key: move to the next model instead of failing the user.
+        log(`gemini model not found: ${attemptModel}; switching to ${model}`);
+        continue;
       } else if (res.status >= 500) {
         last = new GeminiError(`Gemini server error: ${msg}`, res.status, "http", true, retryAfter);
+        // An overloaded model that fails twice: try the next one.
+        if (attempt >= 2) advance();
       } else {
         // 400 / 401 / 403 / 404: our request or key is wrong; retrying is useless.
         throw new GeminiError(`Gemini rejected the request: ${msg}`, res.status, "http", false);
@@ -275,11 +370,9 @@ export async function generateJson(opts: GenerateOptions): Promise<GenerateResul
         last = e;
       } else if ((e as Error)?.name === "AbortError") {
         last = new GeminiError("Gemini request timed out", 408, "timeout", true);
-        // A slow model: the lighter fallback model usually answers faster,
-        // so use it for the next attempt instead of waiting on the same one.
-        if (opts.fallbackModel && model !== opts.fallbackModel) {
-          model = opts.fallbackModel;
-        }
+        // A slow model: use the next one for the next attempt instead of
+        // waiting on the same one again.
+        advance();
       } else {
         last = new GeminiError(`Network error: ${(e as Error)?.message}`, 0, "http", true);
       }

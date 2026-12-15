@@ -71,6 +71,17 @@ class PrivacyPolicyScreen extends StatelessWidget {
               else
                 _Rich(b.text),
           ],
+          const SizedBox(height: 28),
+          Center(
+            child: TextButton.icon(
+              onPressed: () => openExternal(kDeleteAccountUrl),
+              icon: const Icon(Icons.delete_outline_rounded),
+              label: const Text('Request account deletion'),
+              style: TextButton.styleFrom(
+                foregroundColor: AppColors.accent,
+              ),
+            ),
+          ),
         ],
       ),
     );

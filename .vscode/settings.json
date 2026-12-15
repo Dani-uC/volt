@@ -1,3 +1,4 @@
 {
-    "cmake.sourceDirectory": "/home/sig/Development/flutter/volt/linux"
+    "cmake.sourceDirectory": "/home/sig/Development/flutter/volt/linux",
+    "typescript.validate.enable": false
 }

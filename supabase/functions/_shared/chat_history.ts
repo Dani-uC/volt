@@ -57,13 +57,17 @@ export async function ownedCircuitId(
  * bracketed note tells the model that an earlier turn proposed an edit or had
  * a picture, without repeating the payload.
  */
-export async function loadHistory(admin: Admin, sessionId: string): Promise<GeminiContent[]> {
+export async function loadHistory(
+  admin: Admin,
+  sessionId: string,
+  limit: number = HISTORY_LIMIT,
+): Promise<GeminiContent[]> {
   const { data, error } = await admin
     .from("voltsim_chat_messages")
     .select("role, content, tool_actions")
     .eq("session_id", sessionId)
     .order("created_at", { ascending: false })
-    .limit(HISTORY_LIMIT);
+    .limit(Math.max(2, Math.min(limit, HISTORY_LIMIT)));
   if (error || !Array.isArray(data)) {
     if (error) console.error("voltsim-assistant history read failed:", error.message);
     return [];

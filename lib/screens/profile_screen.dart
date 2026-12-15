@@ -19,6 +19,7 @@ import '../community/instructor_application_screen.dart';
 import '../badges/badge_grid.dart';
 import '../badges/badge_progress.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show SignOutScope;
+import '../notifications/push_notification_service.dart';
 
 class _ProfileData {
   final Profile? profile;
@@ -911,6 +912,7 @@ Future<void> _signOut(BuildContext context) async {
     DevSession.active.value = false; // leave the offline dev session
     return;
   }
+  await PushNotificationService.instance.unregisterCurrentDevice();
   try {
     await supabase.auth.signOut();
   } catch (_) {

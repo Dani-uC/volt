@@ -98,6 +98,16 @@ class AppNotifications with WidgetsBindingObserver {
           ),
         ),
       );
+      final androidPlugin = _plugin.resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin>();
+      await androidPlugin?.createNotificationChannel(
+        const AndroidNotificationChannel(
+          'announcements',
+          'Messages from Volt',
+          description: 'Announcements and personal messages from Volt.',
+          importance: Importance.high,
+        ),
+      );
       _ready = true;
       if (!_observing) {
         _observing = true;
@@ -345,7 +355,7 @@ class AppNotifications with WidgetsBindingObserver {
               callback: (payload) {
                 final a = Announcement.fromRow(payload.newRecord);
                 unread.value = unread.value + 1;
-                unawaited(_show(a));
+                // Push display is handled by Firebase Cloud Messaging.
               },
             )
             .subscribe();
@@ -361,7 +371,7 @@ class AppNotifications with WidgetsBindingObserver {
             callback: (payload) {
               final a = Announcement.fromRow(payload.newRecord);
               unread.value = unread.value + 1;
-              unawaited(_show(a));
+              // Push display is handled by Firebase Cloud Messaging.
             },
           )
           .subscribe();
@@ -377,19 +387,36 @@ class AppNotifications with WidgetsBindingObserver {
     if (pc != null) unawaited(_db.removeChannel(pc));
   }
 
-  Future<void> _show(Announcement a) async {
-    if (!_ready) return;
-    try {
-      await _plugin.show(
-        a.id.hashCode & 0x7fffffff,
-        a.title,
-        a.body,
-        _details(
-          'announcements',
-          'Messages from Volt',
-          lifetime: _foreground ? _foregroundLifetime : _trayLifetime,
-        ),
-      );
-    } catch (_) {}
+Future<void> _show(Announcement a) async {
+  await showPush(
+    id: a.id,
+    title: a.title,
+    body: a.body,
+    kind: a.kind,
+  );
+}
+
+Future<void> showPush({
+  required String id,
+  required String title,
+  required String body,
+  String kind = 'announcement',
+}) async {
+  if (!_ready || body.isEmpty) return;
+
+  try {
+    await _plugin.show(
+      id.hashCode & 0x7fffffff,
+      title,
+      body,
+      _details(
+        'announcements',
+        'Messages from Volt',
+        lifetime: _foreground ? _foregroundLifetime : _trayLifetime,
+      ),
+    );
+  } catch (e) {
+    debugPrint('Could not display notification: $e');
   }
+}
 }

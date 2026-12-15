@@ -19,10 +19,31 @@
 // touches the board.
 
 import { corsHeaders, errorJson, json } from "../_shared/cors.ts";
+import { budgetResponse } from "../_shared/ai_budget_http.ts";
 import { adminClient, authenticate } from "../_shared/auth.ts";
 import { consumeQuota, envInt } from "../_shared/quota.ts";
 import { GeminiError, generateJson } from "../_shared/gemini.ts";
 import type { GeminiContent } from "../_shared/gemini.ts";
+import {
+  estimatePromptTokens,
+  fallbackChain,
+  loadModelConfig,
+  thinkingFn,
+  worstCaseCallUsd,
+} from "../_shared/ai_models.ts";
+import type { Effort, ModelConfig } from "../_shared/ai_models.ts";
+import { classifyAssistant } from "../_shared/ai_router.ts";
+import type { Route } from "../_shared/ai_router.ts";
+import { REPAIR_MIN_MS, runAssistantFlow } from "../_shared/assistant_flow.ts";
+import {
+  checkBudget,
+  isDuplicateRequest,
+  recordUsage,
+  BudgetDenied,
+  BudgetGuard,
+  requestFingerprint,
+  UsageTracker,
+} from "../_shared/ai_usage.ts";
 import {
   checkElectrical,
   sanitiseCatalogue,
@@ -38,6 +59,7 @@ import {
 } from "../_shared/chat_history.ts";
 import {
   assistantSchema,
+  buildChatPrompt,
   buildContextText,
   buildSystemPrompt,
   normaliseReply,
@@ -46,12 +68,9 @@ import {
 
 const MAX_IMAGES = 3;
 const MAX_IMAGE_B64 = 3_500_000; // ~2.6 MB binary per image
-const MAX_REPAIRS = 2;
 // Do not start another (repair) call unless at least this much time is left.
-const REPAIR_MIN_MS = 25_000;
-// 2.5 Flash "thinks" for as long as it likes unless capped. A modest cap keeps
-// answers fast; raise it with GEMINI_ASSISTANT_THINKING_BUDGET if you need to.
-const DEFAULT_THINKING_BUDGET = 1024;
+// Hard ceiling for one answer. Routing asks for less on simple questions.
+const MAX_OUTPUT_CEILING = 65_536; // Gemini 3.x maximum (thinking included)
 
 function mimeFromB64(b64: string): string | null {
   // Decode just the first bytes to sniff the real type.
@@ -153,6 +172,42 @@ Deno.serve(async (req) => {
   }
   const prompt = turns[turns.length - 1].text;
 
+  // ---- duplicate request (double tap / automatic retry): never bill it twice ----
+  const fingerprint = await requestFingerprint({
+    userId: user.id,
+    sessionId,
+    intent,
+    prompt,
+    circuit: body?.circuit ?? null,
+    simState: body?.sim_state ?? null,
+    proposed,
+    images: imageParts.map((p) => p.inlineData.data as string),
+  });
+  if (await isDuplicateRequest(admin, user.id, fingerprint)) {
+    return errorJson(
+      409,
+      "duplicate_request",
+      "That message was just sent. Please wait for the answer.",
+      { retry_after: 10 },
+      { "Retry-After": "10" },
+    );
+  }
+
+  // ---- global / per-user spending limit ----
+  const budget = await checkBudget(admin, user.id);
+  if (!budget.ok) {
+    const retry = budget.scope === "month" ? 3600 : 1800;
+    return errorJson(
+      503,
+      "ai_budget",
+      budget.scope === "user"
+        ? "You've used a lot of AI today. It resets tomorrow."
+        : "The AI assistant is resting for now. Please try again later.",
+      { retry_after: retry },
+      { "Retry-After": String(retry) },
+    );
+  }
+
   // ---- quota ----
   const rules = [
     { kind: "assistant", bucket: "minute" as const, limit: envInt("ASSISTANT_PER_MIN", 8) },
@@ -178,11 +233,38 @@ Deno.serve(async (req) => {
     );
   }
 
-  // ---- build the conversation ----
-  // Stored history (text only, last 8 messages) + the new turn, which alone
-  // carries the live circuit, simulation state and any images.
-  const system = buildSystemPrompt(simulator, catalogue);
-  const history = sessionId ? await loadHistory(admin, sessionId) : [];
+  // ---- route: pick the cheapest model that can do the job well ----
+  const cfg: ModelConfig = loadModelConfig();
+  let route: Route = cfg.routing
+    ? classifyAssistant({
+      prompt,
+      intent,
+      imageCount: imageParts.length,
+      circuit: body?.circuit ?? null,
+      simState: body?.sim_state ?? null,
+      historyTurns: turns.length,
+    })
+    : {
+      // Routing switched off (AI_ROUTING_ENABLED=false): the original behaviour.
+      complexity: "medium",
+      tier: "standard",
+      wantsBuild: true,
+      promptMode: "full",
+      maxOutputTokens: 32_768,
+      thinking: "medium",
+      historyLimit: 8,
+      reasons: ["routing disabled"],
+    };
+
+  const systemFor = (r: Route) =>
+    r.promptMode === "full"
+      ? buildSystemPrompt(simulator, catalogue)
+      : buildChatPrompt(simulator, r.promptMode);
+  let system = systemFor(route);
+
+  // Stored history (text only, size depends on the route) + the new turn,
+  // which alone carries the live circuit, simulation state and any images.
+  const history = sessionId ? await loadHistory(admin, sessionId, route.historyLimit) : [];
   const contents: GeminiContent[] = [
     ...history,
     {
@@ -202,45 +284,90 @@ Deno.serve(async (req) => {
     },
   ];
 
-  const model = Deno.env.get("GEMINI_ASSISTANT_MODEL") ?? "gemini-2.5-flash";
-  const budgetEnv = Deno.env.get("GEMINI_ASSISTANT_THINKING_BUDGET");
-  const parsedBudget = budgetEnv ? parseInt(budgetEnv, 10) : NaN;
-  const thinkingBudget = Number.isFinite(parsedBudget)
-    ? parsedBudget
-    : /^gemini-2\.5-flash(?!-lite)/.test(model)
-    ? DEFAULT_THINKING_BUDGET
-    : undefined; // other models: only if you set it explicitly
-  // Gemini 3+ models use a level instead of a budget. Circuit design needs
-  // careful reasoning, so Flash defaults to "medium" (set
-  // GEMINI_ASSISTANT_THINKING_LEVEL to override); Flash-Lite keeps its own.
-  const levelEnv = Deno.env.get("GEMINI_ASSISTANT_THINKING_LEVEL") ?? "";
-  const thinkingLevel = ["minimal", "low", "medium", "high"].includes(levelEnv)
-    ? levelEnv
-    : /^gemini-3\.\d+-flash$/.test(model)
-    ? "medium"
-    : undefined;
+  // Thinking effort per request. Defaults follow the route; the secrets
+  // AI_THINKING_LITE / AI_THINKING_STANDARD / AI_THINKING_HARD (off|low|medium|
+  // high) can change them without a code change.
+  const effortFor = (r: Route): Effort => {
+    const ok = (v: string | undefined): v is Effort =>
+      v === "off" || v === "low" || v === "medium" || v === "high";
+    const pick = (name: string, dflt: Effort): Effort => {
+      const v = Deno.env.get(name)?.trim();
+      return ok(v) ? v : dflt;
+    };
+    if (r.tier === "lite") return pick("AI_THINKING_LITE", r.thinking);
+    if (r.thinking === "high") return pick("AI_THINKING_HARD", "high");
+    return pick("AI_THINKING_STANDARD", r.thinking);
+  };
 
   // ONE time budget for the whole request (first answer + any repairs). The
   // app gives up after ~115 s, so the server must finish before that.
   const startedAt = Date.now();
   const totalMs = envInt("ASSISTANT_DEADLINE_MS", 100_000);
   const remainingMs = () => totalMs - (Date.now() - startedAt);
-  const callGemini = (c: GeminiContent[]) =>
-    generateJson({
-      apiKey: Deno.env.get("GEMINI_API_KEY") ?? "",
-      model,
-      fallbackModel: Deno.env.get("GEMINI_ASSISTANT_FALLBACK_MODEL") || undefined,
-      system,
-      contents: c,
-      schema: assistantSchema,
-      temperature: 0.2,
-      maxOutputTokens: 16_384,
-      timeoutMs: envInt("ASSISTANT_ATTEMPT_TIMEOUT_MS", 40_000),
-      deadlineMs: Math.max(5_000, remainingMs()),
-      maxAttempts: 3,
-      thinkingBudget,
-      thinkingLevel,
+  const tracker = new UsageTracker();
+
+  // ---- spend reservation (fails CLOSED) ----
+  // Before every Gemini call the guard makes sure the request's hold covers
+  // (cost billed so far + the worst case of that call: prompt + full output
+  // cap, dearest model in the chain, one retry for unusable JSON). The hold
+  // grows atomically in SQL; if it cannot, the call is not made.
+  const fallbackExtra = Deno.env.get("GEMINI_ASSISTANT_FALLBACK_MODEL") || undefined;
+  const boundFor = (r: Route, maxOut: number) =>
+    worstCaseCallUsd({
+      models: [cfg.models[r.tier], ...fallbackChain(r.tier, cfg, fallbackExtra)],
+      promptTokens: estimatePromptTokens(system, contents),
+      maxOutputTokens: maxOut,
     });
+  const opened = await BudgetGuard.open(admin, user.id, "assistant", boundFor(route, route.maxOutputTokens));
+  if (!opened.ok) return budgetResponse(opened.scope);
+  const guard = opened.guard;
+  const holdId = guard.holdId;
+  const initialModel = cfg.models[route.tier];
+  let escalated = false;
+  let escalationReason: string | null = null;
+  let answeredBy = cfg.models[route.tier];
+  let success = false;
+  let errorKind: string | null = null;
+
+  const callGemini = async (c: GeminiContent[], r: Route) => {
+    const model = cfg.models[r.tier];
+    let maxOutputTokens = r.maxOutputTokens;
+    for (let pass = 0; ; pass++) {
+      // Reserve BEFORE paying: cost so far + worst case of this call.
+      await guard.ensure(tracker.costUsd + boundFor(r, maxOutputTokens));
+      try {
+        const result = await generateJson({
+          apiKey: Deno.env.get("GEMINI_API_KEY") ?? "",
+          model,
+          // Standard never falls back to Lite (see fallbackChain).
+          fallbackModels: fallbackChain(r.tier, cfg, fallbackExtra),
+          system,
+          contents: c,
+          schema: assistantSchema,
+          temperature: 0.2,
+          maxOutputTokens,
+          timeoutMs: envInt("ASSISTANT_ATTEMPT_TIMEOUT_MS", 40_000),
+          deadlineMs: Math.max(5_000, remainingMs()),
+          maxAttempts: 3,
+          thinkingFor: thinkingFn(effortFor(r)),
+        });
+        tracker.add(result.ledger);
+        answeredBy = result.model;
+        return result;
+      } catch (e) {
+        tracker.addError(e);
+        // Cut off by the output limit: ask once more with the maximum.
+        if (
+          e instanceof GeminiError && e.kind === "truncated" && pass === 0 &&
+          maxOutputTokens < MAX_OUTPUT_CEILING && remainingMs() > REPAIR_MIN_MS
+        ) {
+          maxOutputTokens = MAX_OUTPUT_CEILING;
+          continue;
+        }
+        throw e;
+      }
+    }
+  };
 
   // Saves the exchange and returns the extra response fields.
   // deno-lint-ignore no-explicit-any
@@ -262,96 +389,69 @@ Deno.serve(async (req) => {
   };
 
   try {
-    let result = await callGemini(contents);
-    let reply = normaliseReply(result.data);
-    let repairs = 0;
-    let validationErrors: string[] = [];
-    let validationWarnings: string[] = [];
-    // Design problems (the circuit loads but would not work). They drive
-    // repair rounds like format errors, but if they survive the repairs the
-    // circuit is still delivered, with the problems shown as warnings.
-    let designProblems: string[] = [];
-    let circuit: unknown = null;
-
-    // Repair loop: validate -> feed errors back -> retry.
-    for (;;) {
-      if (!reply) {
-        validationErrors = ["The reply did not follow the response schema."];
-      } else if (reply.action === "none") {
-        validationErrors = [];
-        designProblems = [];
-        break;
-      } else {
-        validationErrors = [];
-        designProblems = [];
-        try {
-          circuit = JSON.parse(reply.circuit_json);
-          const v = validateCircuit(circuit, catalogue, simulator);
-          validationErrors = v.errors;
-          validationWarnings = v.warnings;
-          if (v.errors.length === 0 && simulator === "analog") {
-            designProblems = checkElectrical(circuit, catalogue);
+    const outcome = await runAssistantFlow(
+      {
+        cfg,
+        generate: (c, r) => callGemini(c, r),
+        normalise: normaliseReply,
+        check: (circuitJson) => {
+          try {
+            const circuit = JSON.parse(circuitJson);
+            const v = validateCircuit(circuit, catalogue, simulator);
+            return {
+              circuit,
+              errors: v.errors,
+              warnings: v.warnings,
+              designProblems: v.errors.length === 0 && simulator === "analog"
+                ? checkElectrical(circuit, catalogue)
+                : [],
+            };
+          } catch (_) {
+            return { circuit: null, errors: ["circuit_json is not valid JSON."], warnings: [], designProblems: [] };
           }
-        } catch (_) {
-          validationErrors = ["circuit_json is not valid JSON."];
-        }
-        if (validationErrors.length === 0 && designProblems.length === 0) break;
-      }
-      if (repairs >= MAX_REPAIRS) break;
-      if (remainingMs() < REPAIR_MIN_MS) break; // not enough time to fix it
-      repairs++;
-      contents.push({
-        role: "model",
-        parts: [{ text: result.rawText.slice(0, 40_000) }],
-      });
-      contents.push({
-        role: "user",
-        parts: [{
-          text: (validationErrors.length > 0
-            ? "Your circuit_json was rejected by the VoltSim validator:\n" +
-              validationErrors.map((e) => `- ${e}`).join("\n")
-            : "Your circuit loads, but an electrical check found problems that would stop it working:\n" +
-              designProblems.map((e) => `- ${e}`).join("\n")) +
-            "\nReturn the corrected, COMPLETE circuit in the same response format. Fix only these problems.",
-        }],
-      });
-      try {
-        result = await callGemini(contents);
-        reply = normaliseReply(result.data);
-      } catch (e) {
-        // The repair call was slow / failed. Keep what we already have and
-        // answer gracefully below instead of failing the whole request.
-        if (e instanceof GeminiError && e.retryable) break;
-        throw e;
-      }
-    }
+        },
+        remainingMs,
+        isSoftError: (e) => e instanceof BudgetDenied || (e instanceof GeminiError && e.retryable),
+        onRoute: (r) => {
+          route = r;
+          system = systemFor(r);
+        },
+      },
+      route,
+      contents,
+    );
+    route = outcome.route;
+    escalated = outcome.escalated;
+    escalationReason = outcome.escalationReason;
 
-    if (!reply) {
+    if (outcome.status === "unreadable") {
+      errorKind = "unreadable";
       return errorJson(502, "ai_error", "The AI gave an unreadable answer. Please try again.");
     }
+    const { reply, repairs } = outcome;
 
-    if (reply.action !== "none" && validationErrors.length > 0) {
+    if (outcome.status === "invalid") {
       // Could not produce a valid circuit even after repairs: never send it on.
+      errorKind = "invalid_circuit";
       const failText = reply.reply +
-        "\n\nI couldn't produce a circuit that passes VoltSim's checks, so nothing was changed.";
+        "\n\nI couldn't produce a circuit that passes VoltSim's checks, so nothing was changed." +
+        (outcome.validationErrors.length
+          ? "\nRemaining problems:\n" + outcome.validationErrors.slice(0, 5).map((e) => `- ${e}`).join("\n")
+          : "");
       return json({
         ...(await save(failText, null)),
         reply: failText,
         action: "none",
         circuit: null,
-        warnings: reply.warnings,
+        warnings: outcome.warnings,
         assumptions: reply.assumptions,
-        validation_errors: validationErrors,
+        validation_errors: outcome.validationErrors,
         repairs,
-        model: result.model,
+        model: outcome.model,
       });
     }
-
-    const warnings = [
-      ...reply.warnings,
-      ...validationWarnings.filter((w) => !reply!.warnings.includes(w)),
-      ...designProblems.filter((w) => !reply!.warnings.includes(w)),
-    ];
+    success = true;
+    const { warnings, circuit } = outcome;
     const toolActions = reply.action === "none" ? null : {
       action: reply.action,
       description: reply.description,
@@ -369,9 +469,34 @@ Deno.serve(async (req) => {
       assumptions: reply.assumptions,
       validation_errors: [],
       repairs,
-      model: result.model,
+      model: outcome.model,
     });
   } catch (e) {
+    if (e instanceof BudgetDenied) {
+      errorKind = "budget";
+      return budgetResponse(e.scope);
+    }
+    errorKind = e instanceof GeminiError ? e.kind : "internal";
     return geminiErrorResponse(e);
+  } finally {
+    // One usage row per user request, including failed ones: a billed answer
+    // that was thrown away still cost money.
+    await recordUsage(admin, {
+      userId: user.id,
+      feature: "assistant",
+      tier: route.tier,
+      complexity: route.complexity,
+      model: answeredBy,
+      tracker,
+      success,
+      errorKind,
+      escalated,
+      escalationReason,
+      latencyMs: Date.now() - startedAt,
+      fellBack: answeredBy !== cfg.models[route.tier],
+      requestedModel: initialModel,
+      holdId,
+      cfg,
+    });
   }
 });

@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "193264509330",
+    "project_id": "volt-731c9",
+    "storage_bucket": "volt-731c9.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:193264509330:android:1ecc0cf0fb7c32433de14b",
+        "android_client_info": {
+          "package_name": "com.troonics.volt"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyB0pazDgalVry3vVOjjSJCyAYUHbkvaoGY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

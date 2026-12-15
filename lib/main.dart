@@ -1,14 +1,17 @@
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart'
     show kIsWeb, defaultTargetPlatform, TargetPlatform;
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:material_ui/material_ui.dart';
 import 'data/volt_repository.dart';
+import 'firebase_options.dart';
 import 'notifications/notification_service.dart';
 import 'screens/auth_gate.dart';
 import 'screens/onboarding_screen.dart';
 import 'screens/splash_screen.dart';
 import 'theme/app_theme.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'notifications/push_notification_service.dart';
 
 // Paste your values from Supabase (Connect button or Project Settings -> API).
 // The anon/publishable key is designed to be public in client apps.
@@ -23,8 +26,11 @@ const googleWebClientId =
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  // Initialize native Google Sign-In once on Android.
+  // Initialize Firebase on Android only. Linux desktop remains independent.
   if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+    await Firebase.initializeApp(
+      options: DefaultFirebaseOptions.currentPlatform,
+    );
     await GoogleSignIn.instance.initialize(serverClientId: googleWebClientId);
   }
 
@@ -37,6 +43,7 @@ void main() async {
   // Same for the offline dev session.
   await DevSession.restore();
   await AppNotifications.instance.init();
+  await PushNotificationService.instance.init();
   final onboardingSeen = await hasSeenOnboarding();
 
   runApp(VoltApp(onboardingSeen: onboardingSeen));
