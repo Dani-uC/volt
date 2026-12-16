@@ -5,6 +5,8 @@ import 'dart:typed_data';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../data/volt_repository.dart';
+import '../../l10n/app_localizations.dart';
+import '../../localization/locale_controller.dart';
 import 'ai_catalogue.dart';
 import 'ai_circuit_builder.dart';
 
@@ -147,7 +149,7 @@ class AiStoredMessage {
 /// A failure that is safe to show to the user.
 class AiAssistantException implements Exception {
   const AiAssistantException(
-    this.message, {
+    this._message, {
     this.retryAfterSeconds,
     this.code,
     this.offline = false,
@@ -155,7 +157,7 @@ class AiAssistantException implements Exception {
 
   /// The request never reached the server: no internet connection.
   const AiAssistantException.offline()
-    : message = kOfflineMessage,
+    : _message = kOfflineMessage,
       retryAfterSeconds = null,
       code = 'offline',
       offline = true;
@@ -164,7 +166,12 @@ class AiAssistantException implements Exception {
       "You're offline. VoltSim AI needs an internet connection: check your "
       'Wi-Fi or mobile data, then try again.';
 
-  final String message;
+  final String _message;
+
+  /// The offline message follows the app language (no BuildContext needed).
+  String get message => offline
+      ? lookupAppLocalizations(localeController.locale).aiOfflineError
+      : _message;
   final int? retryAfterSeconds;
 
   /// True when the device could not reach the internet at all.
@@ -244,11 +251,15 @@ class VoltSimAiService {
       );
     }
     if (supabase.auth.currentUser == null) {
-      throw const AiAssistantException('Sign in to use the AI assistant.');
+      throw AiAssistantException(
+        lookupAppLocalizations(localeController.locale).aiSignInRequired,
+      );
     }
 
     final body = <String, dynamic>{
       'simulator': digital ? 'digital' : 'analog',
+      // The server validates this against its own allow-list.
+      'language': localeController.languageCode,
       'intent': proposedCircuit != null
           ? 'sim_repair'
           : (imageToCircuit ? 'image_to_circuit' : 'auto'),

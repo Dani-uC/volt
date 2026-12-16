@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart'
 import 'package:flutter/gestures.dart' show TapGestureRecognizer;
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:material_ui/material_ui.dart';
+import '../l10n/app_localizations.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../data/volt_repository.dart';
 import '../legal/privacy_policy_screen.dart';
@@ -86,9 +87,9 @@ Future<void> _signInWithGoogle(BuildContext context) async {
       accessToken: accessToken,
     );
   } on GoogleSignInException catch (e) {
-    // Closing the account picker is not an authentication error.
-    if (e.code != GoogleSignInExceptionCode.canceled && context.mounted) {
-      _snack(context, e.description ?? 'Google sign-in failed.');
+    print('GOOGLE SIGN-IN ERROR: code=${e.code}, description=${e.description}');
+    if (context.mounted) {
+      _snack(context, 'Google sign-in: ${e.code} — ${e.description ?? "No details"}');
     }
   } catch (e) {
     if (context.mounted) {
@@ -208,14 +209,14 @@ class _LoginScreenState extends State<LoginScreen> {
             ),
           ),
           const SizedBox(height: 8),
-          const _Reveal(
+          _Reveal(
             index: 2,
-            child: Text('Sign in to continue your electronics learning journey.'),
+            child: Text(AppLocalizations.of(context).authSignInSubtitle),
           ),
           const SizedBox(height: 28),
           _Reveal(index: 3, child: _Field(
             controller: email,
-            label: 'Email',
+            label: AppLocalizations.of(context).authEmail,
             hint: 'you@example.com',
             icon: Icons.email_outlined,
             keyboardType: TextInputType.emailAddress,
@@ -225,7 +226,7 @@ class _LoginScreenState extends State<LoginScreen> {
           const SizedBox(height: 16),
           _Reveal(index: 4, child: _Field(
             controller: password,
-            label: 'Password',
+            label: AppLocalizations.of(context).authPassword,
             hint: 'Enter your password',
             icon: Icons.lock_outline_rounded,
             obscure: obscure,
@@ -244,7 +245,7 @@ class _LoginScreenState extends State<LoginScreen> {
             alignment: Alignment.centerRight,
             child: TextButton(
               onPressed: () => _forgotPassword(context, email.text.trim()),
-              child: const Text('Forgot password?'),
+              child: Text(AppLocalizations.of(context).authForgotPassword),
             ),
           ),
           const SizedBox(height: 8),
@@ -255,7 +256,7 @@ class _LoginScreenState extends State<LoginScreen> {
               height: 54,
               child: FilledButton(
                 onPressed: loading ? null : login,
-                child: loading ? _buttonSpinner : const Text('Log in'),
+                child: loading ? _buttonSpinner : Text(AppLocalizations.of(context).authLogIn),
               ),
             ),
           ),
@@ -267,7 +268,7 @@ class _LoginScreenState extends State<LoginScreen> {
             child: OutlinedButton.icon(
               onPressed: () => _signInWithGoogle(context),
               icon: const _GoogleLogo(),
-              label: const Text('Continue with Google'),
+              label: Text(AppLocalizations.of(context).authContinueWithGoogle),
               style: OutlinedButton.styleFrom(
                 minimumSize: const Size.fromHeight(52),
               ),
@@ -283,7 +284,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   context,
                   MaterialPageRoute(builder: (_) => const SignUpScreen()),
                 ),
-                child: Text('Sign up'),
+                child: Text(AppLocalizations.of(context).authSignUp),
               ),
             ],
           ),
@@ -392,7 +393,7 @@ class _SignUpScreenState extends State<SignUpScreen> {
             index: 3,
             child: _Field(
               controller: name,
-              label: 'Full name',
+              label: AppLocalizations.of(context).authFullName,
               hint: 'Your name',
               icon: Icons.person_outline_rounded,
               keyboardType: TextInputType.name,
@@ -405,7 +406,7 @@ class _SignUpScreenState extends State<SignUpScreen> {
             index: 4,
             child: _Field(
               controller: email,
-              label: 'Email',
+              label: AppLocalizations.of(context).authEmail,
               hint: 'you@example.com',
               icon: Icons.email_outlined,
               keyboardType: TextInputType.emailAddress,
@@ -421,7 +422,7 @@ class _SignUpScreenState extends State<SignUpScreen> {
             index: 5,
             child: _Field(
               controller: password,
-              label: 'Password',
+              label: AppLocalizations.of(context).authPassword,
               hint: 'At least 8 characters',
               icon: Icons.lock_outline_rounded,
               obscure: obscure,
@@ -445,7 +446,7 @@ class _SignUpScreenState extends State<SignUpScreen> {
             index: 7,
             child: _Field(
               controller: confirm,
-              label: 'Confirm password',
+              label: AppLocalizations.of(context).authConfirmPassword,
               hint: 'Repeat your password',
               icon: Icons.verified_user_outlined,
               obscure: obscureConfirm,
@@ -485,7 +486,7 @@ class _SignUpScreenState extends State<SignUpScreen> {
               height: 54,
               child: FilledButton(
                 onPressed: loading ? null : signUp,
-                child: loading ? _buttonSpinner : const Text('Create account'),
+                child: loading ? _buttonSpinner : Text(AppLocalizations.of(context).authCreateAccount),
               ),
             ),
           ),
@@ -503,7 +504,7 @@ class _SignUpScreenState extends State<SignUpScreen> {
                           'Please confirm you are 13+ and accept the Privacy Policy first.');
                     },
               icon: const _GoogleLogo(),
-              label: const Text('Sign up with Google'),
+              label: Text(AppLocalizations.of(context).authSignUpWithGoogle),
               style: OutlinedButton.styleFrom(
                 minimumSize: const Size.fromHeight(52),
               ),
@@ -513,10 +514,10 @@ class _SignUpScreenState extends State<SignUpScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              const Text('Already have an account?'),
+              Text(AppLocalizations.of(context).authAlreadyHaveAccount),
               TextButton(
                 onPressed: () => Navigator.pop(context),
-                child: const Text('Log in'),
+                child: Text(AppLocalizations.of(context).authLogIn),
               ),
             ],
           ),
@@ -867,7 +868,7 @@ Future<void> _forgotPassword(BuildContext context, String prefill) async {
   final email = await showDialog<String>(
     context: context,
     builder: (ctx) => AlertDialog(
-      title: const Text('Reset password'),
+      title: Text(AppLocalizations.of(ctx).authResetPassword),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -877,18 +878,18 @@ Future<void> _forgotPassword(BuildContext context, String prefill) async {
             controller: c,
             keyboardType: TextInputType.emailAddress,
             autofocus: true,
-            decoration: const InputDecoration(
-              labelText: 'Email',
-              prefixIcon: Icon(Icons.email_outlined),
+            decoration: InputDecoration(
+              labelText: AppLocalizations.of(ctx).authEmail,
+              prefixIcon: const Icon(Icons.email_outlined),
             ),
           ),
         ],
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+        TextButton(onPressed: () => Navigator.pop(ctx), child: Text(AppLocalizations.of(ctx).commonCancel)),
         FilledButton(
           onPressed: () => Navigator.pop(ctx, c.text.trim()),
-          child: const Text('Send link'),
+          child: Text(AppLocalizations.of(ctx).authSendLink),
         ),
       ],
     ),
@@ -946,7 +947,7 @@ class _OrDivider extends StatelessWidget {
       const Expanded(child: Divider()),
       Padding(
         padding: const EdgeInsets.symmetric(horizontal: 14),
-        child: Text('OR', style: Theme.of(context).textTheme.labelSmall),
+        child: Text(AppLocalizations.of(context).authOr, style: Theme.of(context).textTheme.labelSmall),
       ),
       const Expanded(child: Divider()),
     ],

@@ -230,3 +230,29 @@ export function buildContextText(
   }
   return parts.join("\n\n");
 }
+
+
+/** Languages the app can request. Anything else falls back to English. */
+export const ASSISTANT_LANGUAGES: Record<string, string> = {
+  en: "English",
+  fr: "French",
+  es: "Spanish",
+  pt: "Portuguese (Brazilian)",
+  ja: "Japanese",
+  de: "German",
+};
+
+export function normaliseLanguage(raw: unknown): string {
+  return typeof raw === "string" && Object.hasOwn(ASSISTANT_LANGUAGES, raw) ? raw : "en";
+}
+
+/**
+ * Appended to the system prompt. Only human-readable text is translated; the
+ * circuit JSON, part types, labels, pins, units and symbols stay exactly as the
+ * simulator expects them.
+ */
+export function languageDirective(lang: string): string {
+  if (lang === "en") return "";
+  const name = ASSISTANT_LANGUAGES[lang];
+  return `\n\nLANGUAGE\nWrite every human-readable text field (reply, description, warnings, assumptions) in ${name}, using the standard technical electronics terminology of that language. Keep SI units, symbols (Ω, µF, V, A), formulas, component labels (R1, C2...) and ALL circuit JSON keys, part type names, pin names and enum values exactly as specified: never translate them.`;
+}

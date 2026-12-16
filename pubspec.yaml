@@ -30,6 +30,9 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  intl: any   # version pinned by flutter_localizations
   google_nav_bar: ^5.0.6
 
   flutter_svg: ^2.0.10
@@ -76,6 +79,7 @@ dev_dependencies:
 # The following section is specific to Flutter packages.
   flutter_launcher_icons: ^0.14.4
 flutter:
+  generate: true   # generates AppLocalizations from lib/l10n/*.arb (see l10n.yaml)
 
   # The following line ensures that the Material Icons font is
   # included with your application, so that you can use the icons in

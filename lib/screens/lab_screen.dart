@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
+import '../l10n/app_localizations.dart';
 import 'package:volt/voltSim/circuit_cloud.dart';
 import 'package:volt/voltSim/circuit_serializer.dart';
 import 'package:volt/voltSim/local_circuits.dart';
@@ -80,19 +81,16 @@ class _LabScreenState extends State<LabScreen> {
     final sure = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text('Remove "${c.name}"?'),
-        content: const Text(
-          'This only removes it from this list. A file you saved stays where '
-          'you put it.',
-        ),
+        title: Text(AppLocalizations.of(ctx).labRemoveTitle(c.name)),
+        content: Text(AppLocalizations.of(ctx).labRemoveBody),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: Text('Cancel'),
+            child: Text(AppLocalizations.of(ctx).commonCancel),
           ),
           TextButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: Text('Remove'),
+            child: Text(AppLocalizations.of(ctx).labRemove),
           ),
         ],
       ),
@@ -128,7 +126,7 @@ class _LabScreenState extends State<LabScreen> {
       child: CustomScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
-          SliverAppBar(pinned: true, title: Text('Circuit lab')),
+          SliverAppBar(pinned: true, title: Text(AppLocalizations.of(context).labTitle)),
           SliverPadding(
             padding: const EdgeInsets.fromLTRB(20, 6, 20, 32),
             sliver: SliverList(
@@ -171,12 +169,12 @@ class _LabScreenState extends State<LabScreen> {
                     if (snapshot.hasError) {
                       return Row(
                         children: [
-                          const Expanded(
-                            child: Text("Couldn't load your circuits."),
+                          Expanded(
+                            child: Text(AppLocalizations.of(context).labLoadError),
                           ),
                           TextButton(
                             onPressed: _reload,
-                            child: Text('Retry'),
+                            child: Text(AppLocalizations.of(context).commonRetry),
                           ),
                         ],
                       );
@@ -242,8 +240,8 @@ class _SimulatorCard extends StatelessWidget {
           size: 26,
         ),
       ),
-      title: 'Circuit simulator',
-      subtitle: 'New circuit · build, test and explore',
+      title: AppLocalizations.of(context).labSimTitle,
+      subtitle: AppLocalizations.of(context).labSimSubtitle,
       subtitleColor: AppColors.accent,
       subtitleBold: true,
       mascot: VoltEmotion.engineering,
@@ -297,7 +295,7 @@ class _CircuitTile extends StatelessWidget {
       mascot: VoltEmotion.engineering,
       trailing: onDelete != null
           ? IconButton(
-              tooltip: 'Remove from list',
+              tooltip: AppLocalizations.of(context).labRemoveFromList,
               icon: const Icon(Icons.delete_outline, color: AppColors.textMuted),
               onPressed: onDelete,
             )

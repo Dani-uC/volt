@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import '../l10n/app_localizations.dart';
 import 'package:flutter/foundation.dart'
     show defaultTargetPlatform, kIsWeb, TargetPlatform;
 
@@ -70,9 +71,9 @@ class _NotificationSettingsScreenState
     if (on && !ok) {
       setState(() => _enabled = false);
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
+        SnackBar(
           content: Text(
-            'Notifications are blocked. Allow them for Volt in your phone settings.',
+            AppLocalizations.of(context).notifBlocked,
           ),
         ),
       );
@@ -87,10 +88,9 @@ class _NotificationSettingsScreenState
 
     if (on && !ok) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
+        SnackBar(
           content: Text(
-            'Push notifications were not enabled. Allow notifications '
-            'for Volt in your phone settings and try again.',
+            AppLocalizations.of(context).notifNotEnabled,
           ),
         ),
       );
@@ -118,19 +118,19 @@ class _NotificationSettingsScreenState
     final theme = Theme.of(context);
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Notifications')),
+      appBar: AppBar(title: Text(AppLocalizations.of(context).settingsNotifications)),
       body: !_loaded
           ? const Center(child: CircularProgressIndicator())
           : ListView(
               padding: const EdgeInsets.fromLTRB(22, 12, 22, 36),
               children: [
                 Text(
-                  'Stay connected with your learning journey.',
+                  AppLocalizations.of(context).notifIntro,
                   style: theme.textTheme.bodyMedium,
                 ),
 
                 const SizedBox(height: 30),
-                const _SectionHeading(title: 'YOUR LEARNING ROUTINE'),
+                _SectionHeading(title: AppLocalizations.of(context).notifRoutine),
 
                 ListTile(
                   contentPadding: EdgeInsets.zero,
@@ -138,12 +138,12 @@ class _NotificationSettingsScreenState
                     icon: Icons.notifications_active_outlined,
                     color: AppColors.accent,
                   ),
-                  title: const Text(
-                    'Daily reminder',
-                    style: TextStyle(fontWeight: FontWeight.w700),
+                  title: Text(
+                    AppLocalizations.of(context).notifDailyReminder,
+                    style: const TextStyle(fontWeight: FontWeight.w700),
                   ),
-                  subtitle: const Text(
-                    'A friendly nudge to keep learning and maintain your streak.',
+                  subtitle: Text(
+                    AppLocalizations.of(context).notifDailyReminderSub,
                   ),
                   trailing: Switch(
                     value: _enabled,
@@ -162,7 +162,7 @@ class _NotificationSettingsScreenState
                       color: AppColors.textMuted,
                       size: 20,
                     ),
-                    title: const Text('Reminder time'),
+                    title: Text(AppLocalizations.of(context).notifReminderTime),
                     trailing: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
@@ -188,7 +188,7 @@ class _NotificationSettingsScreenState
                   const SizedBox(height: 26),
                   const Divider(color: AppColors.border, height: 1),
                   const SizedBox(height: 24),
-                  const _SectionHeading(title: 'UPDATES FROM VOLT'),
+                  _SectionHeading(title: AppLocalizations.of(context).notifUpdates),
 
                   ListTile(
                     contentPadding: EdgeInsets.zero,
@@ -196,12 +196,12 @@ class _NotificationSettingsScreenState
                       icon: Icons.campaign_outlined,
                       color: AppColors.blue,
                     ),
-                    title: const Text(
-                      'Messages from Volt',
-                      style: TextStyle(fontWeight: FontWeight.w700),
+                    title: Text(
+                      AppLocalizations.of(context).notifMessages,
+                      style: const TextStyle(fontWeight: FontWeight.w700),
                     ),
-                    subtitle: const Text(
-                      'Announcements and personal updates, even when the app is closed.',
+                    subtitle: Text(
+                      AppLocalizations.of(context).notifMessagesSub,
                     ),
                     trailing: Switch(
                       value: _pushEnabled,
@@ -213,7 +213,7 @@ class _NotificationSettingsScreenState
                 const SizedBox(height: 26),
                 const Divider(color: AppColors.border, height: 1),
                 const SizedBox(height: 24),
-                const _SectionHeading(title: 'YOUR INBOX'),
+                _SectionHeading(title: AppLocalizations.of(context).notifInbox),
 
                 if (_error != null)
                   Padding(
@@ -239,18 +239,18 @@ class _NotificationSettingsScreenState
                           color: AppColors.textMuted.withValues(alpha: 0.7),
                         ),
                         const SizedBox(height: 12),
-                        const Text(
-                          'Nothing here yet',
-                          style: TextStyle(
+                        Text(
+                          AppLocalizations.of(context).notifEmptyTitle,
+                          style: const TextStyle(
                             color: AppColors.textPrimary,
                             fontWeight: FontWeight.w700,
                           ),
                         ),
                         const SizedBox(height: 5),
-                        const Text(
-                          'Updates and encouragement from Volt will appear here.',
+                        Text(
+                          AppLocalizations.of(context).notifEmptySub,
                           textAlign: TextAlign.center,
-                          style: TextStyle(
+                          style: const TextStyle(
                             color: AppColors.textMuted,
                             fontSize: 13,
                           ),

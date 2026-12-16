@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import '../l10n/app_localizations.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../data/volt_repository.dart';
@@ -70,15 +71,16 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
 
   @override
   Widget build(BuildContext context) {
-    const erased = [
-      'Your profile, XP, streak, level, badges and league',
-      'Lesson progress and assessment attempts',
-      'Saved circuits and AI assistant chats',
-      'Your community posts, comments, votes and uploaded files',
-      'Your sign-in, so you can no longer log in with this email',
+    final l10n = AppLocalizations.of(context);
+    final erased = [
+      l10n.deleteErased1,
+      l10n.deleteErased2,
+      l10n.deleteErased3,
+      l10n.deleteErased4,
+      l10n.deleteErased5,
     ];
     return Scaffold(
-      appBar: AppBar(title: const Text('Delete account')),
+      appBar: AppBar(title: Text(l10n.settingsDeleteAccount)),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
         children: [
@@ -89,23 +91,23 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
               borderRadius: BorderRadius.circular(16),
               border: Border.all(color: AppColors.danger.withAlpha(120)),
             ),
-            child: const Row(
+            child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Icon(Icons.warning_amber_rounded, color: AppColors.danger),
-                SizedBox(width: 12),
+                const Icon(Icons.warning_amber_rounded, color: AppColors.danger),
+                const SizedBox(width: 12),
                 Expanded(
                   child: Text(
-                    'This permanently deletes your account. It cannot be undone.',
-                    style: TextStyle(fontWeight: FontWeight.w700),
+                    l10n.deleteWarning,
+                    style: const TextStyle(fontWeight: FontWeight.w700),
                   ),
                 ),
               ],
             ),
           ),
           const SizedBox(height: 18),
-          const Text('What will be erased',
-              style: TextStyle(fontWeight: FontWeight.w800)),
+          Text(l10n.deleteWhatErased,
+              style: const TextStyle(fontWeight: FontWeight.w800)),
           const SizedBox(height: 8),
           for (final e in erased)
             Padding(
@@ -128,9 +130,9 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
             enabled: !_busy,
             textCapitalization: TextCapitalization.characters,
             onChanged: (_) => setState(() {}),
-            decoration: const InputDecoration(
-              labelText: 'Type DELETE to confirm',
-              prefixIcon: Icon(Icons.delete_outline_rounded),
+            decoration: InputDecoration(
+              labelText: l10n.deleteTypeConfirm,
+              prefixIcon: const Icon(Icons.delete_outline_rounded),
             ),
           ),
           if (_error != null) ...[
@@ -149,17 +151,17 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
                       height: 22,
                       child: CircularProgressIndicator(strokeWidth: 2.5),
                     )
-                  : const Text('Delete my account permanently'),
+                  : Text(l10n.deleteButton),
             ),
           ),
           const SizedBox(height: 8),
           TextButton(
             onPressed: _busy ? null : () => Navigator.of(context).maybePop(),
-            child: const Text('Cancel'),
+            child: Text(l10n.commonCancel),
           ),
           TextButton(
             onPressed: () => PrivacyPolicyScreen.open(context),
-            child: const Text('Read the Privacy Policy'),
+            child: Text(l10n.deleteReadPrivacy),
           ),
         ],
       ),

@@ -1,10 +1,13 @@
 import 'package:flutter/foundation.dart' show kDebugMode, debugPrint;
+import 'package:google_sign_in/google_sign_in.dart';
 import '../account/delete_account_screen.dart';
 import '../legal/privacy_policy_screen.dart';
 import '../notifications/notification_service.dart';
 import '../voltSim/sound_service.dart';
 import '../notifications/notification_settings_screen.dart';
 import 'package:material_ui/material_ui.dart';
+import '../l10n/app_localizations.dart';
+import '../widgets/language_selector.dart';
 import '../data/media_repository.dart';
 import '../data/volt_repository.dart';
 import '../theme/app_theme.dart';
@@ -736,18 +739,19 @@ class SettingsScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
     return Scaffold(
       appBar: AppBar(
-        title: Text('Settings'),
+        title: Text(l10n.settingsTitle),
       ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
         children: [
-          _SettingsGroupTitle('PREFERENCES'),
+          _SettingsGroupTitle(l10n.settingsPreferences),
           SizedBox(height: 10),
           _SettingsTile(
             icon: Icons.notifications_none_rounded,
-            label: 'Notifications',
+            label: l10n.settingsNotifications,
             onTap: () => Navigator.of(context).push(
               MaterialPageRoute<void>(
                 builder: (_) => const NotificationSettingsScreen(),
@@ -755,12 +759,13 @@ class SettingsScreen extends StatelessWidget {
             ),
           ),
           const _SoundTile(),
+          const LanguageSettingsTile(),
           const SizedBox(height: 22),
-          const _SettingsGroupTitle('COMMUNITY'),
+          _SettingsGroupTitle(l10n.settingsCommunity),
           const SizedBox(height: 10),
           _SettingsTile(
             icon: Icons.verified_outlined,
-            label: 'Apply to Become a Verified Instructor',
+            label: l10n.settingsInstructor,
             onTap: () => Navigator.of(context).push(
               MaterialPageRoute<void>(
                 builder: (_) => const InstructorApplicationScreen(),
@@ -768,16 +773,16 @@ class SettingsScreen extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 22),
-          const _SettingsGroupTitle('PRIVACY & ACCOUNT'),
+          _SettingsGroupTitle(l10n.settingsPrivacyAccount),
           const SizedBox(height: 10),
           _SettingsTile(
             icon: Icons.privacy_tip_outlined,
-            label: 'Privacy policy',
+            label: l10n.settingsPrivacyPolicy,
             onTap: () => PrivacyPolicyScreen.open(context),
           ),
           _SettingsTile(
             icon: Icons.delete_forever_outlined,
-            label: 'Delete account',
+            label: l10n.settingsDeleteAccount,
             onTap: () => Navigator.of(context).push(
               MaterialPageRoute<void>(
                 builder: (_) => const DeleteAccountScreen(),
@@ -787,7 +792,7 @@ class SettingsScreen extends StatelessWidget {
           const SizedBox(height: 12),
           _SettingsTile(
             icon: Icons.logout_rounded,
-            label: 'Log out',
+            label: l10n.settingsLogOut,
             onTap: () => _signOut(context),
           ),
         ],
@@ -833,18 +838,18 @@ class _SoundTile extends StatelessWidget {
               color: AppColors.textSecondary,
             ),
             const SizedBox(width: 14),
-            const Expanded(
+            Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Sound effects',
-                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                    AppLocalizations.of(context).settingsSoundTitle,
+                    style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
                   ),
-                  SizedBox(height: 2),
+                  const SizedBox(height: 2),
                   Text(
-                    'Lessons, answers and badges. VoltSim has its own switch.',
-                    style: TextStyle(
+                    AppLocalizations.of(context).settingsSoundSubtitle,
+                    style: const TextStyle(
                       fontSize: 11.5,
                       color: AppColors.textMuted,
                     ),
@@ -913,6 +918,11 @@ Future<void> _signOut(BuildContext context) async {
     return;
   }
   await PushNotificationService.instance.unregisterCurrentDevice();
+  try {
+    await GoogleSignIn.instance.signOut();
+  } catch (e) {
+    debugPrint('Google sign-out failed: $e');
+  }
   try {
     await supabase.auth.signOut();
   } catch (_) {

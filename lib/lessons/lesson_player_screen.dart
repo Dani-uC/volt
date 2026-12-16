@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import '../l10n/app_localizations.dart';
 
 import '../badges/badge_earned.dart';
 import '../community/course_space_screen.dart';
@@ -252,9 +253,9 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
           _phase == _Phase.answering) {
         ScaffoldMessenger.of(context)
           ..hideCurrentSnackBar()
-          ..showSnackBar(const SnackBar(
-            content: Text('Answer this one to move on.'),
-            duration: Duration(milliseconds: 1400),
+          ..showSnackBar(SnackBar(
+            content: Text(AppLocalizations.of(context).lessonAnswerToMove),
+            duration: const Duration(milliseconds: 1400),
           ));
       }
     } else {
@@ -275,19 +276,19 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
       barrierDismissible: false,
       builder: (ctx) => AlertDialog(
         backgroundColor: LessonColors.panel,
-        title: const Text('Out of hearts'),
-        content: const Text(
-          'You ran out of hearts. Start the lesson again?',
-          style: TextStyle(color: AppColors.textSecondary),
+        title: Text(AppLocalizations.of(ctx).lessonOutOfHeartsTitle),
+        content: Text(
+          AppLocalizations.of(ctx).lessonOutOfHeartsBody,
+          style: const TextStyle(color: AppColors.textSecondary),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Leave'),
+            child: Text(AppLocalizations.of(ctx).lessonLeave),
           ),
           FilledButton(
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Try again'),
+            child: Text(AppLocalizations.of(ctx).lessonTryAgain),
           ),
         ],
       ),
@@ -324,7 +325,7 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
       barrierDismissible: false,
       builder: (ctx) => AlertDialog(
         backgroundColor: LessonColors.panel,
-        title: const Text('Not passed yet'),
+        title: Text(AppLocalizations.of(ctx).lessonNotPassedTitle),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -339,10 +340,7 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
             ),
             const SizedBox(height: 6),
             Text(
-              'You scored $percent out of 100. '
-              'You need ${widget.lesson.passMark} to pass, and the next '
-              'module stays locked until you do. '
-              'Review the module and try again.',
+              AppLocalizations.of(ctx).lessonNotPassedBody(percent, widget.lesson.passMark),
               style: const TextStyle(color: AppColors.textSecondary),
             ),
           ],
@@ -350,11 +348,11 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Leave'),
+            child: Text(AppLocalizations.of(ctx).lessonLeave),
           ),
           FilledButton(
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Try again'),
+            child: Text(AppLocalizations.of(ctx).lessonTryAgain),
           ),
         ],
       ),
@@ -428,20 +426,18 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
   String _saveErrorText(Object e) {
     final s = e.toString();
     if (s.contains('previous lessons are not complete')) {
-      return 'Finish the earlier lessons in this course first, then replay '
-          'this one to earn its XP.';
+      return AppLocalizations.of(context).lessonSaveErrPrevious;
     }
     if (s.contains('assessment not passed')) {
-      return "Your pass couldn't be recorded. Check your connection and "
-          'take the assessment again.';
+      return AppLocalizations.of(context).lessonSaveErrAssessment;
     }
     if (s.contains('not published')) {
-      return 'This lesson is not published yet, so it earns no XP.';
+      return AppLocalizations.of(context).lessonSaveErrUnpublished;
     }
     if (s.contains('SocketException') || s.contains('ClientException')) {
-      return 'No connection. Replay the lesson when you are online to save it.';
+      return AppLocalizations.of(context).lessonSaveErrOffline;
     }
-    return "We couldn't save your progress. Replay the lesson to try again.";
+    return AppLocalizations.of(context).lessonSaveErrGeneric;
   }
 
   Future<void> _confirmQuit() async {
@@ -450,21 +446,21 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: LessonColors.panel,
-        title: const Text('Quit lesson?'),
-        content: const Text(
-          'Your progress in this lesson will be lost.',
-          style: TextStyle(color: AppColors.textSecondary),
+        title: Text(AppLocalizations.of(ctx).lessonQuitTitle),
+        content: Text(
+          AppLocalizations.of(ctx).lessonQuitBody,
+          style: const TextStyle(color: AppColors.textSecondary),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Keep going'),
+            child: Text(AppLocalizations.of(ctx).lessonKeepGoing),
           ),
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text(
-              'Quit',
-              style: TextStyle(color: LessonColors.wrong),
+            child: Text(
+              AppLocalizations.of(ctx).lessonQuit,
+              style: const TextStyle(color: LessonColors.wrong),
             ),
           ),
         ],
@@ -614,7 +610,7 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
             child: Row(
               children: [
                 IconButton(
-                  tooltip: 'Close lesson',
+                  tooltip: AppLocalizations.of(context).lessonCloseTooltip,
                   padding: const EdgeInsets.all(6),
                   constraints: const BoxConstraints(),
                   icon: const Icon(
@@ -664,7 +660,7 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
                           ),
                           const SizedBox(width: 6),
                           Text(
-                            showHint ? 'Ask' : 'Ask in Community',
+                            showHint ? AppLocalizations.of(context).lessonAsk : AppLocalizations.of(context).lessonAskInCommunity,
                             style: const TextStyle(
                               color: AppColors.textSecondary,
                               fontSize: 14,
@@ -691,18 +687,18 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
                           width: 1.5,
                         ),
                       ),
-                      child: const Row(
+                      child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Icon(
+                          const Icon(
                             Icons.lightbulb_outline_rounded,
                             size: 18,
                             color: AppColors.textSecondary,
                           ),
-                          SizedBox(width: 6),
+                          const SizedBox(width: 6),
                           Text(
-                            'Hint',
-                            style: TextStyle(
+                            AppLocalizations.of(context).lessonHint,
+                            style: const TextStyle(
                               color: AppColors.textSecondary,
                               fontSize: 14,
                               fontWeight: FontWeight.w700,
@@ -816,7 +812,7 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
           children.add(_formulaCard(s.formula!));
         }
         children.add(
-          _pad(RichLessonText(s.instruction ?? 'Select all correct answers.')),
+          _pad(RichLessonText(s.instruction ?? AppLocalizations.of(context).lessonSelectAllCorrect)),
         );
         children.add(
           _pad(
@@ -871,7 +867,7 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
         builder: (_) => VoltSimScreen(
           initialCircuit: _taskResult?.circuit ?? spec.start,
           lessonTitle: widget.lesson.title,
-          saveToLessonLabel: 'Submit circuit',
+          saveToLessonLabel: AppLocalizations.of(context).lessonSubmitCircuit,
           lockSettings: spec.lockSettings,
           onSaveToLesson: (json) => submitted = json,
         ),
@@ -956,8 +952,8 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Text(
-            'YOUR CIRCUIT MUST',
+          Text(
+            AppLocalizations.of(context).lessonCircuitMust,
             style: TextStyle(
               fontSize: 12,
               letterSpacing: 1,
@@ -1004,8 +1000,8 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
               ),
               label: Text(
                 r == null
-                    ? 'BUILD IN VOLTSIM'
-                    : 'EDIT CIRCUIT (${r.partCount} parts submitted)',
+                    ? AppLocalizations.of(context).lessonBuildInVoltSim
+                    : AppLocalizations.of(context).lessonEditCircuit(r.partCount),
               ),
               style: OutlinedButton.styleFrom(
                 minimumSize: const Size.fromHeight(48),
@@ -1047,8 +1043,8 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Text(
-            'FORMULA',
+          Text(
+            AppLocalizations.of(context).lessonFormula,
             textAlign: TextAlign.right,
             style: TextStyle(
               fontSize: 13,
@@ -1159,7 +1155,7 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      s.title.isEmpty ? 'Your toolkit so far' : s.title,
+                      s.title.isEmpty ? AppLocalizations.of(context).lessonToolkitSoFar : s.title,
                       style: const TextStyle(
                         fontSize: 30,
                         fontWeight: FontWeight.w800,
@@ -1288,8 +1284,8 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text(
-                          'UP NEXT',
+                        Text(
+                          AppLocalizations.of(context).lessonUpNext,
                           style: TextStyle(
                             fontSize: 11.5,
                             fontWeight: FontWeight.w800,
@@ -1339,7 +1335,7 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
     if (_reviewing) {
       return Padding(
         padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
-        child: LessonButton(label: 'CONTINUE', onPressed: _continue),
+        child: LessonButton(label: AppLocalizations.of(context).lessonContinue, onPressed: _continue),
       );
     }
 
@@ -1348,7 +1344,7 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
     if (!s.type.isQuestion) {
       return Padding(
         padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
-        child: LessonButton(label: 'CONTINUE', onPressed: _continue),
+        child: LessonButton(label: AppLocalizations.of(context).lessonContinue, onPressed: _continue),
       );
     }
 
@@ -1399,7 +1395,7 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
             Row(
               children: [
                 IconButton(
-                  tooltip: 'Reset answer',
+                  tooltip: AppLocalizations.of(context).lessonResetAnswer,
                   icon: const Icon(
                     Icons.refresh_rounded,
                     color: AppColors.textSecondary,
@@ -1407,7 +1403,7 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
                   onPressed: () => setState(() => _placed = null),
                 ),
                 IconButton(
-                  tooltip: 'Delete last',
+                  tooltip: AppLocalizations.of(context).lessonDeleteLast,
                   icon: const Icon(
                     Icons.backspace_outlined,
                     color: AppColors.textSecondary,
@@ -1417,7 +1413,7 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
                 const SizedBox(width: 6),
                 Expanded(
                   child: LessonButton(
-                    label: 'CHECK',
+                    label: AppLocalizations.of(context).lessonCheck,
                     onPressed: _canCheck ? _check : null,
                   ),
                 ),
@@ -1431,7 +1427,7 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
       child: LessonButton(
-        label: 'CHECK',
+        label: AppLocalizations.of(context).lessonCheck,
         onPressed: _canCheck ? _check : null,
       ),
     );
@@ -1440,7 +1436,13 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
   Widget _feedbackSheet() {
     final s = _step;
     final ok = _phase == _Phase.correct;
-    const praise = ['Great work!', 'Nice one!', 'Correct!', 'Spot on!'];
+    final l10n = AppLocalizations.of(context);
+    final praise = [
+      l10n.lessonPraise1,
+      l10n.lessonPraise2,
+      l10n.lessonPraise3,
+      l10n.lessonPraise4,
+    ];
     final hasWhy = s.explanation.trim().isNotEmpty;
 
     String correctAnswerText() {
@@ -1520,13 +1522,13 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
               ),
             )
           else ...[
-            const Row(
+            Row(
               children: [
-                Icon(Icons.cancel_rounded, color: LessonColors.wrong, size: 28),
-                SizedBox(width: 10),
+                const Icon(Icons.cancel_rounded, color: LessonColors.wrong, size: 28),
+                const SizedBox(width: 10),
                 Text(
-                  'Not quite',
-                  style: TextStyle(
+                  l10n.lessonNotQuite,
+                  style: const TextStyle(
                     color: LessonColors.wrong,
                     fontSize: 23,
                     fontWeight: FontWeight.w800,
@@ -1538,8 +1540,8 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
             Text.rich(
               TextSpan(
                 text: s.type == StepType.circuitTask
-                    ? 'Not met: '
-                    : 'Correct answer: ',
+                    ? l10n.lessonNotMet
+                    : l10n.lessonCorrectAnswer,
                 children: [
                   TextSpan(
                     text: correctAnswerText(),
@@ -1576,13 +1578,13 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
                             color: LessonColors.card,
                             borderRadius: BorderRadius.circular(14),
                           ),
-                          child: const Text.rich(
+                          child: Text.rich(
                             TextSpan(
-                              text: 'Not sure why? ',
+                              text: l10n.lessonNotSureWhy,
                               children: [
                                 TextSpan(
-                                  text: 'Check why…',
-                                  style: TextStyle(
+                                  text: l10n.lessonCheckWhy,
+                                  style: const TextStyle(
                                     color: LessonColors.ai,
                                     fontWeight: FontWeight.w700,
                                   ),
@@ -1602,7 +1604,7 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
           ),
           const SizedBox(height: 14),
           LessonButton(
-            label: 'CONTINUE',
+            label: AppLocalizations.of(context).lessonContinue,
             color: ok ? AppColors.accent : LessonColors.wrong,
             textColor: ok
                 ? const Color(0xFF04201A)

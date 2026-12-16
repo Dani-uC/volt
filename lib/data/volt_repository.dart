@@ -5,7 +5,9 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../community/community_constants.dart' show kOwnerEmail;
 import '../lessons/demo_lesson.dart';
 import '../leaderboard/leagues.dart';
+import '../lessons/lesson_localizer.dart';
 import '../lessons/lesson_models.dart';
+import '../localization/locale_controller.dart';
 
 /// Shortcut to the Supabase client (initialised in main.dart).
 SupabaseClient get supabase => Supabase.instance.client;
@@ -124,6 +126,21 @@ class LessonRow {
     this.assessment = false,
     this.passMark = 70,
   });
+
+  LessonRow withTitles({String? title, String? courseTitle, String? moduleTitle}) =>
+      LessonRow(
+        id: id,
+        position: position,
+        title: title ?? this.title,
+        minutes: minutes,
+        courseId: courseId,
+        moduleId: moduleId,
+        courseTitle: courseTitle ?? this.courseTitle,
+        moduleTitle: moduleTitle ?? this.moduleTitle,
+        courseIsDefault: courseIsDefault,
+        assessment: assessment,
+        passMark: passMark,
+      );
 
   factory LessonRow.fromMap(Map<String, dynamic> m) {
     final course = m['courses'] is Map ? m['courses'] as Map : const {};
@@ -626,7 +643,89 @@ class VoltRepository {
         .select('*, courses(title, is_default), modules(title)')
         .eq('published', true)
         .order('position');
-    return rows.map(LessonRow.fromMap).toList();
+    return _localizeRows(rows.map(LessonRow.fromMap).toList());
+  }
+
+  // ---- localization ------------------------------------------------------
+  // Translations are optional overlays: anything missing, unpublished or
+  // failing to load falls back to the English canonical content.
+
+  static String get _lang => localeController.languageCode;
+
+  static Future<List<LessonRow>> _localizeRows(List<LessonRow> rows) async {
+    final lang = _lang;
+    if (lang == kFallbackLocale.languageCode || rows.isEmpty) return rows;
+    try {
+      final lessonIds = [for (final r in rows) r.id];
+      final courseIds = {
+        for (final r in rows)
+          if (r.courseId != null) r.courseId!,
+      }.toList();
+      final moduleIds = {
+        for (final r in rows)
+          if (r.moduleId != null) r.moduleId!,
+      }.toList();
+      final results = await Future.wait([
+        supabase
+            .from('lesson_translations')
+            .select('lesson_id, title')
+            .eq('locale', lang)
+            .eq('status', 'published')
+            .inFilter('lesson_id', lessonIds),
+        supabase
+            .from('course_translations')
+            .select('course_id, title')
+            .eq('locale', lang)
+            .eq('status', 'published')
+            .inFilter('course_id', courseIds),
+        supabase
+            .from('module_translations')
+            .select('module_id, title')
+            .eq('locale', lang)
+            .eq('status', 'published')
+            .inFilter('module_id', moduleIds),
+      ]);
+      Map<Object, String> titles(List<dynamic> list, String key) => {
+        for (final m in list) m[key] as Object: (m['title'] as String?) ?? '',
+      };
+      final lessonT = titles(results[0], 'lesson_id');
+      final courseT = titles(results[1], 'course_id');
+      final moduleT = titles(results[2], 'module_id');
+      String? pick(Map<Object, String> m, Object? id) {
+        final t = id == null ? null : m[id];
+        return (t == null || t.trim().isEmpty) ? null : t;
+      }
+
+      return [
+        for (final r in rows)
+          r.withTitles(
+            title: pick(lessonT, r.id),
+            courseTitle: pick(courseT, r.courseId),
+            moduleTitle: pick(moduleT, r.moduleId),
+          ),
+      ];
+    } catch (e) {
+      debugPrint('Volt: translations unavailable, using English ($e)');
+      return rows;
+    }
+  }
+
+  /// Published translation row for a lesson in the current language, or null.
+  static Future<Map<String, dynamic>?> _fetchLessonTranslation(int id) async {
+    final lang = _lang;
+    if (lang == kFallbackLocale.languageCode) return null;
+    try {
+      return await supabase
+          .from('lesson_translations')
+          .select('title, content')
+          .eq('lesson_id', id)
+          .eq('locale', lang)
+          .eq('status', 'published')
+          .maybeSingle();
+    } catch (e) {
+      debugPrint('Volt: lesson translation unavailable ($e)');
+      return null;
+    }
   }
 
   /// Full lesson (with steps) for the player.
@@ -642,7 +741,29 @@ class VoltRepository {
         .select()
         .eq('id', id)
         .maybeSingle();
-    return row == null ? null : _lessonFromRow(row);
+    if (row == null) return null;
+    final tr = await _fetchLessonTranslation(id);
+    return tr == null ? _lessonFromRow(row) : _localizedLesson(row, tr);
+  }
+
+  /// Canonical lesson with the translated text laid over it. Circuits,
+  /// answers, scoring and step structure always come from the English row.
+  static Lesson _localizedLesson(
+    Map<String, dynamic> row,
+    Map<String, dynamic> tr,
+  ) {
+    final raw = row['content'];
+    final canonical =
+        raw is Map ? Map<String, dynamic>.from(raw) : <String, dynamic>{};
+    final overlay = tr['content'] is Map
+        ? Map<String, dynamic>.from(tr['content'] as Map)
+        : <String, dynamic>{};
+    final merged = Map<String, dynamic>.from(row)
+      ..['content'] = mergeLessonOverlay(canonical, overlay);
+    final lesson = _lessonFromRow(merged);
+    final t = (tr['title'] as String?)?.trim();
+    if (t != null && t.isNotEmpty) lesson.title = t;
+    return lesson;
   }
 
   static Lesson _lessonFromRow(Map<String, dynamic> r) {

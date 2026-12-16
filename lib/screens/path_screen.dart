@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
+import '../l10n/app_localizations.dart';
 import '../data/volt_repository.dart';
+import '../localization/locale_controller.dart';
 import '../theme/app_theme.dart';
 import '../widget/async_states.dart';
 import '../widget/volt_item_card.dart';
@@ -89,12 +91,14 @@ class _PathScreenState extends State<PathScreen> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     VoltRepository.progressRevision.addListener(_onProgress);
+    localeController.addListener(_onProgress); // reload translated titles
     WidgetsBinding.instance.addObserver(this);
   }
 
   @override
   void dispose() {
     VoltRepository.progressRevision.removeListener(_onProgress);
+    localeController.removeListener(_onProgress);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -212,7 +216,7 @@ class _PathScreenState extends State<PathScreen> with WidgetsBindingObserver {
       if (!mounted) return;
       if (lesson == null || lesson.steps.isEmpty) {
         messenger.showSnackBar(
-          SnackBar(content: Text('${tapped.title} is coming soon')),
+          SnackBar(content: Text(AppLocalizations.of(context).pathComingSoon(tapped.title))),
         );
         return;
       }
@@ -227,8 +231,9 @@ class _PathScreenState extends State<PathScreen> with WidgetsBindingObserver {
         if (mounted) _refresh();
       });
     } catch (_) {
+      if (!mounted) return;
       messenger.showSnackBar(
-        const SnackBar(content: Text("Couldn't open the lesson. Try again.")),
+        SnackBar(content: Text(AppLocalizations.of(context).pathOpenError)),
       );
     }
   }
@@ -316,7 +321,7 @@ class _PathScreenState extends State<PathScreen> with WidgetsBindingObserver {
             slivers: [
               SliverAppBar(
                 pinned: true,
-                title: const Text('Learn'),
+                title: Text(AppLocalizations.of(context).navLearn),
                 actions: [
                   Padding(
                     padding: const EdgeInsets.only(right: 16),

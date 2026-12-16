@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:material_ui/material_ui.dart';
+import '../l10n/app_localizations.dart';
 import '../data/volt_repository.dart';
 import '../theme/app_theme.dart';
 import '../community/community_widgets.dart' show UserAvatar;
@@ -189,7 +190,7 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
     return Column(
       children: [
         if (widget.showTitle)
-          AppBar(title: const Text('Leaderboard'), automaticallyImplyLeading: false),
+          AppBar(title: Text(AppLocalizations.of(context).leaderboardTitle), automaticallyImplyLeading: false),
         _controls(),
         Expanded(
           child: FutureBuilder<_Board>(
@@ -210,7 +211,7 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
               }
               final board = snapshot.data!;
               if (board.podium.isEmpty) {
-                return const Center(child: Text('Nobody in this league yet.'));
+                return Center(child: Text(AppLocalizations.of(context).leaderboardEmpty));
               }
               final firstRank = 4;
               final items = <Widget>[];
@@ -275,7 +276,7 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
                             bottom: 16,
                             child: FloatingActionButton.small(
                               heroTag: null,
-                              tooltip: 'Find me',
+                              tooltip: AppLocalizations.of(context).leaderboardFindMe,
                               onPressed: _jumpToMeSoon,
                               child: const Icon(Icons.my_location_rounded),
                             ),
@@ -346,8 +347,8 @@ class _ModeToggle extends StatelessWidget {
       ),
       child: Row(
         children: [
-          seg('Leagues', Icons.shield_rounded, false),
-          seg('Worldwide', Icons.public_rounded, true),
+          seg(AppLocalizations.of(context).leaderboardLeagues, Icons.shield_rounded, false),
+          seg(AppLocalizations.of(context).leaderboardWorldwide, Icons.public_rounded, true),
         ],
       ),
     );
@@ -369,7 +370,7 @@ class _YourPositionDivider extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 10),
             child: Text(
-              rank == null ? 'AROUND YOU' : 'YOU ARE #$rank',
+              rank == null ? AppLocalizations.of(context).leaderboardAroundYou : AppLocalizations.of(context).leaderboardYouAre(rank!),
               style: const TextStyle(
                 color: AppColors.accent,
                 fontSize: 11,
@@ -401,8 +402,8 @@ class _MyLeagueBar extends StatelessWidget {
         children: [
           Text(
             next == null
-                ? 'You are in the top league'
-                : '${next.minXp - xp} XP to ${next.name}',
+                ? AppLocalizations.of(context).leaderboardTopLeague
+                : AppLocalizations.of(context).leaderboardXpTo(next.minXp - xp, next.name),
             style: TextStyle(
                 color: l.color, fontWeight: FontWeight.w700, fontSize: 12.5),
           ),
@@ -506,7 +507,7 @@ class _PodiumSpot extends StatelessWidget {
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(
                 fontWeight: FontWeight.w700, fontSize: 12)),
-        Text('${ranker.xp} XP',
+        Text(AppLocalizations.of(context).leaderboardXp(ranker.xp),
             style: const TextStyle(
                 color: AppColors.textMuted, fontSize: 10)),
         const SizedBox(height: 6),
@@ -570,7 +571,7 @@ class _RankTile extends StatelessWidget {
           const SizedBox(width: 12),
           Expanded(
             child: Text(
-              highlighted ? 'You' : ranker.name,
+              highlighted ? AppLocalizations.of(context).leaderboardYou : ranker.name,
               style: TextStyle(
                 fontWeight:
                     highlighted ? FontWeight.w800 : FontWeight.w600,
@@ -578,7 +579,7 @@ class _RankTile extends StatelessWidget {
               ),
             ),
           ),
-          Text('${ranker.xp} XP',
+          Text(AppLocalizations.of(context).leaderboardXp(ranker.xp),
               style: const TextStyle(
                   fontSize: 12,
                   color: AppColors.accent,

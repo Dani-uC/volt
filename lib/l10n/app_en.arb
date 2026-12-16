@@ -1,7 +1,893 @@
 {
   "@@locale": "en",
-  "learningPath": "Learning path",
-  "newCircuit": "New circuit",
-  "settings": "Settings",
-  "language": "Language"
+  "appName": "Volt",
+  "@appName": {
+    "description": "appName"
+  },
+  "navLearn": "Learn",
+  "@navLearn": {
+    "description": "navLearn"
+  },
+  "navLab": "Lab",
+  "@navLab": {
+    "description": "navLab"
+  },
+  "navCommunity": "Community",
+  "@navCommunity": {
+    "description": "navCommunity"
+  },
+  "navProfile": "Profile",
+  "@navProfile": {
+    "description": "navProfile"
+  },
+  "commonCancel": "Cancel",
+  "@commonCancel": {
+    "description": "commonCancel"
+  },
+  "settingsTitle": "Settings",
+  "@settingsTitle": {
+    "description": "settingsTitle"
+  },
+  "settingsPreferences": "PREFERENCES",
+  "@settingsPreferences": {
+    "description": "settingsPreferences"
+  },
+  "settingsNotifications": "Notifications",
+  "@settingsNotifications": {
+    "description": "settingsNotifications"
+  },
+  "settingsLanguage": "Language",
+  "@settingsLanguage": {
+    "description": "settingsLanguage"
+  },
+  "settingsLanguageChoose": "Choose language",
+  "@settingsLanguageChoose": {
+    "description": "settingsLanguageChoose"
+  },
+  "settingsSoundTitle": "Sound effects",
+  "@settingsSoundTitle": {
+    "description": "settingsSoundTitle"
+  },
+  "settingsSoundSubtitle": "Lessons, answers and badges. VoltSim has its own switch.",
+  "@settingsSoundSubtitle": {
+    "description": "settingsSoundSubtitle"
+  },
+  "settingsCommunity": "COMMUNITY",
+  "@settingsCommunity": {
+    "description": "settingsCommunity"
+  },
+  "settingsInstructor": "Apply to Become a Verified Instructor",
+  "@settingsInstructor": {
+    "description": "settingsInstructor"
+  },
+  "settingsPrivacyAccount": "PRIVACY & ACCOUNT",
+  "@settingsPrivacyAccount": {
+    "description": "settingsPrivacyAccount"
+  },
+  "settingsPrivacyPolicy": "Privacy policy",
+  "@settingsPrivacyPolicy": {
+    "description": "settingsPrivacyPolicy"
+  },
+  "settingsDeleteAccount": "Delete account",
+  "@settingsDeleteAccount": {
+    "description": "settingsDeleteAccount"
+  },
+  "settingsLogOut": "Log out",
+  "@settingsLogOut": {
+    "description": "settingsLogOut"
+  },
+  "authSignInSubtitle": "Sign in to continue your electronics learning journey.",
+  "@authSignInSubtitle": {
+    "description": "authSignInSubtitle"
+  },
+  "authEmail": "Email",
+  "@authEmail": {
+    "description": "authEmail"
+  },
+  "authPassword": "Password",
+  "@authPassword": {
+    "description": "authPassword"
+  },
+  "authForgotPassword": "Forgot password?",
+  "@authForgotPassword": {
+    "description": "authForgotPassword"
+  },
+  "authLogIn": "Log in",
+  "@authLogIn": {
+    "description": "authLogIn"
+  },
+  "authContinueWithGoogle": "Continue with Google",
+  "@authContinueWithGoogle": {
+    "description": "authContinueWithGoogle"
+  },
+  "authSignUp": "Sign up",
+  "@authSignUp": {
+    "description": "authSignUp"
+  },
+  "authFullName": "Full name",
+  "@authFullName": {
+    "description": "authFullName"
+  },
+  "authConfirmPassword": "Confirm password",
+  "@authConfirmPassword": {
+    "description": "authConfirmPassword"
+  },
+  "authCreateAccount": "Create account",
+  "@authCreateAccount": {
+    "description": "authCreateAccount"
+  },
+  "authSignUpWithGoogle": "Sign up with Google",
+  "@authSignUpWithGoogle": {
+    "description": "authSignUpWithGoogle"
+  },
+  "authAlreadyHaveAccount": "Already have an account?",
+  "@authAlreadyHaveAccount": {
+    "description": "authAlreadyHaveAccount"
+  },
+  "authResetPassword": "Reset password",
+  "@authResetPassword": {
+    "description": "authResetPassword"
+  },
+  "authSendLink": "Send link",
+  "@authSendLink": {
+    "description": "authSendLink"
+  },
+  "authOr": "OR",
+  "@authOr": {
+    "description": "authOr"
+  },
+  "aiOfflineError": "No internet connection. Check your network and try again.",
+  "@aiOfflineError": {
+    "description": "aiOfflineError"
+  },
+  "aiSignInRequired": "Sign in to use the AI assistant.",
+  "@aiSignInRequired": {
+    "description": "aiSignInRequired"
+  },
+  "commonClose": "Close",
+  "@commonClose": {
+    "description": "commonClose"
+  },
+  "commonDone": "Done",
+  "@commonDone": {
+    "description": "commonDone"
+  },
+  "commonTryAgain": "Try again",
+  "@commonTryAgain": {
+    "description": "commonTryAgain"
+  },
+  "aiHeaderDigital": "Your VoltSim AI · Digital",
+  "@aiHeaderDigital": {
+    "description": "aiHeaderDigital"
+  },
+  "aiHeaderAnalog": "Your VoltSim AI · Analog",
+  "@aiHeaderAnalog": {
+    "description": "aiHeaderAnalog"
+  },
+  "aiPastChats": "Past chats",
+  "@aiPastChats": {
+    "description": "aiPastChats"
+  },
+  "aiNewChat": "New chat",
+  "@aiNewChat": {
+    "description": "aiNewChat"
+  },
+  "aiSuggestExplainDigital": "Explain what my circuit does",
+  "@aiSuggestExplainDigital": {
+    "description": "aiSuggestExplainDigital"
+  },
+  "aiSuggestCounter": "Build a 2-bit binary counter",
+  "@aiSuggestCounter": {
+    "description": "aiSuggestCounter"
+  },
+  "aiSuggestHalfAdder": "Build a half adder with two toggle switches and LEDs",
+  "@aiSuggestHalfAdder": {
+    "description": "aiSuggestHalfAdder"
+  },
+  "aiSuggestExplain": "Explain my circuit",
+  "@aiSuggestExplain": {
+    "description": "aiSuggestExplain"
+  },
+  "aiSuggestWhyNot": "Why isn’t my circuit working?",
+  "@aiSuggestWhyNot": {
+    "description": "aiSuggestWhyNot"
+  },
+  "aiSuggestLed9v": "Build an LED circuit powered from 9 V",
+  "@aiSuggestLed9v": {
+    "description": "aiSuggestLed9v"
+  },
+  "aiSuggestRcFilter": "Build a 1 kHz RC low-pass filter",
+  "@aiSuggestRcFilter": {
+    "description": "aiSuggestRcFilter"
+  },
+  "aiHi": "Hi, I’m Volt!",
+  "@aiHi": {
+    "description": "aiHi"
+  },
+  "aiAskIntro": "Ask about your circuit, or have me build one.",
+  "@aiAskIntro": {
+    "description": "aiAskIntro"
+  },
+  "aiCanSee": "I can see what’s on the canvas and the latest simulation results (press Run first for voltages and currents). Attach a photo of a schematic or hand-drawn diagram and I will build it in VoltSim, listing anything I had to guess.",
+  "@aiCanSee": {
+    "description": "aiCanSee"
+  },
+  "aiBuildFromImage": "Build from an image",
+  "@aiBuildFromImage": {
+    "description": "aiBuildFromImage"
+  },
+  "aiCopy": "Copy",
+  "@aiCopy": {
+    "description": "aiCopy"
+  },
+  "aiEdit": "Edit",
+  "@aiEdit": {
+    "description": "aiEdit"
+  },
+  "aiNoInternet": "No internet connection",
+  "@aiNoInternet": {
+    "description": "aiNoInternet"
+  },
+  "aiBuildError": "I couldn’t use that circuit, so nothing was changed: {error}",
+  "@aiBuildError": {
+    "description": "aiBuildError",
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "aiDiffAdd": "Add: {items}",
+  "@aiDiffAdd": {
+    "description": "aiDiffAdd",
+    "placeholders": {
+      "items": {
+        "type": "String"
+      }
+    }
+  },
+  "aiDiffRemove": "Remove: {items}",
+  "@aiDiffRemove": {
+    "description": "aiDiffRemove",
+    "placeholders": {
+      "items": {
+        "type": "String"
+      }
+    }
+  },
+  "aiDiffMore": "…and {count} more changes",
+  "@aiDiffMore": {
+    "description": "aiDiffMore",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "aiDiffWires": "Wires: {before} → {after}",
+  "@aiDiffWires": {
+    "description": "aiDiffWires",
+    "placeholders": {
+      "before": {
+        "type": "Object"
+      },
+      "after": {
+        "type": "Object"
+      }
+    }
+  },
+  "aiProposedCircuit": "Proposed circuit — {parts} parts, {wires} wires",
+  "@aiProposedCircuit": {
+    "description": "aiProposedCircuit",
+    "placeholders": {
+      "parts": {
+        "type": "int"
+      },
+      "wires": {
+        "type": "int"
+      }
+    }
+  },
+  "aiProposedChanges": "Proposed changes to your circuit",
+  "@aiProposedChanges": {
+    "description": "aiProposedChanges"
+  },
+  "aiReplacesCanvas": "This replaces what is on the canvas. You can undo it.",
+  "@aiReplacesCanvas": {
+    "description": "aiReplacesCanvas"
+  },
+  "aiTestRanFixed": "Test-ran in the simulator. Volt found a problem, fixed it, and it now runs cleanly.",
+  "@aiTestRanFixed": {
+    "description": "aiTestRanFixed"
+  },
+  "aiTestRanClean": "Test-ran in the simulator: it runs cleanly.",
+  "@aiTestRanClean": {
+    "description": "aiTestRanClean"
+  },
+  "aiSimFound": "The simulator test run found",
+  "@aiSimFound": {
+    "description": "aiSimFound"
+  },
+  "aiAssumptions": "Assumptions",
+  "@aiAssumptions": {
+    "description": "aiAssumptions"
+  },
+  "aiDoubleCheck": "Please double-check",
+  "@aiDoubleCheck": {
+    "description": "aiDoubleCheck"
+  },
+  "aiEngineProblem": "VoltSim reported a problem with this circuit: {message}. You can undo it.",
+  "@aiEngineProblem": {
+    "description": "aiEngineProblem",
+    "placeholders": {
+      "message": {
+        "type": "String"
+      }
+    }
+  },
+  "aiApply": "Apply to canvas",
+  "@aiApply": {
+    "description": "aiApply"
+  },
+  "aiDismiss": "Dismiss",
+  "@aiDismiss": {
+    "description": "aiDismiss"
+  },
+  "aiBuilding": "Building in VoltSim…",
+  "@aiBuilding": {
+    "description": "aiBuilding"
+  },
+  "aiApplied": "Applied",
+  "@aiApplied": {
+    "description": "aiApplied"
+  },
+  "aiUndo": "Undo",
+  "@aiUndo": {
+    "description": "aiUndo"
+  },
+  "aiUndone": "Undone",
+  "@aiUndone": {
+    "description": "aiUndone"
+  },
+  "aiDismissed": "Dismissed",
+  "@aiDismissed": {
+    "description": "aiDismissed"
+  },
+  "aiBuildItInVoltSim": "Build it in VoltSim",
+  "@aiBuildItInVoltSim": {
+    "description": "aiBuildItInVoltSim"
+  },
+  "aiAddImage": "Add a schematic image",
+  "@aiAddImage": {
+    "description": "aiAddImage"
+  },
+  "aiAskHint": "Ask Volt",
+  "@aiAskHint": {
+    "description": "aiAskHint"
+  },
+  "aiSpeak": "Speak",
+  "@aiSpeak": {
+    "description": "aiSpeak"
+  },
+  "aiStop": "Stop",
+  "@aiStop": {
+    "description": "aiStop"
+  },
+  "aiSend": "Send",
+  "@aiSend": {
+    "description": "aiSend"
+  },
+  "aiListening": "Listening…",
+  "@aiListening": {
+    "description": "aiListening"
+  },
+  "aiDeleteChatTitle": "Delete this chat?",
+  "@aiDeleteChatTitle": {
+    "description": "aiDeleteChatTitle"
+  },
+  "aiDeleteChatBody": "“{title}” and all its messages will be removed.",
+  "@aiDeleteChatBody": {
+    "description": "aiDeleteChatBody",
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "aiChooseGallery": "Choose from gallery",
+  "@aiChooseGallery": {
+    "description": "aiChooseGallery"
+  },
+  "aiTakePhoto": "Take a photo",
+  "@aiTakePhoto": {
+    "description": "aiTakePhoto"
+  },
+  "aiMicPermission": "Allow microphone access to talk to the assistant.",
+  "@aiMicPermission": {
+    "description": "aiMicPermission"
+  },
+  "aiCouldntHear": "Couldn’t hear that. Please try again.",
+  "@aiCouldntHear": {
+    "description": "aiCouldntHear"
+  },
+  "aiVoiceUnavailable": "Voice input isn’t available. Check microphone and speech recognition permissions.",
+  "@aiVoiceUnavailable": {
+    "description": "aiVoiceUnavailable"
+  },
+  "aiPictureError": "Couldn’t use that picture.",
+  "@aiPictureError": {
+    "description": "aiPictureError"
+  },
+  "aiCopied": "Copied",
+  "@aiCopied": {
+    "description": "aiCopied"
+  },
+  "aiStatusTesting": "Testing the circuit in the simulator…",
+  "@aiStatusTesting": {
+    "description": "aiStatusTesting"
+  },
+  "aiStatusFixing": "Found a problem. Volt is fixing it…",
+  "@aiStatusFixing": {
+    "description": "aiStatusFixing"
+  },
+  "aiStatusTestingFixed": "Testing the fixed circuit…",
+  "@aiStatusTestingFixed": {
+    "description": "aiStatusTestingFixed"
+  },
+  "aiThanksGood": "Thanks for the feedback!",
+  "@aiThanksGood": {
+    "description": "aiThanksGood"
+  },
+  "aiThanksBad": "Thanks, that helps Volt improve.",
+  "@aiThanksBad": {
+    "description": "aiThanksBad"
+  },
+  "aiGoodAnswer": "Good answer",
+  "@aiGoodAnswer": {
+    "description": "aiGoodAnswer"
+  },
+  "aiBadAnswer": "Bad answer",
+  "@aiBadAnswer": {
+    "description": "aiBadAnswer"
+  },
+  "aiLoadError": "Something went wrong while loading the circuit.",
+  "@aiLoadError": {
+    "description": "aiLoadError"
+  },
+  "aiThinking": "Volt is thinking…",
+  "@aiThinking": {
+    "description": "aiThinking"
+  },
+  "aiStopped": "Stopped.",
+  "@aiStopped": {
+    "description": "aiStopped"
+  },
+  "aiNoSavedChats": "No saved chats yet.",
+  "@aiNoSavedChats": {
+    "description": "aiNoSavedChats"
+  },
+  "aiDeleteChatTooltip": "Delete chat",
+  "@aiDeleteChatTooltip": {
+    "description": "aiDeleteChatTooltip"
+  },
+  "commonDelete": "Delete",
+  "@commonDelete": {
+    "description": "commonDelete"
+  },
+  "aiAgoNow": "just now",
+  "@aiAgoNow": {
+    "description": "aiAgoNow"
+  },
+  "aiAgoMin": "{n} min ago",
+  "@aiAgoMin": {
+    "description": "aiAgoMin",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "aiAgoHours": "{n} h ago",
+  "@aiAgoHours": {
+    "description": "aiAgoHours",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "aiAgoDays": "{n} d ago",
+  "@aiAgoDays": {
+    "description": "aiAgoDays",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "lessonAnswerToMove": "Answer this one to move on.",
+  "@lessonAnswerToMove": {
+    "description": "lessonAnswerToMove"
+  },
+  "lessonOutOfHeartsTitle": "Out of hearts",
+  "@lessonOutOfHeartsTitle": {
+    "description": "lessonOutOfHeartsTitle"
+  },
+  "lessonOutOfHeartsBody": "You ran out of hearts. Start the lesson again?",
+  "@lessonOutOfHeartsBody": {
+    "description": "lessonOutOfHeartsBody"
+  },
+  "lessonLeave": "Leave",
+  "@lessonLeave": {
+    "description": "lessonLeave"
+  },
+  "lessonTryAgain": "Try again",
+  "@lessonTryAgain": {
+    "description": "lessonTryAgain"
+  },
+  "lessonNotPassedTitle": "Not passed yet",
+  "@lessonNotPassedTitle": {
+    "description": "lessonNotPassedTitle"
+  },
+  "lessonNotPassedBody": "You scored {percent} out of 100. You need {passMark} to pass, and the next module stays locked until you do. Review the module and try again.",
+  "@lessonNotPassedBody": {
+    "description": "lessonNotPassedBody",
+    "placeholders": {
+      "percent": {
+        "type": "int"
+      },
+      "passMark": {
+        "type": "int"
+      }
+    }
+  },
+  "lessonQuitTitle": "Quit lesson?",
+  "@lessonQuitTitle": {
+    "description": "lessonQuitTitle"
+  },
+  "lessonQuitBody": "Your progress in this lesson will be lost.",
+  "@lessonQuitBody": {
+    "description": "lessonQuitBody"
+  },
+  "lessonKeepGoing": "Keep going",
+  "@lessonKeepGoing": {
+    "description": "lessonKeepGoing"
+  },
+  "lessonQuit": "Quit",
+  "@lessonQuit": {
+    "description": "lessonQuit"
+  },
+  "lessonCloseTooltip": "Close lesson",
+  "@lessonCloseTooltip": {
+    "description": "lessonCloseTooltip"
+  },
+  "lessonSaveErrPrevious": "Finish the earlier lessons in this course first, then replay this one to earn its XP.",
+  "@lessonSaveErrPrevious": {
+    "description": "lessonSaveErrPrevious"
+  },
+  "lessonSaveErrAssessment": "Your pass couldn’t be recorded. Check your connection and take the assessment again.",
+  "@lessonSaveErrAssessment": {
+    "description": "lessonSaveErrAssessment"
+  },
+  "lessonSaveErrUnpublished": "This lesson is not published yet, so it earns no XP.",
+  "@lessonSaveErrUnpublished": {
+    "description": "lessonSaveErrUnpublished"
+  },
+  "lessonSaveErrOffline": "No connection. Replay the lesson when you are online to save it.",
+  "@lessonSaveErrOffline": {
+    "description": "lessonSaveErrOffline"
+  },
+  "lessonSaveErrGeneric": "We couldn’t save your progress. Replay the lesson to try again.",
+  "@lessonSaveErrGeneric": {
+    "description": "lessonSaveErrGeneric"
+  },
+  "lessonAsk": "Ask",
+  "@lessonAsk": {
+    "description": "lessonAsk"
+  },
+  "lessonAskInCommunity": "Ask in Community",
+  "@lessonAskInCommunity": {
+    "description": "lessonAskInCommunity"
+  },
+  "lessonHint": "Hint",
+  "@lessonHint": {
+    "description": "lessonHint"
+  },
+  "lessonSelectAllCorrect": "Select all correct answers.",
+  "@lessonSelectAllCorrect": {
+    "description": "lessonSelectAllCorrect"
+  },
+  "lessonSubmitCircuit": "Submit circuit",
+  "@lessonSubmitCircuit": {
+    "description": "lessonSubmitCircuit"
+  },
+  "lessonCircuitMust": "YOUR CIRCUIT MUST",
+  "@lessonCircuitMust": {
+    "description": "lessonCircuitMust"
+  },
+  "lessonBuildInVoltSim": "BUILD IN VOLTSIM",
+  "@lessonBuildInVoltSim": {
+    "description": "lessonBuildInVoltSim"
+  },
+  "lessonEditCircuit": "EDIT CIRCUIT ({count} parts submitted)",
+  "@lessonEditCircuit": {
+    "description": "lessonEditCircuit",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "lessonFormula": "FORMULA",
+  "@lessonFormula": {
+    "description": "lessonFormula"
+  },
+  "lessonToolkitSoFar": "Your toolkit so far",
+  "@lessonToolkitSoFar": {
+    "description": "lessonToolkitSoFar"
+  },
+  "lessonUpNext": "UP NEXT",
+  "@lessonUpNext": {
+    "description": "lessonUpNext"
+  },
+  "lessonContinue": "CONTINUE",
+  "@lessonContinue": {
+    "description": "lessonContinue"
+  },
+  "lessonCheck": "CHECK",
+  "@lessonCheck": {
+    "description": "lessonCheck"
+  },
+  "lessonResetAnswer": "Reset answer",
+  "@lessonResetAnswer": {
+    "description": "lessonResetAnswer"
+  },
+  "lessonDeleteLast": "Delete last",
+  "@lessonDeleteLast": {
+    "description": "lessonDeleteLast"
+  },
+  "lessonPraise1": "Great work!",
+  "@lessonPraise1": {
+    "description": "lessonPraise1"
+  },
+  "lessonPraise2": "Nice one!",
+  "@lessonPraise2": {
+    "description": "lessonPraise2"
+  },
+  "lessonPraise3": "Correct!",
+  "@lessonPraise3": {
+    "description": "lessonPraise3"
+  },
+  "lessonPraise4": "Spot on!",
+  "@lessonPraise4": {
+    "description": "lessonPraise4"
+  },
+  "lessonNotQuite": "Not quite",
+  "@lessonNotQuite": {
+    "description": "lessonNotQuite"
+  },
+  "lessonNotMet": "Not met: ",
+  "@lessonNotMet": {
+    "description": "lessonNotMet"
+  },
+  "lessonCorrectAnswer": "Correct answer: ",
+  "@lessonCorrectAnswer": {
+    "description": "lessonCorrectAnswer"
+  },
+  "lessonNotSureWhy": "Not sure why? ",
+  "@lessonNotSureWhy": {
+    "description": "lessonNotSureWhy"
+  },
+  "lessonCheckWhy": "Check why…",
+  "@lessonCheckWhy": {
+    "description": "lessonCheckWhy"
+  },
+  "commonRetry": "Retry",
+  "@commonRetry": {
+    "description": "commonRetry"
+  },
+  "labTitle": "Circuit lab",
+  "@labTitle": {
+    "description": "labTitle"
+  },
+  "labLoadError": "Couldn’t load your circuits.",
+  "@labLoadError": {
+    "description": "labLoadError"
+  },
+  "labSimTitle": "Circuit simulator",
+  "@labSimTitle": {
+    "description": "labSimTitle"
+  },
+  "labSimSubtitle": "New circuit · build, test and explore",
+  "@labSimSubtitle": {
+    "description": "labSimSubtitle"
+  },
+  "labRemoveTitle": "Remove “{name}”?",
+  "@labRemoveTitle": {
+    "description": "labRemoveTitle",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "labRemoveBody": "This only removes it from this list. A file you saved stays where you put it.",
+  "@labRemoveBody": {
+    "description": "labRemoveBody"
+  },
+  "labRemove": "Remove",
+  "@labRemove": {
+    "description": "labRemove"
+  },
+  "labRemoveFromList": "Remove from list",
+  "@labRemoveFromList": {
+    "description": "labRemoveFromList"
+  },
+  "leaderboardTitle": "Leaderboard",
+  "@leaderboardTitle": {
+    "description": "leaderboardTitle"
+  },
+  "leaderboardEmpty": "Nobody in this league yet.",
+  "@leaderboardEmpty": {
+    "description": "leaderboardEmpty"
+  },
+  "leaderboardFindMe": "Find me",
+  "@leaderboardFindMe": {
+    "description": "leaderboardFindMe"
+  },
+  "leaderboardXp": "{xp} XP",
+  "@leaderboardXp": {
+    "description": "leaderboardXp",
+    "placeholders": {
+      "xp": {
+        "type": "Object"
+      }
+    }
+  },
+  "leaderboardLeagues": "Leagues",
+  "@leaderboardLeagues": {
+    "description": "leaderboardLeagues"
+  },
+  "leaderboardWorldwide": "Worldwide",
+  "@leaderboardWorldwide": {
+    "description": "leaderboardWorldwide"
+  },
+  "leaderboardAroundYou": "AROUND YOU",
+  "@leaderboardAroundYou": {
+    "description": "leaderboardAroundYou"
+  },
+  "leaderboardYouAre": "YOU ARE #{rank}",
+  "@leaderboardYouAre": {
+    "description": "leaderboardYouAre",
+    "placeholders": {
+      "rank": {
+        "type": "Object"
+      }
+    }
+  },
+  "leaderboardTopLeague": "You are in the top league",
+  "@leaderboardTopLeague": {
+    "description": "leaderboardTopLeague"
+  },
+  "leaderboardXpTo": "{xp} XP to {league}",
+  "@leaderboardXpTo": {
+    "description": "leaderboardXpTo",
+    "placeholders": {
+      "xp": {
+        "type": "Object"
+      },
+      "league": {
+        "type": "String"
+      }
+    }
+  },
+  "leaderboardYou": "You",
+  "@leaderboardYou": {
+    "description": "leaderboardYou"
+  },
+  "pathComingSoon": "{title} is coming soon",
+  "@pathComingSoon": {
+    "description": "pathComingSoon",
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "pathOpenError": "Couldn’t open the lesson. Try again.",
+  "@pathOpenError": {
+    "description": "pathOpenError"
+  },
+  "notifIntro": "Stay connected with your learning journey.",
+  "@notifIntro": {
+    "description": "notifIntro"
+  },
+  "notifRoutine": "YOUR LEARNING ROUTINE",
+  "@notifRoutine": {
+    "description": "notifRoutine"
+  },
+  "notifDailyReminder": "Daily reminder",
+  "@notifDailyReminder": {
+    "description": "notifDailyReminder"
+  },
+  "notifDailyReminderSub": "A friendly nudge to keep learning and maintain your streak.",
+  "@notifDailyReminderSub": {
+    "description": "notifDailyReminderSub"
+  },
+  "notifReminderTime": "Reminder time",
+  "@notifReminderTime": {
+    "description": "notifReminderTime"
+  },
+  "notifUpdates": "UPDATES FROM VOLT",
+  "@notifUpdates": {
+    "description": "notifUpdates"
+  },
+  "notifMessages": "Messages from Volt",
+  "@notifMessages": {
+    "description": "notifMessages"
+  },
+  "notifMessagesSub": "Announcements and personal updates, even when the app is closed.",
+  "@notifMessagesSub": {
+    "description": "notifMessagesSub"
+  },
+  "notifInbox": "YOUR INBOX",
+  "@notifInbox": {
+    "description": "notifInbox"
+  },
+  "notifEmptyTitle": "Nothing here yet",
+  "@notifEmptyTitle": {
+    "description": "notifEmptyTitle"
+  },
+  "notifEmptySub": "Updates and encouragement from Volt will appear here.",
+  "@notifEmptySub": {
+    "description": "notifEmptySub"
+  },
+  "notifBlocked": "Notifications are blocked. Allow them for Volt in your phone settings.",
+  "@notifBlocked": {
+    "description": "notifBlocked"
+  },
+  "notifNotEnabled": "Push notifications were not enabled. Allow notifications for Volt in your phone settings and try again.",
+  "@notifNotEnabled": {
+    "description": "notifNotEnabled"
+  },
+  "deleteWarning": "This permanently deletes your account. It cannot be undone.",
+  "@deleteWarning": {
+    "description": "deleteWarning"
+  },
+  "deleteWhatErased": "What will be erased",
+  "@deleteWhatErased": {
+    "description": "deleteWhatErased"
+  },
+  "deleteErased1": "Your profile, XP, streak, level, badges and league",
+  "@deleteErased1": {
+    "description": "deleteErased1"
+  },
+  "deleteErased2": "Lesson progress and assessment attempts",
+  "@deleteErased2": {
+    "description": "deleteErased2"
+  },
+  "deleteErased3": "Saved circuits and AI assistant chats",
+  "@deleteErased3": {
+    "description": "deleteErased3"
+  },
+  "deleteErased4": "Your community posts, comments, votes and uploaded files",
+  "@deleteErased4": {
+    "description": "deleteErased4"
+  },
+  "deleteErased5": "Your sign-in, so you can no longer log in with this email",
+  "@deleteErased5": {
+    "description": "deleteErased5"
+  },
+  "deleteTypeConfirm": "Type DELETE to confirm",
+  "@deleteTypeConfirm": {
+    "description": "deleteTypeConfirm"
+  },
+  "deleteButton": "Delete my account permanently",
+  "@deleteButton": {
+    "description": "deleteButton"
+  },
+  "deleteReadPrivacy": "Read the Privacy Policy",
+  "@deleteReadPrivacy": {
+    "description": "deleteReadPrivacy"
+  }
 }

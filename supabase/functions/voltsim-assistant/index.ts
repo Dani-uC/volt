@@ -62,6 +62,8 @@ import {
   buildChatPrompt,
   buildContextText,
   buildSystemPrompt,
+  languageDirective,
+  normaliseLanguage,
   normaliseReply,
   sanitiseMessages,
 } from "../_shared/assistant_prompt.ts";
@@ -256,10 +258,11 @@ Deno.serve(async (req) => {
       reasons: ["routing disabled"],
     };
 
+  const language = normaliseLanguage(body?.language);
   const systemFor = (r: Route) =>
-    r.promptMode === "full"
+    (r.promptMode === "full"
       ? buildSystemPrompt(simulator, catalogue)
-      : buildChatPrompt(simulator, r.promptMode);
+      : buildChatPrompt(simulator, r.promptMode)) + languageDirective(language);
   let system = systemFor(route);
 
   // Stored history (text only, size depends on the route) + the new turn,

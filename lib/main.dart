@@ -1,4 +1,8 @@
 import 'package:firebase_core/firebase_core.dart';
+import 'package:flutter_localizations/flutter_localizations.dart'
+    hide GlobalMaterialLocalizations;
+import 'l10n/app_localizations.dart';
+import 'localization/locale_controller.dart';
 import 'package:flutter/foundation.dart'
     show kIsWeb, defaultTargetPlatform, TargetPlatform;
 import 'package:google_sign_in/google_sign_in.dart';
@@ -42,6 +46,7 @@ void main() async {
 );
   // Same for the offline dev session.
   await DevSession.restore();
+  await localeController.load();
   await AppNotifications.instance.init();
   await PushNotificationService.instance.init();
   final onboardingSeen = await hasSeenOnboarding();
@@ -55,13 +60,26 @@ class VoltApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Volt',
-      debugShowCheckedModeBanner: false,
-      theme: AppTheme.light,
-      darkTheme: AppTheme.dark,
-      themeMode: ThemeMode.dark,
-      home: _Root(onboardingSeen: onboardingSeen),
+    // Rebuilds the whole app instantly when the language changes.
+    return ListenableBuilder(
+      listenable: localeController,
+      builder: (context, _) => MaterialApp(
+        onGenerateTitle: (c) => AppLocalizations.of(c).appName,
+        debugShowCheckedModeBanner: false,
+        theme: AppTheme.light,
+        darkTheme: AppTheme.dark,
+        themeMode: ThemeMode.dark,
+        locale: localeController.locale,
+        supportedLocales: kSupportedLocales,
+        localizationsDelegates: const [
+          AppLocalizations.delegate,
+          GlobalMaterialLocalizations.delegate,
+          GlobalWidgetsLocalizations.delegate,
+          GlobalCupertinoLocalizations.delegate,
+        ],
+        localeResolutionCallback: (_, __) => localeController.locale,
+        home: _Root(onboardingSeen: onboardingSeen),
+      ),
     );
   }
 }

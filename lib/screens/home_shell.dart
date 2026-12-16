@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import '../l10n/app_localizations.dart';
 import 'path_screen.dart';
 import 'lab_screen.dart';
 import '../community/community_hub_screen.dart';
@@ -24,26 +25,26 @@ class _HomeShellState extends State<HomeShell> {
     ProfileScreen(active: _index == 3),
   ];
 
-  static const List<NavigationDestination> _destinations = [
+  List<NavigationDestination> _destinations(AppLocalizations l10n) => [
     NavigationDestination(
-      icon: Icon(Icons.route_outlined),
-      selectedIcon: Icon(Icons.route_rounded),
-      label: 'Learn',
+      icon: const Icon(Icons.route_outlined),
+      selectedIcon: const Icon(Icons.route_rounded),
+      label: l10n.navLearn,
     ),
     NavigationDestination(
-      icon: Icon(Icons.science_outlined),
-      selectedIcon: Icon(Icons.science_rounded),
-      label: 'Lab',
+      icon: const Icon(Icons.science_outlined),
+      selectedIcon: const Icon(Icons.science_rounded),
+      label: l10n.navLab,
     ),
     NavigationDestination(
-      icon: Icon(Icons.forum_outlined),
-      selectedIcon: Icon(Icons.forum_rounded),
-      label: 'Community',
+      icon: const Icon(Icons.forum_outlined),
+      selectedIcon: const Icon(Icons.forum_rounded),
+      label: l10n.navCommunity,
     ),
     NavigationDestination(
-      icon: Icon(Icons.person_outline_rounded),
-      selectedIcon: Icon(Icons.person_rounded),
-      label: 'Profile',
+      icon: const Icon(Icons.person_outline_rounded),
+      selectedIcon: const Icon(Icons.person_rounded),
+      label: l10n.navProfile,
     ),
   ];
 
@@ -56,7 +57,7 @@ class _HomeShellState extends State<HomeShell> {
       ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _index,
-        destinations: _destinations,
+        destinations: _destinations(AppLocalizations.of(context)),
         onDestinationSelected: (index) => setState(() => _index = index),
       ),
     );

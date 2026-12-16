@@ -7,7 +7,9 @@ import 'package:image_picker/image_picker.dart';
 import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
+import 'package:intl/intl.dart' show DateFormat;
 import 'package:material_ui/material_ui.dart';
+import '../../l10n/app_localizations.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 
 import '../../community/image_tools.dart' show compressImage;
@@ -147,8 +149,8 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
   final _messages = <_Message>[];
   final _images = <Uint8List>[];
   bool _busy = false; // waiting for Gemini
-  static const _thinking = 'Volt is thinking…';
-  String _status = _thinking;
+  /// null = the default "thinking" label (localized when drawn).
+  String? _status;
   bool _compressing = false;
   bool _buildFromImage = true;
 
@@ -359,7 +361,7 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
       if (!mounted) return;
       setState(() => _compressing = false);
       _showSnack(
-        e is FormatException ? e.message : "Couldn't use that picture.",
+        e is FormatException ? e.message : AppLocalizations.of(context).aiPictureError,
       );
     }
   }
@@ -380,7 +382,7 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
           children: [
             ListTile(
               leading: const Icon(Icons.photo_library_outlined, color: _text),
-              title: const Text('Choose from gallery', style: TextStyle(color: _text)),
+              title: Text(AppLocalizations.of(ctx).aiChooseGallery, style: const TextStyle(color: _text)),
               onTap: () {
                 Navigator.pop(ctx);
                 _pickImage(ImageSource.gallery);
@@ -388,7 +390,7 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
             ),
             ListTile(
               leading: const Icon(Icons.photo_camera_outlined, color: _text),
-              title: const Text('Take a photo', style: TextStyle(color: _text)),
+              title: Text(AppLocalizations.of(ctx).aiTakePhoto, style: const TextStyle(color: _text)),
               onTap: () {
                 Navigator.pop(ctx);
                 _pickImage(ImageSource.camera);
@@ -430,8 +432,8 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
             final perm = msg.contains('permission');
             _showSnack(
               perm
-                  ? 'Allow microphone access to talk to the assistant.'
-                  : "Couldn't hear that. Please try again.",
+                  ? AppLocalizations.of(context).aiMicPermission
+                  : AppLocalizations.of(context).aiCouldntHear,
             );
           },
         );
@@ -441,8 +443,7 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
       if (!mounted) return;
       if (!_speechReady) {
         _showSnack(
-          "Voice input isn't available. Check microphone and speech "
-          'recognition permissions.',
+          AppLocalizations.of(context).aiVoiceUnavailable,
         );
         return;
       }
@@ -621,7 +622,7 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
       setState(() {
         _messages.add(msg..prompt = text);
         _busy = false;
-        _status = _thinking;
+        _status = null;
       });
     } on AiAssistantException catch (e) {
       if (_stoppedSeqs.remove(seq)) return; // stopped: nothing to show
@@ -633,7 +634,7 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
         _images.addAll(images);
         _messages.add(_Message.error(e.message, offline: e.offline));
         _busy = false;
-        _status = _thinking;
+        _status = null;
         // The thread was deleted elsewhere: carry on in a fresh one.
         if (e.code == 'session_not_found') {
           _sessionId = null;
@@ -654,9 +655,9 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
     _reqSeq++;
     setState(() {
       _pendingImages = const [];
-      _messages.add(_Message.error('Stopped.')..isNote = true);
+      _messages.add(_Message.error(AppLocalizations.of(context).aiStopped)..isNote = true);
       _busy = false;
-      _status = _thinking;
+      _status = null;
     });
     _scrollToEnd();
   }
@@ -676,9 +677,9 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(
-        const SnackBar(
-          content: Text('Copied'),
-          duration: Duration(seconds: 1),
+        SnackBar(
+          content: Text(AppLocalizations.of(context).aiCopied),
+          duration: const Duration(seconds: 1),
         ),
       );
   }
@@ -700,7 +701,7 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
         selection: TextSelection.collapsed(offset: m.text.length),
       );
       _messages.removeRange(i, _messages.length);
-      _status = _thinking;
+      _status = null;
     });
     if (sid != null) {
       VoltSimAiService.deleteFromMessage(sid, m.text, occurrence: occurrence)
@@ -721,14 +722,14 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
     final build = msg.build;
     if (_digital || build == null) return msg;
 
-    if (mounted) setState(() => _status = 'Testing the circuit in the simulator…');
+    if (mounted) setState(() => _status = AppLocalizations.of(context).aiStatusTesting);
     final first = await simCheckCircuit(build.document);
     if (!mounted || seq != _reqSeq) return null;
     msg.simChecked = first.ran;
     msg.simProblems = first.problems;
     if (!first.ran || first.ok) return msg;
 
-    setState(() => _status = 'Found a problem. Volt is fixing it…');
+    setState(() => _status = AppLocalizations.of(context).aiStatusFixing);
     try {
       final fixed = await VoltSimAiService.ask(
         digital: _digital,
@@ -749,7 +750,7 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
       final fixedBuild = fixedMsg.build;
       if (fixedBuild == null) return msg; // keep the first answer + findings
 
-      setState(() => _status = 'Testing the fixed circuit…');
+      setState(() => _status = AppLocalizations.of(context).aiStatusTestingFixed);
       final second = await simCheckCircuit(fixedBuild.document);
       if (!mounted || seq != _reqSeq) return null;
       if (second.ran && second.problems.length > first.problems.length) {
@@ -785,7 +786,7 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
       model: m.reply?.model,
       digital: _digital,
     ));
-    _showSnack(value > 0 ? 'Thanks for the feedback!' : 'Thanks, that helps Volt improve.');
+    _showSnack(value > 0 ? AppLocalizations.of(context).aiThanksGood : AppLocalizations.of(context).aiThanksBad);
   }
 
   /// Returns the comment ('' when skipped) or null when dismissed.
@@ -818,8 +819,8 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          button(1, Icons.thumb_up_outlined, Icons.thumb_up, 'Good answer'),
-          button(-1, Icons.thumb_down_outlined, Icons.thumb_down, 'Bad answer'),
+          button(1, Icons.thumb_up_outlined, Icons.thumb_up, AppLocalizations.of(context).aiGoodAnswer),
+          button(-1, Icons.thumb_down_outlined, Icons.thumb_down, AppLocalizations.of(context).aiBadAnswer),
         ],
       ),
     );
@@ -835,7 +836,7 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
     try {
       engineMessage = await widget.onApply(build);
     } catch (_) {
-      engineMessage = 'Something went wrong while loading the circuit.';
+      engineMessage = AppLocalizations.of(context).aiLoadError;
     }
     if (!mounted) return;
     setState(() {
@@ -921,26 +922,26 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
                 ),
               ),
               Text(
-                _digital ? 'Your VoltSim AI · Digital' : 'Your VoltSim AI · Analog',
+                _digital ? AppLocalizations.of(context).aiHeaderDigital : AppLocalizations.of(context).aiHeaderAnalog,
                 style: const TextStyle(color: _dim, fontSize: 12),
               ),
             ],
           ),
         ),
         IconButton(
-          tooltip: 'Past chats',
+          tooltip: AppLocalizations.of(context).aiPastChats,
           icon: const Icon(Icons.history_rounded, color: _text),
           onPressed: _busy ? null : _openHistory,
         ),
         IconButton(
-          tooltip: 'New chat',
+          tooltip: AppLocalizations.of(context).aiNewChat,
           icon: const Icon(Icons.add_comment_outlined, color: _text),
           onPressed: _busy || (_sessionId == null && _messages.isEmpty)
               ? null
               : _newChat,
         ),
         IconButton(
-          tooltip: 'Close',
+          tooltip: AppLocalizations.of(context).commonClose,
           icon: const Icon(Icons.close_rounded, color: _dim),
           onPressed: () => Navigator.of(context).maybePop(),
         ),
@@ -949,41 +950,39 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
   );
 
   Widget _emptyState() {
+    final l10n = AppLocalizations.of(context);
     final suggestions = _digital
-        ? const [
-            'Explain what my circuit does',
-            'Build a 2-bit binary counter',
-            'Build a half adder with two toggle switches and LEDs',
+        ? [
+            l10n.aiSuggestExplainDigital,
+            l10n.aiSuggestCounter,
+            l10n.aiSuggestHalfAdder,
           ]
-        : const [
-            'Explain my circuit',
-            "Why isn't my circuit working?",
-            'Build an LED circuit powered from 9 V',
-            'Build a 1 kHz RC low-pass filter',
+        : [
+            l10n.aiSuggestExplain,
+            l10n.aiSuggestWhyNot,
+            l10n.aiSuggestLed9v,
+            l10n.aiSuggestRcFilter,
           ];
     return ListView(
       padding: const EdgeInsets.all(20),
       children: [
         const Center(child: VoltMascot(size: 120, emotion: VoltEmotion.excited)),
         const SizedBox(height: 8),
-        const Center(
+        Center(
           child: Text(
-            "Hi, I'm Volt!",
-            style: TextStyle(color: _text, fontSize: 22, fontWeight: FontWeight.w800),
+            l10n.aiHi,
+            style: const TextStyle(color: _text, fontSize: 22, fontWeight: FontWeight.w800),
           ),
         ),
         const SizedBox(height: 14),
-        const Text(
-          'Ask about your circuit, or have me build one.',
-          style: TextStyle(color: _text, fontSize: 16, fontWeight: FontWeight.w700),
+        Text(
+          l10n.aiAskIntro,
+          style: const TextStyle(color: _text, fontSize: 16, fontWeight: FontWeight.w700),
         ),
         const SizedBox(height: 6),
-        const Text(
-          "I can see what's on the canvas and the latest simulation results "
-          '(press Run first for voltages and currents). Attach a photo of a '
-          'schematic or hand-drawn diagram and I will build it in VoltSim, '
-          'listing anything I had to guess.',
-          style: TextStyle(color: _dim, height: 1.4),
+        Text(
+          l10n.aiCanSee,
+          style: const TextStyle(color: _dim, height: 1.4),
         ),
         const SizedBox(height: 16),
         Wrap(
@@ -1001,9 +1000,9 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
               backgroundColor: _card,
               side: BorderSide.none,
               avatar: const Icon(Icons.image_outlined, size: 18, color: _phosphor),
-              label: const Text(
-                'Build from an image',
-                style: TextStyle(color: _text, fontSize: 13),
+              label: Text(
+                l10n.aiBuildFromImage,
+                style: const TextStyle(color: _text, fontSize: 13),
               ),
               onPressed: _chooseImageSource,
             ),
@@ -1023,7 +1022,12 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
           child: VoltMascot(size: 44, emotion: VoltEmotion.thinking),
         ),
         const SizedBox(width: 8),
-        Flexible(child: Text(_status, style: const TextStyle(color: _dim))),
+        Flexible(
+          child: Text(
+            _status ?? AppLocalizations.of(context).aiThinking,
+            style: const TextStyle(color: _dim),
+          ),
+        ),
       ],
     ),
   );
@@ -1091,11 +1095,11 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  _bubbleAction(Icons.copy_rounded, 'Copy', () => _copyMessage(m)),
+                  _bubbleAction(Icons.copy_rounded, AppLocalizations.of(context).aiCopy, () => _copyMessage(m)),
                   if (!_busy)
                     _bubbleAction(
                       Icons.edit_outlined,
-                      'Edit',
+                      AppLocalizations.of(context).aiEdit,
                       () => _editMessage(m),
                     ),
                 ],
@@ -1119,13 +1123,13 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Row(
+            Row(
               children: [
-                Icon(Icons.wifi_off_rounded, size: 18, color: amber),
-                SizedBox(width: 8),
+                const Icon(Icons.wifi_off_rounded, size: 18, color: amber),
+                const SizedBox(width: 8),
                 Text(
-                  'No internet connection',
-                  style: TextStyle(color: amber, fontWeight: FontWeight.w700),
+                  AppLocalizations.of(context).aiNoInternet,
+                  style: const TextStyle(color: amber, fontWeight: FontWeight.w700),
                 ),
               ],
             ),
@@ -1143,7 +1147,7 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
                     }
                   },
                   icon: const Icon(Icons.refresh, size: 16, color: amber),
-                  label: const Text('Try again', style: TextStyle(color: amber)),
+                  label: Text(AppLocalizations.of(context).commonTryAgain, style: const TextStyle(color: amber)),
                 ),
               ),
           ],
@@ -1213,7 +1217,7 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
               _note(
                 Icons.block_rounded,
                 _danger,
-                "I couldn't use that circuit, so nothing was changed: ${m.buildError}",
+                AppLocalizations.of(context).aiBuildError('${m.buildError}'),
               ),
             ],
             if (m.build != null) _proposal(m),
@@ -1247,12 +1251,12 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
     final warnings = <String>{...reply.warnings, ...build.warnings};
 
     final lines = <String>[
-      if (diff.added.isNotEmpty) 'Add: ${diff.added.join(', ')}',
-      if (diff.removed.isNotEmpty) 'Remove: ${diff.removed.join(', ')}',
+      if (diff.added.isNotEmpty) AppLocalizations.of(context).aiDiffAdd(diff.added.join(', ')),
+      if (diff.removed.isNotEmpty) AppLocalizations.of(context).aiDiffRemove(diff.removed.join(', ')),
       for (final c in diff.changed.take(8)) c,
-      if (diff.changed.length > 8) '…and ${diff.changed.length - 8} more changes',
+      if (diff.changed.length > 8) AppLocalizations.of(context).aiDiffMore(diff.changed.length - 8),
       if (diff.wiresBefore != diff.wiresAfter)
-        'Wires: ${diff.wiresBefore} → ${diff.wiresAfter}',
+        AppLocalizations.of(context).aiDiffWires(diff.wiresBefore, diff.wiresAfter),
     ];
 
     return Container(
@@ -1268,9 +1272,11 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
         children: [
           Text(
             reply.action == AiAction.replaceCircuit
-                ? 'Proposed circuit — ${build.document.components.length} parts, '
-                      '${build.document.wires.length} wires'
-                : 'Proposed changes to your circuit',
+                ? AppLocalizations.of(context).aiProposedCircuit(
+                    build.document.components.length,
+                    build.document.wires.length,
+                  )
+                : AppLocalizations.of(context).aiProposedChanges,
             style: const TextStyle(color: _phosphor, fontWeight: FontWeight.w700),
           ),
           if (reply.action == AiAction.replaceCircuit &&
@@ -1278,7 +1284,7 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
             _note(
               Icons.info_outline,
               _warn,
-              'This replaces what is on the canvas. You can undo it.',
+              AppLocalizations.of(context).aiReplacesCanvas,
             ),
           ],
           if (m.simChecked && m.simProblems.isEmpty)
@@ -1286,15 +1292,14 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
               Icons.check_circle_outline,
               _phosphor,
               m.autoFixed
-                  ? 'Test-ran in the simulator. Volt found a problem, fixed it, '
-                        'and it now runs cleanly.'
-                  : 'Test-ran in the simulator: it runs cleanly.',
+                  ? AppLocalizations.of(context).aiTestRanFixed
+                  : AppLocalizations.of(context).aiTestRanClean,
             ),
           if (m.simProblems.isNotEmpty) ...[
             const SizedBox(height: 6),
-            const Text(
-              'The simulator test run found',
-              style: TextStyle(color: _danger, fontWeight: FontWeight.w700, fontSize: 12),
+            Text(
+              AppLocalizations.of(context).aiSimFound,
+              style: const TextStyle(color: _danger, fontWeight: FontWeight.w700, fontSize: 12),
             ),
             for (final p in m.simProblems) _note(Icons.error_outline, _danger, p),
           ],
@@ -1306,17 +1311,17 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
             ),
           if (reply.assumptions.isNotEmpty) ...[
             const SizedBox(height: 8),
-            const Text(
-              'Assumptions',
-              style: TextStyle(color: _dim, fontWeight: FontWeight.w700, fontSize: 12),
+            Text(
+              AppLocalizations.of(context).aiAssumptions,
+              style: const TextStyle(color: _dim, fontWeight: FontWeight.w700, fontSize: 12),
             ),
             for (final a in reply.assumptions) _note(Icons.help_outline, _dim, a),
           ],
           if (warnings.isNotEmpty) ...[
             const SizedBox(height: 8),
-            const Text(
-              'Please double-check',
-              style: TextStyle(color: _warn, fontWeight: FontWeight.w700, fontSize: 12),
+            Text(
+              AppLocalizations.of(context).aiDoubleCheck,
+              style: const TextStyle(color: _warn, fontWeight: FontWeight.w700, fontSize: 12),
             ),
             for (final w in warnings) _note(Icons.warning_amber_rounded, _warn, w),
           ],
@@ -1326,8 +1331,7 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
             _note(
               Icons.error_outline,
               _danger,
-              "VoltSim reported a problem with this circuit: ${m.engineMessage}. "
-              'You can undo it.',
+              AppLocalizations.of(context).aiEngineProblem('${m.engineMessage}'),
             ),
         ],
       ),
@@ -1342,25 +1346,25 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
             FilledButton.icon(
               onPressed: () => _apply(m),
               icon: const Icon(Icons.check_rounded, size: 18),
-              label: const Text('Apply to canvas'),
+              label: Text(AppLocalizations.of(context).aiApply),
             ),
             const SizedBox(width: 8),
             TextButton(
               onPressed: () => setState(() => m.state = _ProposalState.dismissed),
-              child: const Text('Dismiss'),
+              child: Text(AppLocalizations.of(context).aiDismiss),
             ),
           ],
         );
       case _ProposalState.applying:
-        return const Row(
+        return Row(
           children: [
-            SizedBox(
+            const SizedBox(
               width: 16,
               height: 16,
               child: CircularProgressIndicator(strokeWidth: 2, color: _phosphor),
             ),
-            SizedBox(width: 8),
-            Text('Building in VoltSim…', style: TextStyle(color: _dim)),
+            const SizedBox(width: 8),
+            Text(AppLocalizations.of(context).aiBuilding, style: const TextStyle(color: _dim)),
           ],
         );
       case _ProposalState.applied:
@@ -1368,19 +1372,19 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
           children: [
             const Icon(Icons.check_circle, size: 18, color: _phosphor),
             const SizedBox(width: 6),
-            const Text('Applied', style: TextStyle(color: _phosphor)),
+            Text(AppLocalizations.of(context).aiApplied, style: const TextStyle(color: _phosphor)),
             const Spacer(),
             TextButton.icon(
               onPressed: () => _undo(m),
               icon: const Icon(Icons.undo_rounded, size: 18),
-              label: const Text('Undo'),
+              label: Text(AppLocalizations.of(context).aiUndo),
             ),
           ],
         );
       case _ProposalState.undone:
-        return const Text('Undone', style: TextStyle(color: _dim));
+        return Text(AppLocalizations.of(context).aiUndone, style: const TextStyle(color: _dim));
       case _ProposalState.dismissed:
-        return const Text('Dismissed', style: TextStyle(color: _dim));
+        return Text(AppLocalizations.of(context).aiDismissed, style: const TextStyle(color: _dim));
     }
   }
 
@@ -1504,9 +1508,9 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
               backgroundColor: _circle,
               selectedColor: const Color(0xFF2F6F5A),
               side: BorderSide.none,
-              label: const Text(
-                'Build it in VoltSim',
-                style: TextStyle(color: _text, fontSize: 12),
+              label: Text(
+                AppLocalizations.of(context).aiBuildItInVoltSim,
+                style: const TextStyle(color: _text, fontSize: 12),
               ),
               onSelected: (v) => setState(() => _buildFromImage = v),
             ),
@@ -1525,7 +1529,7 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
           padding: const EdgeInsets.all(6),
           child: _roundButton(
             icon: Icons.add_rounded,
-            tooltip: 'Add a schematic image',
+            tooltip: AppLocalizations.of(context).aiAddImage,
             onPressed: (_busy || _images.length >= VoltSimAiService.maxImages)
                 ? null
                 : _chooseImageSource,
@@ -1541,9 +1545,9 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
             style: const TextStyle(color: _text, fontSize: 16),
             textInputAction: TextInputAction.send,
             onSubmitted: (_) => _send(),
-            decoration: const InputDecoration(
-              hintText: 'Ask Volt',
-              hintStyle: TextStyle(color: _dim, fontSize: 16),
+            decoration: InputDecoration(
+              hintText: AppLocalizations.of(context).aiAskHint,
+              hintStyle: const TextStyle(color: _dim, fontSize: 16),
               counterText: '',
               filled: false,
               border: InputBorder.none,
@@ -1557,7 +1561,7 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
         Padding(
           padding: EdgeInsets.only(bottom: 6, right: (canSend || _busy) ? 0 : 8),
           child: IconButton(
-            tooltip: 'Speak',
+            tooltip: AppLocalizations.of(context).aiSpeak,
             iconSize: 26,
             icon: Icon(
               Icons.mic_none_rounded,
@@ -1571,7 +1575,7 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
             padding: const EdgeInsets.fromLTRB(0, 6, 6, 6),
             child: _roundButton(
               icon: Icons.stop_rounded,
-              tooltip: 'Stop',
+              tooltip: AppLocalizations.of(context).aiStop,
               light: true,
               onPressed: _stopGenerating,
             ),
@@ -1581,7 +1585,7 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
             padding: const EdgeInsets.fromLTRB(0, 6, 6, 6),
             child: _roundButton(
               icon: Icons.arrow_upward_rounded,
-              tooltip: 'Send',
+              tooltip: AppLocalizations.of(context).aiSend,
               light: true,
               onPressed: () => _send(),
             ),
@@ -1604,7 +1608,7 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
               child: SingleChildScrollView(
                 reverse: true,
                 child: Text(
-                  hasText ? _controller.text : 'Listening…',
+                  hasText ? _controller.text : AppLocalizations.of(context).aiListening,
                   style: TextStyle(
                     color: hasText ? _draftText : const Color(0xFF626872),
                     fontSize: 16,
@@ -1619,7 +1623,7 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
             children: [
               _roundButton(
                 icon: Icons.close_rounded,
-                tooltip: 'Cancel',
+                tooltip: AppLocalizations.of(context).commonCancel,
                 onPressed: _cancelMic,
               ),
               const SizedBox(width: 12),
@@ -1641,13 +1645,13 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
               const SizedBox(width: 10),
               _roundButton(
                 icon: Icons.check_rounded,
-                tooltip: 'Done',
+                tooltip: AppLocalizations.of(context).commonDone,
                 onPressed: _stopMic,
               ),
               const SizedBox(width: 8),
               _roundButton(
                 icon: Icons.arrow_upward_rounded,
-                tooltip: 'Send',
+                tooltip: AppLocalizations.of(context).aiSend,
                 light: true,
                 onPressed: canSend && hasText ? () => _send() : null,
               ),
@@ -1701,16 +1705,16 @@ class _HistorySheetState extends State<_HistorySheet> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Delete this chat?'),
-        content: Text('"${s.title}" and all its messages will be removed.'),
+        title: Text(AppLocalizations.of(ctx).aiDeleteChatTitle),
+        content: Text(AppLocalizations.of(ctx).aiDeleteChatBody(s.title)),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
+            child: Text(AppLocalizations.of(ctx).commonCancel),
           ),
           TextButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Delete', style: TextStyle(color: _danger)),
+            child: Text(AppLocalizations.of(ctx).commonDelete, style: const TextStyle(color: _danger)),
           ),
         ],
       ),
@@ -1729,13 +1733,13 @@ class _HistorySheetState extends State<_HistorySheet> {
     }
   }
 
-  static String _ago(DateTime t) {
+  static String _ago(AppLocalizations l10n, DateTime t) {
     final d = DateTime.now().difference(t);
-    if (d.inMinutes < 1) return 'just now';
-    if (d.inMinutes < 60) return '${d.inMinutes} min ago';
-    if (d.inHours < 24) return '${d.inHours} h ago';
-    if (d.inDays < 7) return '${d.inDays} d ago';
-    return '${t.day}/${t.month}/${t.year}';
+    if (d.inMinutes < 1) return l10n.aiAgoNow;
+    if (d.inMinutes < 60) return l10n.aiAgoMin(d.inMinutes);
+    if (d.inHours < 24) return l10n.aiAgoHours(d.inHours);
+    if (d.inDays < 7) return l10n.aiAgoDays(d.inDays);
+    return DateFormat.yMd(l10n.localeName).format(t);
   }
 
   @override
@@ -1749,10 +1753,10 @@ class _HistorySheetState extends State<_HistorySheet> {
             padding: const EdgeInsets.fromLTRB(20, 16, 8, 8),
             child: Row(
               children: [
-                const Expanded(
+                Expanded(
                   child: Text(
-                    'Past chats',
-                    style: TextStyle(
+                    AppLocalizations.of(context).aiPastChats,
+                    style: const TextStyle(
                       color: _text,
                       fontSize: 17,
                       fontWeight: FontWeight.w800,
@@ -1760,7 +1764,7 @@ class _HistorySheetState extends State<_HistorySheet> {
                   ),
                 ),
                 IconButton(
-                  tooltip: 'Close',
+                  tooltip: AppLocalizations.of(context).commonClose,
                   icon: const Icon(Icons.close_rounded, color: _dim),
                   onPressed: () => Navigator.pop(context),
                 ),
@@ -1775,7 +1779,7 @@ class _HistorySheetState extends State<_HistorySheet> {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Text(_error!, style: const TextStyle(color: _dim)),
-                        TextButton(onPressed: _load, child: const Text('Retry')),
+                        TextButton(onPressed: _load, child: Text(AppLocalizations.of(context).commonRetry)),
                       ],
                     ),
                   )
@@ -1787,10 +1791,10 @@ class _HistorySheetState extends State<_HistorySheet> {
                     ),
                   )
                 : sessions.isEmpty
-                ? const Center(
+                ? Center(
                     child: Text(
-                      'No saved chats yet.',
-                      style: TextStyle(color: _dim),
+                      AppLocalizations.of(context).aiNoSavedChats,
+                      style: const TextStyle(color: _dim),
                     ),
                   )
                 : ListView.builder(
@@ -1817,11 +1821,11 @@ class _HistorySheetState extends State<_HistorySheet> {
                           ),
                         ),
                         subtitle: Text(
-                          _ago(s.updatedAt),
+                          _ago(AppLocalizations.of(context), s.updatedAt),
                           style: const TextStyle(color: _dim, fontSize: 12),
                         ),
                         trailing: IconButton(
-                          tooltip: 'Delete chat',
+                          tooltip: AppLocalizations.of(context).aiDeleteChatTooltip,
                           icon: const Icon(
                             Icons.delete_outline_rounded,
                             color: _dim,
