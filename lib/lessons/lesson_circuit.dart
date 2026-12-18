@@ -1,8 +1,8 @@
 import 'dart:convert';
 
-import '../voltSim/circuit_model.dart';
-import '../digitalSim/digital_palette.dart' show kDigitalPalette;
-import '../voltSim/circuit_serializer.dart';
+import 'package:voltsim/voltSim/circuit_model.dart';
+import 'package:voltsim/digitalSim/digital_palette.dart' show kDigitalPalette;
+import 'package:voltsim/voltSim/circuit_serializer.dart';
 
 /// Loads a lesson's stored circuit (the standard `voltsim-circuit` JSON map,
 /// as produced by [circuitToJson]) into [board].

@@ -1,4 +1,5 @@
-// Minimal, dependency-free Gemini REST client used by both Edge Functions.
+// Minimal, dependency-free AI client used by both Edge Functions. Speaks to
+// Gemini, or to Claude (see claude.ts) when the model id starts with "claude-".
 //
 // * The API key only ever comes from the function's secrets
 //   (GEMINI_API_KEY) and is sent in the x-goog-api-key header.
@@ -9,6 +10,10 @@
 // * Switching free -> Paid Tier 1 needs NO code change: attach billing to
 //   the same Google project / use a paid key, then (optionally) raise the
 //   MODERATION_* / ASSISTANT_* quota env vars. See README_AI_FEATURES.md.
+
+import { CLAUDE_URL, claudeKey, claudeRequest, fromClaude, isClaude } from "./claude.ts";
+import { readClaudeStream, readGeminiStream } from "./model_stream.ts";
+import type { ModelProgress } from "./model_stream.ts";
 
 export type GeminiPart =
   | { text: string }
@@ -47,6 +52,8 @@ export class GeminiError extends Error {
 
 export interface GenerateOptions {
   apiKey: string;
+  /** For claude-* models; defaults to the ANTHROPIC_API_KEY secret. */
+  anthropicApiKey?: string;
   model: string;
   /** Tried instead of [model] after a 429 (e.g. a lighter model with its own quota). */
   fallbackModel?: string;
@@ -72,6 +79,11 @@ export interface GenerateOptions {
   thinkingBudget?: number;
   /** Gemini 3+ models only ("minimal" | "low" | "medium" | "high"). Not sent to 2.5. */
   thinkingLevel?: string;
+  /**
+   * Stream the answer and report progress. The time limit then applies to
+   * silence, not to the whole attempt, so a long answer is not cut off.
+   */
+  onProgress?: (p: ModelProgress) => void;
   /** Test seam. */
   fetchImpl?: typeof fetch;
   sleepImpl?: (ms: number) => Promise<void>;
@@ -148,7 +160,7 @@ export function retryHintMs(
 /** True when a 429 looks like a per-DAY quota (retrying within seconds is pointless). */
 export function looksLikeDailyQuota(payload: any): boolean {
   const text = JSON.stringify(payload?.error ?? {}).toLowerCase();
-  return text.includes("perday") || text.includes("per day") ||
+  return text.includes("spend_limit") || text.includes("perday") || text.includes("per day") ||
     text.includes("requests_per_day") || text.includes("daily");
 }
 
@@ -163,6 +175,7 @@ export function extractText(body: any): string {
   const parts = cand?.content?.parts;
   if (!Array.isArray(parts)) return "";
   return parts
+    .filter((p: any) => !p?.thought)
     .map((p: any) => (typeof p?.text === "string" ? p.text : ""))
     .join("");
 }
@@ -179,9 +192,6 @@ export async function generateJson(opts: GenerateOptions): Promise<GenerateResul
 }
 
 async function run(opts: GenerateOptions, ledger: UsageEntry[]): Promise<GenerateResult> {
-  if (!opts.apiKey) {
-    throw new GeminiError("GEMINI_API_KEY is not configured", 500, "config", false);
-  }
   const fetchFn = opts.fetchImpl ?? fetch;
   const sleep = opts.sleepImpl ?? defaultSleep;
   const log = opts.logImpl ?? ((m: string) => console.warn(m));
@@ -214,6 +224,12 @@ async function run(opts: GenerateOptions, ledger: UsageEntry[]): Promise<Generat
     if (remaining <= 500) break;
     const attemptModel = model;
     const attemptStarted = Date.now();
+    const claude = isClaude(attemptModel);
+    const key = claude ? (opts.anthropicApiKey ?? claudeKey()) : opts.apiKey;
+    if (!key) {
+      const name = claude ? "ANTHROPIC_API_KEY" : "GEMINI_API_KEY";
+      throw new GeminiError(`${name} is not configured`, 500, "config", false);
+    }
 
     const generationConfig: Record<string, unknown> = {
       temperature: opts.temperature ?? 0.2,
@@ -239,34 +255,75 @@ async function run(opts: GenerateOptions, ledger: UsageEntry[]): Promise<Generat
     }
 
     const controller = new AbortController();
-    const timer = setTimeout(
-      () => controller.abort(),
-      Math.min(perAttempt, remaining),
-    );
+    const stream = opts.onProgress;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const arm = (ms: number) => {
+      clearTimeout(timer);
+      timer = setTimeout(
+        () => controller.abort(),
+        Math.max(0, Math.min(ms, deadline - Date.now())),
+      );
+    };
+    // A model may think silently for a while before the first streamed piece.
+    arm(stream ? Math.max(perAttempt, 90_000) : perAttempt);
+    if (stream && attempt > 1) stream({ type: "retry" });
 
     let retryAfter: number | undefined;
     try {
-      const res = await fetchFn(`${BASE}/${model}:generateContent`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-goog-api-key": opts.apiKey,
-        },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: opts.system }] },
+      const request = claude
+        ? claudeRequest({
+          apiKey: key,
+          model: attemptModel,
+          system: opts.system,
           contents: opts.contents,
-          generationConfig,
-        }),
+          schema: opts.schema,
+          maxOutputTokens: opts.maxOutputTokens,
+          thinkingLevel: think.thinkingLevel,
+        })
+        : {
+          headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+          body: {
+            systemInstruction: { parts: [{ text: opts.system }] },
+            contents: opts.contents,
+            generationConfig,
+          },
+        };
+      if (stream) {
+        const b = request.body as any;
+        if (claude) {
+          b.stream = true;
+          if (b.thinking?.type !== "disabled") {
+            b.thinking = { type: "adaptive", display: "summarized" };
+          }
+        } else {
+          generationConfig.thinkingConfig = {
+            ...(generationConfig.thinkingConfig as object | undefined),
+            includeThoughts: true,
+          };
+        }
+      }
+      const method = stream ? "streamGenerateContent?alt=sse" : "generateContent";
+      const res = await fetchFn(claude ? CLAUDE_URL : `${BASE}/${model}:${method}`, {
+        method: "POST",
+        headers: request.headers,
+        body: JSON.stringify(request.body),
         signal: controller.signal,
       });
+      let payload: any = null;
+      if (stream && res.ok && res.body) {
+        arm(Math.max(perAttempt, 90_000));
+        const read = claude ? readClaudeStream : readGeminiStream;
+        // After the first bytes, give up only if it goes quiet.
+        payload = await read(res.body, stream, () => arm(perAttempt));
+      } else {
+        try {
+          payload = await res.json();
+        } catch (_) { /* non-JSON error body */ }
+      }
       clearTimeout(timer);
 
-      let payload: any = null;
-      try {
-        payload = await res.json();
-      } catch (_) { /* non-JSON error body */ }
-
       if (res.ok) {
+        if (claude) payload = fromClaude(payload, opts.schema);
         const billed = usageEntry(attemptModel, payload?.usageMetadata);
         if (billed) ledger.push(billed);
         const block = payload?.promptFeedback?.blockReason;

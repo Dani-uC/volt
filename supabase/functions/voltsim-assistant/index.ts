@@ -21,7 +21,10 @@
 import { corsHeaders, errorJson, json } from "../_shared/cors.ts";
 import { budgetResponse } from "../_shared/ai_budget_http.ts";
 import { adminClient, authenticate } from "../_shared/auth.ts";
-import { consumeQuota, envInt } from "../_shared/quota.ts";
+import { consumeQuota, envInt, secondsUntilReset } from "../_shared/quota.ts";
+import { withProgress } from "../_shared/progress.ts";
+import type { Emit } from "../_shared/progress.ts";
+import { Allowance, isBuildRequest, limitsFor, planFor } from "../_shared/plan_quota.ts";
 import { GeminiError, generateJson } from "../_shared/gemini.ts";
 import type { GeminiContent } from "../_shared/gemini.ts";
 import {
@@ -114,7 +117,7 @@ function geminiErrorResponse(e: unknown): Response {
   return errorJson(502, "ai_error", "The AI had a problem. Please try again.");
 }
 
-Deno.serve(async (req) => {
+async function handle(req: Request, emit?: Emit): Promise<Response> {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (req.method !== "POST") return errorJson(405, "method_not_allowed", "Use POST.");
 
@@ -211,9 +214,11 @@ Deno.serve(async (req) => {
   }
 
   // ---- quota ----
+  const plan = await planFor(admin, user.id);
+  const limits = limitsFor(plan);
   const rules = [
     { kind: "assistant", bucket: "minute" as const, limit: envInt("ASSISTANT_PER_MIN", 8) },
-    { kind: "assistant", bucket: "day" as const, limit: envInt("ASSISTANT_PER_DAY", 120) },
+    { kind: "assistant", bucket: "day" as const, limit: limits.perDay },
   ];
   if (imageParts.length > 0) {
     rules.push({
@@ -232,6 +237,25 @@ Deno.serve(async (req) => {
         : "You're sending requests very quickly. Please wait a moment.",
       { retry_after: denied.retryAfterSeconds },
       { "Retry-After": String(denied.retryAfterSeconds) },
+    );
+  }
+
+  // ---- monthly allowance ----
+  // A simulator repair is the app fixing the AI's own circuit, so it does not
+  // use up the month (the daily limit above still applies to it).
+  const allowance = intent === "sim_repair" ? null : new Allowance(admin, user.id, limits);
+  const usedUp = await allowance?.reserve(isBuildRequest(intent, prompt));
+  if (usedUp) {
+    const retry = secondsUntilReset("month");
+    const what = usedUp === "builds"
+      ? `You've used your ${limits.buildsPerMonth} circuit builds for this month. You can still ask questions.`
+      : `You've used your ${limits.perMonth} AI questions for this month.`;
+    return errorJson(
+      429,
+      usedUp === "builds" ? "build_limit" : "month_limit",
+      `${what} It resets on the 1st.`,
+      { retry_after: retry, plan },
+      { "Retry-After": String(retry) },
     );
   }
 
@@ -302,10 +326,11 @@ Deno.serve(async (req) => {
     return pick("AI_THINKING_STANDARD", r.thinking);
   };
 
-  // ONE time budget for the whole request (first answer + any repairs). The
-  // app gives up after ~115 s, so the server must finish before that.
+  // ONE time budget for the whole request (first answer + any repairs). An app
+  // that does not stream gives up after ~115 s; a streaming one keeps
+  // listening, but Supabase stops a free-plan function at 150 s.
   const startedAt = Date.now();
-  const totalMs = envInt("ASSISTANT_DEADLINE_MS", 100_000);
+  const totalMs = envInt("ASSISTANT_DEADLINE_MS", emit ? 125_000 : 100_000);
   const remainingMs = () => totalMs - (Date.now() - startedAt);
   const tracker = new UsageTracker();
 
@@ -322,7 +347,10 @@ Deno.serve(async (req) => {
       maxOutputTokens: maxOut,
     });
   const opened = await BudgetGuard.open(admin, user.id, "assistant", boundFor(route, route.maxOutputTokens));
-  if (!opened.ok) return budgetResponse(opened.scope);
+  if (!opened.ok) {
+    await allowance?.refund();
+    return budgetResponse(opened.scope);
+  }
   const guard = opened.guard;
   const holdId = guard.holdId;
   const initialModel = cfg.models[route.tier];
@@ -330,6 +358,7 @@ Deno.serve(async (req) => {
   let escalationReason: string | null = null;
   let answeredBy = cfg.models[route.tier];
   let success = false;
+  let builtCircuit = false;
   let errorKind: string | null = null;
 
   const callGemini = async (c: GeminiContent[], r: Route) => {
@@ -349,7 +378,9 @@ Deno.serve(async (req) => {
           schema: assistantSchema,
           temperature: 0.2,
           maxOutputTokens,
-          timeoutMs: envInt("ASSISTANT_ATTEMPT_TIMEOUT_MS", 40_000),
+          timeoutMs: envInt("ASSISTANT_ATTEMPT_TIMEOUT_MS", emit ? 40_000 : 75_000),
+          onProgress: emit && ((p) =>
+            emit(p.type === "thought" ? p : { type: "step", step: p.type })),
           deadlineMs: Math.max(5_000, remainingMs()),
           maxAttempts: 3,
           thinkingFor: thinkingFn(effortFor(r)),
@@ -392,23 +423,25 @@ Deno.serve(async (req) => {
   };
 
   try {
+    emit?.({ type: "step", step: "thinking" });
     const outcome = await runAssistantFlow(
       {
         cfg,
         generate: (c, r) => callGemini(c, r),
         normalise: normaliseReply,
         check: (circuitJson) => {
+          emit?.({ type: "step", step: "checking" });
           try {
             const circuit = JSON.parse(circuitJson);
             const v = validateCircuit(circuit, catalogue, simulator);
-            return {
-              circuit,
-              errors: v.errors,
-              warnings: v.warnings,
-              designProblems: v.errors.length === 0 && simulator === "analog"
-                ? checkElectrical(circuit, catalogue)
-                : [],
-            };
+            const designProblems = v.errors.length === 0 && simulator === "analog"
+              ? checkElectrical(circuit, catalogue)
+              : [];
+            const problems = [...v.errors, ...designProblems];
+            if (problems.length) {
+              emit?.({ type: "step", step: "fixing", detail: problems.slice(0, 3).join("\n") });
+            }
+            return { circuit, errors: v.errors, warnings: v.warnings, designProblems };
           } catch (_) {
             return { circuit: null, errors: ["circuit_json is not valid JSON."], warnings: [], designProblems: [] };
           }
@@ -416,6 +449,7 @@ Deno.serve(async (req) => {
         remainingMs,
         isSoftError: (e) => e instanceof BudgetDenied || (e instanceof GeminiError && e.retryable),
         onRoute: (r) => {
+          emit?.({ type: "step", step: "stronger" });
           route = r;
           system = systemFor(r);
         },
@@ -455,6 +489,7 @@ Deno.serve(async (req) => {
     }
     success = true;
     const { warnings, circuit } = outcome;
+    builtCircuit = reply.action !== "none";
     const toolActions = reply.action === "none" ? null : {
       action: reply.action,
       description: reply.description,
@@ -482,6 +517,8 @@ Deno.serve(async (req) => {
     errorKind = e instanceof GeminiError ? e.kind : "internal";
     return geminiErrorResponse(e);
   } finally {
+    if (success) await allowance?.settle(builtCircuit);
+    else await allowance?.refund();
     // One usage row per user request, including failed ones: a billed answer
     // that was thrown away still cost money.
     await recordUsage(admin, {
@@ -502,4 +539,6 @@ Deno.serve(async (req) => {
       cfg,
     });
   }
-});
+}
+
+Deno.serve(withProgress(handle));

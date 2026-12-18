@@ -4,9 +4,9 @@ import 'package:material_ui/material_ui.dart';
 
 import '../data/volt_repository.dart';
 import '../theme/app_theme.dart';
-import '../voltSim/circuit_model.dart';
-import '../voltSim/circuit_serializer.dart';
-import '../voltSim/voltsim_screen.dart';
+import 'package:voltsim/voltSim/circuit_model.dart';
+import 'package:voltsim/voltSim/circuit_serializer.dart';
+import 'package:voltsim/voltSim/voltsim_screen.dart';
 import 'community_widgets.dart';
 
 /// A post body can carry one VoltSim circuit as a marker line

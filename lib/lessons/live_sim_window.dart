@@ -1,17 +1,17 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/app_theme.dart';
-import '../voltSim/circuit_canvas.dart';
-import '../voltSim/circuit_model.dart';
-import '../voltSim/circuit_serializer.dart';
-import '../voltSim/voltSim_Engine/sim_controller.dart';
-import '../digitalSim/digital_sim_controller.dart';
-import '../voltSim/sim_view.dart';
-import '../voltSim/sim_display_options.dart';
-import '../voltSim/voltsim_prefs.dart' show LessonSimSettings;
-import '../voltSim/voltsim_screen.dart';
+import 'package:voltsim/voltSim/circuit_canvas.dart';
+import 'package:voltsim/voltSim/circuit_model.dart';
+import 'package:voltsim/voltSim/circuit_serializer.dart';
+import 'package:voltsim/voltSim/voltSim_Engine/sim_controller.dart';
+import 'package:voltsim/digitalSim/digital_sim_controller.dart';
+import 'package:voltsim/voltSim/sim_view.dart';
+import 'package:voltsim/voltSim/sim_display_options.dart';
+import 'package:voltsim/voltSim/voltsim_prefs.dart' show LessonSimSettings;
+import 'package:voltsim/voltSim/voltsim_screen.dart';
 import 'lesson_circuit.dart';
-import '../voltSim/sim_output_panel.dart';
+import 'package:voltsim/voltSim/sim_output_panel.dart';
 import 'lesson_scope_screen.dart';
 import 'lesson_models.dart';
 import 'lesson_ui.dart';

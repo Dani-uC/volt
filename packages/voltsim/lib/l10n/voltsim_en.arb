@@ -1,0 +1,380 @@
+{
+  "@@locale": "en",
+  "aiAddImage": "Add a schematic image",
+  "@aiAddImage": {
+    "description": "aiAddImage"
+  },
+  "aiAgoDays": "{n} d ago",
+  "@aiAgoDays": {
+    "description": "aiAgoDays",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "aiAgoHours": "{n} h ago",
+  "@aiAgoHours": {
+    "description": "aiAgoHours",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "aiAgoMin": "{n} min ago",
+  "@aiAgoMin": {
+    "description": "aiAgoMin",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "aiAgoNow": "just now",
+  "@aiAgoNow": {
+    "description": "aiAgoNow"
+  },
+  "aiApplied": "Applied",
+  "@aiApplied": {
+    "description": "aiApplied"
+  },
+  "aiApply": "Apply to canvas",
+  "@aiApply": {
+    "description": "aiApply"
+  },
+  "aiAskHint": "Ask Volt",
+  "@aiAskHint": {
+    "description": "aiAskHint"
+  },
+  "aiAskIntro": "Ask about your circuit, or have me build one.",
+  "@aiAskIntro": {
+    "description": "aiAskIntro"
+  },
+  "aiAssumptions": "Assumptions",
+  "@aiAssumptions": {
+    "description": "aiAssumptions"
+  },
+  "aiBadAnswer": "Bad answer",
+  "@aiBadAnswer": {
+    "description": "aiBadAnswer"
+  },
+  "aiBuildError": "I couldn’t use that circuit, so nothing was changed: {error}",
+  "@aiBuildError": {
+    "description": "aiBuildError",
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "aiBuildFromImage": "Build from an image",
+  "@aiBuildFromImage": {
+    "description": "aiBuildFromImage"
+  },
+  "aiBuildItInVoltSim": "Build it in VoltSim",
+  "@aiBuildItInVoltSim": {
+    "description": "aiBuildItInVoltSim"
+  },
+  "aiBuilding": "Building in VoltSim…",
+  "@aiBuilding": {
+    "description": "aiBuilding"
+  },
+  "aiCanSee": "I can see what’s on the canvas and the latest simulation results (press Run first for voltages and currents). Attach a photo of a schematic or hand-drawn diagram and I will build it in VoltSim, listing anything I had to guess.",
+  "@aiCanSee": {
+    "description": "aiCanSee"
+  },
+  "aiChooseGallery": "Choose from gallery",
+  "@aiChooseGallery": {
+    "description": "aiChooseGallery"
+  },
+  "aiCopied": "Copied",
+  "@aiCopied": {
+    "description": "aiCopied"
+  },
+  "aiCopy": "Copy",
+  "@aiCopy": {
+    "description": "aiCopy"
+  },
+  "aiCouldntHear": "Couldn’t hear that. Please try again.",
+  "@aiCouldntHear": {
+    "description": "aiCouldntHear"
+  },
+  "aiDeleteChatBody": "“{title}” and all its messages will be removed.",
+  "@aiDeleteChatBody": {
+    "description": "aiDeleteChatBody",
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "aiDeleteChatTitle": "Delete this chat?",
+  "@aiDeleteChatTitle": {
+    "description": "aiDeleteChatTitle"
+  },
+  "aiDeleteChatTooltip": "Delete chat",
+  "@aiDeleteChatTooltip": {
+    "description": "aiDeleteChatTooltip"
+  },
+  "aiDiffAdd": "Add: {items}",
+  "@aiDiffAdd": {
+    "description": "aiDiffAdd",
+    "placeholders": {
+      "items": {
+        "type": "String"
+      }
+    }
+  },
+  "aiDiffMore": "…and {count} more changes",
+  "@aiDiffMore": {
+    "description": "aiDiffMore",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "aiDiffRemove": "Remove: {items}",
+  "@aiDiffRemove": {
+    "description": "aiDiffRemove",
+    "placeholders": {
+      "items": {
+        "type": "String"
+      }
+    }
+  },
+  "aiDiffWires": "Wires: {before} → {after}",
+  "@aiDiffWires": {
+    "description": "aiDiffWires",
+    "placeholders": {
+      "before": {
+        "type": "Object"
+      },
+      "after": {
+        "type": "Object"
+      }
+    }
+  },
+  "aiDismiss": "Dismiss",
+  "@aiDismiss": {
+    "description": "aiDismiss"
+  },
+  "aiDismissed": "Dismissed",
+  "@aiDismissed": {
+    "description": "aiDismissed"
+  },
+  "aiDoubleCheck": "Please double-check",
+  "@aiDoubleCheck": {
+    "description": "aiDoubleCheck"
+  },
+  "aiEdit": "Edit",
+  "@aiEdit": {
+    "description": "aiEdit"
+  },
+  "aiEngineProblem": "VoltSim reported a problem with this circuit: {message}. You can undo it.",
+  "@aiEngineProblem": {
+    "description": "aiEngineProblem",
+    "placeholders": {
+      "message": {
+        "type": "String"
+      }
+    }
+  },
+  "aiGoodAnswer": "Good answer",
+  "@aiGoodAnswer": {
+    "description": "aiGoodAnswer"
+  },
+  "aiHeaderAnalog": "Your VoltSim AI · Analog",
+  "@aiHeaderAnalog": {
+    "description": "aiHeaderAnalog"
+  },
+  "aiHeaderDigital": "Your VoltSim AI · Digital",
+  "@aiHeaderDigital": {
+    "description": "aiHeaderDigital"
+  },
+  "aiHi": "Hi, I’m Volt!",
+  "@aiHi": {
+    "description": "aiHi"
+  },
+  "aiListening": "Listening…",
+  "@aiListening": {
+    "description": "aiListening"
+  },
+  "aiLoadError": "Something went wrong while loading the circuit.",
+  "@aiLoadError": {
+    "description": "aiLoadError"
+  },
+  "aiMicPermission": "Allow microphone access to talk to the assistant.",
+  "@aiMicPermission": {
+    "description": "aiMicPermission"
+  },
+  "aiNewChat": "New chat",
+  "@aiNewChat": {
+    "description": "aiNewChat"
+  },
+  "aiNoInternet": "No internet connection",
+  "@aiNoInternet": {
+    "description": "aiNoInternet"
+  },
+  "aiNoSavedChats": "No saved chats yet.",
+  "@aiNoSavedChats": {
+    "description": "aiNoSavedChats"
+  },
+  "aiOfflineError": "No internet connection. Check your network and try again.",
+  "@aiOfflineError": {
+    "description": "aiOfflineError"
+  },
+  "aiPastChats": "Past chats",
+  "@aiPastChats": {
+    "description": "aiPastChats"
+  },
+  "aiPictureError": "Couldn’t use that picture.",
+  "@aiPictureError": {
+    "description": "aiPictureError"
+  },
+  "aiProposedChanges": "Proposed changes to your circuit",
+  "@aiProposedChanges": {
+    "description": "aiProposedChanges"
+  },
+  "aiProposedCircuit": "Proposed circuit — {parts} parts, {wires} wires",
+  "@aiProposedCircuit": {
+    "description": "aiProposedCircuit",
+    "placeholders": {
+      "parts": {
+        "type": "int"
+      },
+      "wires": {
+        "type": "int"
+      }
+    }
+  },
+  "aiReplacesCanvas": "This replaces what is on the canvas. You can undo it.",
+  "@aiReplacesCanvas": {
+    "description": "aiReplacesCanvas"
+  },
+  "aiSend": "Send",
+  "@aiSend": {
+    "description": "aiSend"
+  },
+  "aiSignInRequired": "Sign in to use the AI assistant.",
+  "@aiSignInRequired": {
+    "description": "aiSignInRequired"
+  },
+  "aiSimFound": "The simulator test run found",
+  "@aiSimFound": {
+    "description": "aiSimFound"
+  },
+  "aiSpeak": "Speak",
+  "@aiSpeak": {
+    "description": "aiSpeak"
+  },
+  "aiStatusFixing": "Found a problem. Volt is fixing it…",
+  "@aiStatusFixing": {
+    "description": "aiStatusFixing"
+  },
+  "aiStatusTesting": "Testing the circuit in the simulator…",
+  "@aiStatusTesting": {
+    "description": "aiStatusTesting"
+  },
+  "aiStatusTestingFixed": "Testing the fixed circuit…",
+  "@aiStatusTestingFixed": {
+    "description": "aiStatusTestingFixed"
+  },
+  "aiStop": "Stop",
+  "@aiStop": {
+    "description": "aiStop"
+  },
+  "aiStopped": "Stopped.",
+  "@aiStopped": {
+    "description": "aiStopped"
+  },
+  "aiSuggestCounter": "Build a 2-bit binary counter",
+  "@aiSuggestCounter": {
+    "description": "aiSuggestCounter"
+  },
+  "aiSuggestExplain": "Explain my circuit",
+  "@aiSuggestExplain": {
+    "description": "aiSuggestExplain"
+  },
+  "aiSuggestExplainDigital": "Explain what my circuit does",
+  "@aiSuggestExplainDigital": {
+    "description": "aiSuggestExplainDigital"
+  },
+  "aiSuggestHalfAdder": "Build a half adder with two toggle switches and LEDs",
+  "@aiSuggestHalfAdder": {
+    "description": "aiSuggestHalfAdder"
+  },
+  "aiSuggestLed9v": "Build an LED circuit powered from 9 V",
+  "@aiSuggestLed9v": {
+    "description": "aiSuggestLed9v"
+  },
+  "aiSuggestRcFilter": "Build a 1 kHz RC low-pass filter",
+  "@aiSuggestRcFilter": {
+    "description": "aiSuggestRcFilter"
+  },
+  "aiSuggestWhyNot": "Why isn’t my circuit working?",
+  "@aiSuggestWhyNot": {
+    "description": "aiSuggestWhyNot"
+  },
+  "aiTakePhoto": "Take a photo",
+  "@aiTakePhoto": {
+    "description": "aiTakePhoto"
+  },
+  "aiTestRanClean": "Test-ran in the simulator: it runs cleanly.",
+  "@aiTestRanClean": {
+    "description": "aiTestRanClean"
+  },
+  "aiTestRanFixed": "Test-ran in the simulator. Volt found a problem, fixed it, and it now runs cleanly.",
+  "@aiTestRanFixed": {
+    "description": "aiTestRanFixed"
+  },
+  "aiThanksBad": "Thanks, that helps Volt improve.",
+  "@aiThanksBad": {
+    "description": "aiThanksBad"
+  },
+  "aiThanksGood": "Thanks for the feedback!",
+  "@aiThanksGood": {
+    "description": "aiThanksGood"
+  },
+  "aiThinking": "Volt is thinking…",
+  "@aiThinking": {
+    "description": "aiThinking"
+  },
+  "aiUndo": "Undo",
+  "@aiUndo": {
+    "description": "aiUndo"
+  },
+  "aiUndone": "Undone",
+  "@aiUndone": {
+    "description": "aiUndone"
+  },
+  "aiVoiceUnavailable": "Voice input isn’t available. Check microphone and speech recognition permissions.",
+  "@aiVoiceUnavailable": {
+    "description": "aiVoiceUnavailable"
+  },
+  "commonCancel": "Cancel",
+  "@commonCancel": {
+    "description": "commonCancel"
+  },
+  "commonClose": "Close",
+  "@commonClose": {
+    "description": "commonClose"
+  },
+  "commonDelete": "Delete",
+  "@commonDelete": {
+    "description": "commonDelete"
+  },
+  "commonDone": "Done",
+  "@commonDone": {
+    "description": "commonDone"
+  },
+  "commonRetry": "Retry",
+  "@commonRetry": {
+    "description": "commonRetry"
+  },
+  "commonTryAgain": "Try again",
+  "@commonTryAgain": {
+    "description": "commonTryAgain"
+  }
+}

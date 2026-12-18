@@ -1,8 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:volt/lessons/lesson_models.dart';
-import 'package:volt/voltSim/sim_display_options.dart';
-import 'package:volt/voltSim/voltSim_Engine/sim_controller.dart';
-import 'package:volt/voltSim/voltsim_prefs.dart';
+import 'package:voltsim/voltSim/sim_display_options.dart';
+import 'package:voltsim/voltSim/voltSim_Engine/sim_controller.dart';
+import 'package:voltsim/voltSim/voltsim_prefs.dart';
 
 void main() {
   test('lesson settings are stored with the window and survive JSON', () {

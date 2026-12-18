@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/app_theme.dart';
-import 'volt_mascot.dart';
+import 'package:voltsim/widgets/volt_mascot.dart';
 
 /// The list card used across the app (Learn lessons, Lab circuits, Profile
 /// completed lessons): a tonal tile with no border, a leading disc or icon,

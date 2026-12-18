@@ -2,8 +2,9 @@ import 'package:flutter/foundation.dart' show kDebugMode, debugPrint;
 import 'package:google_sign_in/google_sign_in.dart';
 import '../account/delete_account_screen.dart';
 import '../legal/privacy_policy_screen.dart';
+import '../subscription/plus_screen.dart';
 import '../notifications/notification_service.dart';
-import '../voltSim/sound_service.dart';
+import 'package:voltsim/voltSim/sound_service.dart';
 import '../notifications/notification_settings_screen.dart';
 import 'package:material_ui/material_ui.dart';
 import '../l10n/app_localizations.dart';
@@ -12,7 +13,7 @@ import '../data/media_repository.dart';
 import '../data/volt_repository.dart';
 import '../theme/app_theme.dart';
 import '../widget/volt_item_card.dart';
-import '../widget/volt_mascot.dart' show VoltEmotion;
+import 'package:voltsim/widgets/volt_mascot.dart' show VoltEmotion;
 import '../admin/admin_lessons_screen.dart';
 import '../admin/admin_panel_screen.dart';
 import '../community/community_widgets.dart'
@@ -771,6 +772,12 @@ class SettingsScreen extends StatelessWidget {
                 builder: (_) => const InstructorApplicationScreen(),
               ),
             ),
+          ),
+          const SizedBox(height: 22),
+          _SettingsTile(
+            icon: Icons.bolt_rounded,
+            label: 'Volt Plus',
+            onTap: () => PlusScreen.open(context),
           ),
           const SizedBox(height: 22),
           _SettingsGroupTitle(l10n.settingsPrivacyAccount),

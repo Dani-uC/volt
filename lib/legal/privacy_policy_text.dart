@@ -21,7 +21,7 @@ const kDeleteAccountUrl = 'https://volt-legals.volt-circuits.workers.dev/delete-
 const kPrivacyEmail = 'volt.circuits@gmail.com';
 
 const kPolicyIntro = <String>[
-  "Effective date: 15 December 2026 · Last updated: 15 December 2026",
+  "Effective date: 15 December 2026 · Last updated: 17 December 2026",
   "Volt (\"Volt\", \"we\", \"us\", \"our\") is a mobile app that teaches electronics through short lessons, a circuit simulator called VoltSim, an AI assistant and a learner community. This policy explains what personal information we collect, why we collect it, who we share it with, and the choices you have. By creating an account or using Volt you agree to this policy.",
   "Volt is operated by an individual developer based in Nsukka, Enugu, Nigeria, using the **Troonics** brand name. Troonics is a brand name and is not presented as an incorporated company. For privacy questions or requests, contact the operator at **volt.circuits@gmail.com**.",
 ];
@@ -78,6 +78,7 @@ const kPolicySections = <PolicySection>[
     PolicyBlock.ul([
       "**Supabase**, our backend provider, which hosts our database, authentication, file storage and server functions. Professional credential documents uploaded for verification are stored in Supabase Storage and are accessible only to the Volt administrator.",
       "**Google services**, including Google Sign-In (if you choose it), the Gemini AI model that powers the VoltSim AI assistant and automated content moderation, and Firebase Cloud Messaging for push-notification delivery on supported devices. Text you send to the assistant (and relevant circuit details) is sent to Google for processing through our server. Firebase Cloud Messaging may process your device registration token and message-delivery information. Please do not put sensitive personal information in AI prompts.",
+      "**RevenueCat** and **Google Play**, if you buy Volt Plus. Google Play takes the payment; we never see your card details. RevenueCat receives your Volt account ID and purchase information so we can turn your subscription on and off.",
       "**Your device's speech recognition service** (provided by Apple or Google, depending on your device) if you use voice dictation.",
       "**Other learners**, as described in section 3.",
       "**Authorities or advisers**, if we are required by law, or need to protect the rights, safety and security of our users, Volt or the public.",

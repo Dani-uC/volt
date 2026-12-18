@@ -4,7 +4,7 @@ import 'package:flutter/foundation.dart'
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../theme/app_theme.dart';
-import '../widget/volt_mascot.dart';
+import 'package:voltsim/widgets/volt_mascot.dart';
 import '../notifications/push_notification_service.dart';
 
 const _seenKey = 'onboarding_seen';

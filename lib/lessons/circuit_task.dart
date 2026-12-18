@@ -17,10 +17,10 @@ library;
 
 import 'dart:async';
 
-import '../voltSim/circuit_model.dart';
-import '../voltSim/component_limits.dart' show isBlown;
-import '../voltSim/component_palette.dart' show kComponentPalette;
-import '../voltSim/voltSim_Engine/sim_controller.dart';
+import 'package:voltsim/voltSim/circuit_model.dart';
+import 'package:voltsim/voltSim/component_limits.dart' show isBlown;
+import 'package:voltsim/voltSim/component_palette.dart' show kComponentPalette;
+import 'package:voltsim/voltSim/voltSim_Engine/sim_controller.dart';
 import 'lesson_circuit.dart';
 import 'unit_format.dart';
 

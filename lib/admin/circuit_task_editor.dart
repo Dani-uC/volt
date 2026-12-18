@@ -5,7 +5,7 @@ import '../lessons/lesson_models.dart';
 import '../lessons/lesson_ui.dart';
 import '../lessons/unit_format.dart';
 import '../theme/app_theme.dart';
-import '../voltSim/voltsim_screen.dart';
+import 'package:voltsim/voltSim/voltsim_screen.dart';
 import 'admin_widgets.dart';
 
 /// Editor for a "Build a circuit" step's task: optional starting circuit,

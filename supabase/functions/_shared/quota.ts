@@ -7,18 +7,22 @@ type Admin = any; // supabase-js client (service role)
 
 export interface QuotaRule {
   kind: string;
-  bucket: "minute" | "day";
+  bucket: "minute" | "day" | "month";
   limit: number;
 }
 
-export function bucketKey(kind: "minute" | "day", now = new Date()): string {
+export function bucketKey(kind: "minute" | "day" | "month", now = new Date()): string {
   const iso = now.toISOString(); // 2026-11-28T14:06:12.000Z (UTC)
-  return kind === "day" ? iso.slice(0, 10) : iso.slice(0, 16);
+  return iso.slice(0, kind === "month" ? 7 : kind === "day" ? 10 : 16);
 }
 
 /** Seconds until the current bucket rolls over (for Retry-After). */
-export function secondsUntilReset(kind: "minute" | "day", now = new Date()): number {
+export function secondsUntilReset(kind: "minute" | "day" | "month", now = new Date()): number {
   if (kind === "minute") return 60 - now.getUTCSeconds();
+  if (kind === "month") {
+    const first = Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1);
+    return Math.max(1, Math.ceil((first - now.getTime()) / 1000));
+  }
   const next = Date.UTC(
     now.getUTCFullYear(),
     now.getUTCMonth(),

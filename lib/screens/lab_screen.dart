@@ -2,15 +2,15 @@ import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
 import '../l10n/app_localizations.dart';
-import 'package:volt/voltSim/circuit_cloud.dart';
-import 'package:volt/voltSim/circuit_serializer.dart';
-import 'package:volt/voltSim/local_circuits.dart';
-import 'package:volt/voltSim/simulator_shell.dart';
-import 'package:volt/voltSim/voltsim_screen.dart' show SimulatorMode;
+import 'package:voltsim/voltSim/circuit_cloud.dart';
+import 'package:voltsim/voltSim/circuit_serializer.dart';
+import 'package:voltsim/voltSim/local_circuits.dart';
+import 'package:voltsim/voltSim/simulator_shell.dart';
+import 'package:voltsim/voltSim/voltsim_screen.dart' show SimulatorMode;
 import '../data/volt_repository.dart';
 import '../theme/app_theme.dart';
 import '../widget/volt_item_card.dart';
-import '../widget/volt_mascot.dart';
+import 'package:voltsim/widgets/volt_mascot.dart';
 
 class LabScreen extends StatefulWidget {
   const LabScreen({super.key});

@@ -5,7 +5,7 @@ import '../localization/locale_controller.dart';
 import '../theme/app_theme.dart';
 import '../widget/async_states.dart';
 import '../widget/volt_item_card.dart';
-import '../widget/volt_mascot.dart';
+import 'package:voltsim/widgets/volt_mascot.dart';
 import '../lessons/lesson_player_screen.dart';
 import '../community/share_progress.dart';
 

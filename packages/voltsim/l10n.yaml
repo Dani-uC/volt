@@ -1,0 +1,5 @@
+arb-dir: lib/l10n
+template-arb-file: voltsim_en.arb
+output-localization-file: voltsim_localizations.dart
+output-class: VoltSimLocalizations
+nullable-getter: false

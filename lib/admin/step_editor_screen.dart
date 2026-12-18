@@ -15,7 +15,7 @@ import '../lessons/lesson_player_screen.dart';
 import '../lessons/lesson_ui.dart';
 import '../lessons/unit_format.dart';
 import '../theme/app_theme.dart';
-import '../voltSim/voltsim_screen.dart';
+import 'package:voltsim/voltSim/voltsim_screen.dart';
 import 'admin_lessons_screen.dart' show adminSegmented;
 import 'admin_widgets.dart';
 import 'circuit_task_editor.dart';

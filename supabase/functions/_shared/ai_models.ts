@@ -48,6 +48,7 @@ export interface PriceStep extends Price {
  * higher step automatically.
  */
 export const DEFAULT_SCHEDULE: Record<string, PriceStep[]> = {
+  "claude-haiku-5-5": [{ from: "2000-01-01", in: 0.10, out: 0.50, cached: 0.01 }], // prompts up to 100k
   "gemini-3.5-flash-lite": [{ from: "2000-01-01", in: 0.30, out: 2.50, cached: 0.03 }],
   "gemini-3.8-flash": [
     { from: "2000-01-01", in: 0.75, out: 3.75, cached: 0.075 },

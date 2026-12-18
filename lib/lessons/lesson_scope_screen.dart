@@ -1,10 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/app_theme.dart';
-import '../voltSim/circuit_model.dart';
-import '../voltSim/sim_output_panel.dart';
-import '../voltSim/voltSim_Engine/scope_trace.dart';
-import '../voltSim/voltSim_Engine/sim_controller.dart';
+import 'package:voltsim/voltSim/circuit_model.dart';
+import 'package:voltsim/voltSim/sim_output_panel.dart';
+import 'package:voltsim/voltSim/voltSim_Engine/scope_trace.dart';
+import 'package:voltsim/voltSim/voltSim_Engine/sim_controller.dart';
 import 'lesson_models.dart';
 import 'lesson_ui.dart';
 

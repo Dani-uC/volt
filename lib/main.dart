@@ -2,6 +2,8 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter_localizations/flutter_localizations.dart'
     hide GlobalMaterialLocalizations;
 import 'l10n/app_localizations.dart';
+import 'package:voltsim/l10n/voltsim_localizations.dart';
+import 'voltsim_host_app.dart';
 import 'localization/locale_controller.dart';
 import 'package:flutter/foundation.dart'
     show kIsWeb, defaultTargetPlatform, TargetPlatform;
@@ -13,6 +15,7 @@ import 'notifications/notification_service.dart';
 import 'screens/auth_gate.dart';
 import 'screens/onboarding_screen.dart';
 import 'screens/splash_screen.dart';
+import 'supabase_config.dart';
 import 'theme/app_theme.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'notifications/push_notification_service.dart';
@@ -20,8 +23,8 @@ import 'notifications/push_notification_service.dart';
 // Paste your values from Supabase (Connect button or Project Settings -> API).
 // The anon/publishable key is designed to be public in client apps.
 // Never put the service_role / secret key here.
-const _supabaseUrl = 'https://pubcsgtmyaechclyybxw.supabase.co';
-const _supabaseAnonKey = 'sb_publishable_wjuZBiHtjNl57wstC6yzNA_jYE3vToA';
+const _supabaseUrl = kSupabaseUrl;
+const _supabaseAnonKey = kSupabaseAnonKey;
 
 // Google OAuth Web Client ID used by native Android sign-in.
 const googleWebClientId =
@@ -47,6 +50,7 @@ void main() async {
   // Same for the offline dev session.
   await DevSession.restore();
   await localeController.load();
+  installVoltSimHost();
   await AppNotifications.instance.init();
   await PushNotificationService.instance.init();
   final onboardingSeen = await hasSeenOnboarding();
@@ -73,6 +77,7 @@ class VoltApp extends StatelessWidget {
         supportedLocales: kSupportedLocales,
         localizationsDelegates: const [
           AppLocalizations.delegate,
+          VoltSimLocalizations.delegate,
           GlobalMaterialLocalizations.delegate,
           GlobalWidgetsLocalizations.delegate,
           GlobalCupertinoLocalizations.delegate,

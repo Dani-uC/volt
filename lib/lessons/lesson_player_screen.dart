@@ -6,14 +6,14 @@ import '../community/course_space_screen.dart';
 import '../data/volt_repository.dart';
 import '../theme/app_theme.dart';
 import '../volt_badges.dart';
-import '../widget/volt_mascot.dart';
+import 'package:voltsim/widgets/volt_mascot.dart';
 import 'lesson_complete_screen.dart';
 import 'lesson_image.dart';
 import 'lesson_models.dart';
 import 'lesson_ui.dart';
 import 'live_sim_window.dart';
-import '../voltSim/sound_service.dart';
-import '../voltSim/voltsim_screen.dart';
+import 'package:voltsim/voltSim/sound_service.dart';
+import 'package:voltsim/voltSim/voltsim_screen.dart';
 
 enum _Phase { answering, correct, wrong }
 

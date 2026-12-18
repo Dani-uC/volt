@@ -8,10 +8,10 @@ import '../data/volt_repository.dart';
 import '../theme/app_theme.dart';
 import '../volt_badges.dart';
 import '../community/share_progress.dart';
-import '../voltSim/sound_service.dart';
-import '../voltSim/voltsim_screen.dart';
+import 'package:voltsim/voltSim/sound_service.dart';
+import 'package:voltsim/voltSim/voltsim_screen.dart';
 import '../widget/confetti_burst.dart';
-import '../widget/volt_mascot.dart';
+import 'package:voltsim/widgets/volt_mascot.dart';
 import 'lesson_models.dart';
 import 'lesson_ui.dart';
 

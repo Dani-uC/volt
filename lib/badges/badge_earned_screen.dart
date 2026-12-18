@@ -6,7 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../lessons/lesson_ui.dart';
 import '../theme/app_theme.dart';
 import '../volt_badges.dart';
-import '../voltSim/sound_service.dart';
+import 'package:voltsim/voltSim/sound_service.dart';
 import '../widget/confetti_burst.dart';
 
 Color _rarityColor(Rarity r) => switch (r) {
