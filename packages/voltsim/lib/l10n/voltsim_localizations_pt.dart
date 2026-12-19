@@ -4,7 +4,6 @@ import 'voltsim_localizations.dart';
 
 // ignore_for_file: type=lint
 
-/// The translations for Portuguese (`pt`).
 class VoltSimLocalizationsPt extends VoltSimLocalizations {
   VoltSimLocalizationsPt([String locale = 'pt']) : super(locale);
 
@@ -13,17 +12,17 @@ class VoltSimLocalizationsPt extends VoltSimLocalizations {
 
   @override
   String aiAgoDays(int n) {
-    return 'há $n d';
+    return 'há ${n} d';
   }
 
   @override
   String aiAgoHours(int n) {
-    return 'há $n h';
+    return 'há ${n} h';
   }
 
   @override
   String aiAgoMin(int n) {
-    return 'há $n min';
+    return 'há ${n} min';
   }
 
   @override
@@ -39,8 +38,7 @@ class VoltSimLocalizationsPt extends VoltSimLocalizations {
   String get aiAskHint => 'Pergunte ao Volt';
 
   @override
-  String get aiAskIntro =>
-      'Pergunte sobre seu circuito ou peça para eu construir um.';
+  String get aiAskIntro => 'Pergunte sobre seu circuito ou peça para eu construir um.';
 
   @override
   String get aiAssumptions => 'Suposições';
@@ -50,7 +48,7 @@ class VoltSimLocalizationsPt extends VoltSimLocalizations {
 
   @override
   String aiBuildError(String error) {
-    return 'Não consegui usar esse circuito, então nada foi alterado: $error';
+    return 'Não consegui usar esse circuito, então nada foi alterado: ${error}';
   }
 
   @override
@@ -63,8 +61,7 @@ class VoltSimLocalizationsPt extends VoltSimLocalizations {
   String get aiBuilding => 'Construindo no VoltSim…';
 
   @override
-  String get aiCanSee =>
-      'Posso ver o que está na tela e os últimos resultados da simulação (pressione Executar primeiro para ver tensões e correntes). Anexe uma foto de um esquema ou desenho à mão e eu o construirei no VoltSim, listando tudo o que precisei supor.';
+  String get aiCanSee => 'Posso ver o que está na tela e os últimos resultados da simulação (pressione Executar primeiro para ver tensões e correntes). Anexe uma foto de um esquema ou desenho à mão e eu o construirei no VoltSim, listando tudo o que precisei supor.';
 
   @override
   String get aiChooseGallery => 'Escolher da galeria';
@@ -80,7 +77,7 @@ class VoltSimLocalizationsPt extends VoltSimLocalizations {
 
   @override
   String aiDeleteChatBody(String title) {
-    return '“$title” e todas as suas mensagens serão removidos.';
+    return '“${title}” e todas as suas mensagens serão removidos.';
   }
 
   @override
@@ -91,22 +88,22 @@ class VoltSimLocalizationsPt extends VoltSimLocalizations {
 
   @override
   String aiDiffAdd(String items) {
-    return 'Adicionar: $items';
+    return 'Adicionar: ${items}';
   }
 
   @override
   String aiDiffMore(int count) {
-    return '…e mais $count alterações';
+    return '…e mais ${count} alterações';
   }
 
   @override
   String aiDiffRemove(String items) {
-    return 'Remover: $items';
+    return 'Remover: ${items}';
   }
 
   @override
   String aiDiffWires(Object before, Object after) {
-    return 'Fios: $before → $after';
+    return 'Fios: ${before} → ${after}';
   }
 
   @override
@@ -123,7 +120,7 @@ class VoltSimLocalizationsPt extends VoltSimLocalizations {
 
   @override
   String aiEngineProblem(String message) {
-    return 'O VoltSim relatou um problema com este circuito: $message. Você pode desfazer.';
+    return 'O VoltSim relatou um problema com este circuito: ${message}. Você pode desfazer.';
   }
 
   @override
@@ -145,8 +142,7 @@ class VoltSimLocalizationsPt extends VoltSimLocalizations {
   String get aiLoadError => 'Algo deu errado ao carregar o circuito.';
 
   @override
-  String get aiMicPermission =>
-      'Permita o acesso ao microfone para falar com o assistente.';
+  String get aiMicPermission => 'Permita o acesso ao microfone para falar com o assistente.';
 
   @override
   String get aiNewChat => 'Nova conversa';
@@ -158,8 +154,7 @@ class VoltSimLocalizationsPt extends VoltSimLocalizations {
   String get aiNoSavedChats => 'Nenhuma conversa salva ainda.';
 
   @override
-  String get aiOfflineError =>
-      'Sem conexão com a Internet. Verifique sua rede e tente novamente.';
+  String get aiOfflineError => 'Sem conexão com a Internet. Verifique sua rede e tente novamente.';
 
   @override
   String get aiPastChats => 'Conversas anteriores';
@@ -172,12 +167,11 @@ class VoltSimLocalizationsPt extends VoltSimLocalizations {
 
   @override
   String aiProposedCircuit(int parts, int wires) {
-    return 'Circuito proposto — $parts peças, $wires fios';
+    return 'Circuito proposto — ${parts} peças, ${wires} fios';
   }
 
   @override
-  String get aiReplacesCanvas =>
-      'Isso substitui o que está na tela. Você pode desfazer.';
+  String get aiReplacesCanvas => 'Isso substitui o que está na tela. Você pode desfazer.';
 
   @override
   String get aiSend => 'Enviar';
@@ -216,12 +210,10 @@ class VoltSimLocalizationsPt extends VoltSimLocalizations {
   String get aiSuggestExplainDigital => 'Explique o que meu circuito faz';
 
   @override
-  String get aiSuggestHalfAdder =>
-      'Construa um meio somador com duas chaves e LEDs';
+  String get aiSuggestHalfAdder => 'Construa um meio somador com duas chaves e LEDs';
 
   @override
-  String get aiSuggestLed9v =>
-      'Construa um circuito com LED alimentado por 9 V';
+  String get aiSuggestLed9v => 'Construa um circuito com LED alimentado por 9 V';
 
   @override
   String get aiSuggestRcFilter => 'Construa um filtro passa-baixa RC de 1 kHz';
@@ -236,8 +228,7 @@ class VoltSimLocalizationsPt extends VoltSimLocalizations {
   String get aiTestRanClean => 'Testado no simulador: roda sem erros.';
 
   @override
-  String get aiTestRanFixed =>
-      'Testado no simulador. O Volt encontrou um problema, corrigiu-o e agora roda sem erros.';
+  String get aiTestRanFixed => 'Testado no simulador. O Volt encontrou um problema, corrigiu-o e agora roda sem erros.';
 
   @override
   String get aiThanksBad => 'Obrigado, isso ajuda o Volt a melhorar.';
@@ -255,8 +246,7 @@ class VoltSimLocalizationsPt extends VoltSimLocalizations {
   String get aiUndone => 'Desfeito';
 
   @override
-  String get aiVoiceUnavailable =>
-      'A entrada de voz não está disponível. Verifique as permissões de microfone e reconhecimento de voz.';
+  String get aiVoiceUnavailable => 'A entrada de voz não está disponível. Verifique as permissões de microfone e reconhecimento de voz.';
 
   @override
   String get commonCancel => 'Cancelar';
@@ -275,4 +265,5 @@ class VoltSimLocalizationsPt extends VoltSimLocalizations {
 
   @override
   String get commonTryAgain => 'Tentar novamente';
+
 }

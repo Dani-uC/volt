@@ -42,6 +42,14 @@ ComponentDef digitalDefFor(DigitalPartInfo info) {
     case 'dgClock':
       size = const Size(6, 4);
       pins = const [Offset(6, 2)];
+    case 'dgMcu':
+      // Board: 11 pins down the left (D0-D10), 11 down the right
+      // (D11-D13, A0-A5, 5V, GND).
+      size = const Size(10, 24);
+      pins = [
+        for (var i = 0; i < 11; i++) Offset(0, 2.0 + 2.0 * i),
+        for (var i = 0; i < 11; i++) Offset(10, 2.0 + 2.0 * i),
+      ];
     case 'dgConst0':
     case 'dgConst1':
     case 'dgPullUp':
@@ -74,6 +82,22 @@ ComponentDef digitalDefFor(DigitalPartInfo info) {
 /// Every digital part as a placeable definition, in palette order.
 final List<ComponentDef> kDigitalPalette = [
   for (final info in kDigitalParts) digitalDefFor(info),
+];
+
+/// Logic parts for the merged Circuit tab's parts drawer (no annotations,
+/// names prefixed so they sit apart from the analog categories).
+final List<MapEntry<String, List<ComponentDef>>> kLogicCategoriesForMixed = [
+  // Parts that exist only in Mixed mode.
+  MapEntry('Mixed: Microcontrollers', [
+    for (var i = 0; i < kDigitalParts.length; i++)
+      if (kDigitalParts[i].category == kCatMcu) kDigitalPalette[i],
+  ]),
+  for (final e in kDigitalCategories)
+    if (e.value.isNotEmpty && !e.value.every((d) => d.isLabel))
+      MapEntry('Logic: ${e.key}', [
+        for (final d in e.value)
+          if (!d.isLabel) d,
+      ]),
 ];
 
 /// Palette entries grouped for the parts drawer, in category order.

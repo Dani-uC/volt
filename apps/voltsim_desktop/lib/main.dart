@@ -1,4 +1,4 @@
-// VoltSim for desktop (Linux, Windows).
+// VoltSim for desktop (Linux, Windows, macOS).
 //
 // This app is a thin shell. The simulator, the AI assistant and the
 // circuit files all come from the shared `voltsim` package, the same code
@@ -6,14 +6,21 @@
 //
 //   flutter run   -d linux   (from apps/voltsim_desktop)
 //   flutter build linux --release
+import 'dart:convert' show jsonDecode;
 import 'dart:ui' show PlatformDispatcher;
 
-import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:flutter_localizations/flutter_localizations.dart'
+    hide GlobalMaterialLocalizations;
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:voltsim/host/voltsim_host.dart';
 import 'package:voltsim/l10n/voltsim_localizations.dart';
+import 'package:voltsim/voltSim/circuit_file_io.dart'
+    show readCircuitFileAtPath;
+import 'package:voltsim/voltSim/desktop/workbench.dart'
+    show voltsimDesktopTheme;
 import 'package:voltsim/voltSim/simulator_shell.dart';
+import 'package:voltsim/voltSim/voltsim_screen.dart' show SimulatorMode;
 
 import 'account/account_store.dart';
 import 'account/login_screen.dart';
@@ -21,8 +28,22 @@ import 'config.dart';
 
 final AccountStore account = AccountStore();
 
-Future<void> main() async {
+/// A .voltsim file the app was started with (double-click / "Open with").
+String? _startupJson;
+String? _startupName;
+String? _startupPath;
+
+Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
+  for (final a in args) {
+    final text = await readCircuitFileAtPath(a);
+    if (text != null) {
+      _startupJson = text;
+      _startupName = a.split(RegExp(r'[/\\]')).last;
+      _startupPath = a;
+      break;
+    }
+  }
   try {
     // Restores the saved session from disk; needs no internet.
     await Supabase.initialize(
@@ -49,8 +70,9 @@ Future<void> main() async {
             ? 'You are offline. Connect to the internet to use this.'
             : null;
       },
-      // Desktop: no past-chats list, no community sharing, no Plus screen.
-      features: const VoltSimFeatures(pastChats: false),
+      // Desktop: no community sharing and no Plus screen. Past chats stay,
+      // shown as a dialog instead of the phone's bottom drawer.
+      features: const VoltSimFeatures(workbenchChrome: true),
       accountLabel: () => account.email,
       onAccount: _confirmSignOut,
     ),
@@ -107,15 +129,8 @@ class VoltSimDesktopApp extends StatelessWidget {
       title: 'VoltSim',
       debugShowCheckedModeBanner: false,
       themeMode: ThemeMode.dark,
-      theme: ThemeData(brightness: Brightness.dark, useMaterial3: true),
-      darkTheme: ThemeData(
-        brightness: Brightness.dark,
-        useMaterial3: true,
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF35D6B0),
-          brightness: Brightness.dark,
-        ),
-      ),
+      theme: voltsimDesktopTheme(),
+      darkTheme: voltsimDesktopTheme(),
       locale: _deviceLocale(),
       supportedLocales: VoltSimLocalizations.supportedLocales,
       localizationsDelegates: const [
@@ -127,9 +142,25 @@ class VoltSimDesktopApp extends StatelessWidget {
       home: ListenableBuilder(
         listenable: account,
         builder: (context, _) => account.hasAccount
-            ? const SimulatorShell()
+            ? SimulatorShell(
+                initialMode: _startupMode(),
+                initialCircuitJson: _startupJson,
+                initialCircuitName: _startupName,
+                initialPath: _startupPath,
+              )
             : LoginScreen(account: account),
       ),
     );
   }
+}
+
+SimulatorMode _startupMode() {
+  final text = _startupJson;
+  if (text == null) return SimulatorMode.analog;
+  try {
+    final d = jsonDecode(text);
+    if (d is Map && d['simulator'] == 'digital') return SimulatorMode.digital;
+    if (d is Map && d['simulator'] == 'circuit') return SimulatorMode.circuit;
+  } catch (_) {}
+  return SimulatorMode.analog;
 }

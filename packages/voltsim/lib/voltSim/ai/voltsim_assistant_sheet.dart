@@ -11,6 +11,7 @@ import 'package:intl/intl.dart' show DateFormat;
 import 'package:material_ui/material_ui.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 
+import '../../host/platform.dart';
 import '../../host/voltsim_host.dart';
 import '../../l10n/voltsim_localizations.dart';
 import '../../util/image_tools.dart' show compressImage;
@@ -209,6 +210,9 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
 
   bool get _digital => widget.sim.isDigital;
 
+  /// The Volt mascot is a phone-app touch; the desktop app has none.
+  bool get _showMascot => !VoltSimHost.instance.features.workbenchChrome;
+
   String? get _uid => VoltSimHost.instance.userId();
 
   @override
@@ -323,21 +327,31 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
 
   Future<void> _openHistory() async {
     if (_busy) return;
-    final picked = await showModalBottomSheet<String>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      backgroundColor: _panel,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (_) => _HistorySheet(
-        currentId: _sessionId,
-        onDeletedCurrent: () {
-          if (mounted) _newChat();
-        },
-      ),
+    Widget sheet() => _HistorySheet(
+      currentId: _sessionId,
+      onDeletedCurrent: () {
+        if (mounted) _newChat();
+      },
     );
+    // Desktop: a centered dialog. Phone: the bottom drawer.
+    final picked = isDesktopPlatform
+        ? await showDialog<String>(
+            context: context,
+            builder: (_) => Dialog(
+              backgroundColor: _panel,
+              child: SizedBox(width: 520, child: sheet()),
+            ),
+          )
+        : await showModalBottomSheet<String>(
+            context: context,
+            isScrollControlled: true,
+            useSafeArea: true,
+            backgroundColor: _panel,
+            shape: const RoundedRectangleBorder(
+              borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+            ),
+            builder: (_) => sheet(),
+          );
     if (picked != null && picked != _sessionId && mounted) {
       _openSession(picked);
     }
@@ -399,6 +413,11 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
   }
 
   void _chooseImageSource() {
+    // No camera on desktop: go straight to the file dialog.
+    if (isDesktopPlatform) {
+      _pickImage(ImageSource.gallery);
+      return;
+    }
     showModalBottomSheet<void>(
       context: context,
       backgroundColor: _panel,
@@ -938,20 +957,22 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
     padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
     child: Row(
       children: [
-        Container(
-          width: 42,
-          height: 42,
-          decoration: const BoxDecoration(
-            color: Color(0x2246F0A0),
-            shape: BoxShape.circle,
+        if (_showMascot) ...[
+          Container(
+            width: 42,
+            height: 42,
+            decoration: const BoxDecoration(
+              color: Color(0x2246F0A0),
+              shape: BoxShape.circle,
+            ),
+            alignment: Alignment.center,
+            child: VoltMascot(
+              size: 36,
+              emotion: _busy ? VoltEmotion.thinking : VoltEmotion.happy,
+            ),
           ),
-          alignment: Alignment.center,
-          child: VoltMascot(
-            size: 36,
-            emotion: _busy ? VoltEmotion.thinking : VoltEmotion.happy,
-          ),
-        ),
-        const SizedBox(width: 10),
+          const SizedBox(width: 10),
+        ],
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -1010,8 +1031,12 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
     return ListView(
       padding: const EdgeInsets.all(20),
       children: [
-        const Center(child: VoltMascot(size: 120, emotion: VoltEmotion.excited)),
-        const SizedBox(height: 8),
+        if (_showMascot) ...[
+          const Center(
+            child: VoltMascot(size: 120, emotion: VoltEmotion.excited),
+          ),
+          const SizedBox(height: 8),
+        ],
         Center(
           child: Text(
             l10n.aiHi,
@@ -1065,12 +1090,14 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
         padding: const EdgeInsets.symmetric(vertical: 6),
         child: Row(
           children: [
-            const SizedBox(
-              width: 44,
-              height: 44,
-              child: VoltMascot(size: 44, emotion: VoltEmotion.thinking),
-            ),
-            const SizedBox(width: 8),
+            if (_showMascot) ...[
+              const SizedBox(
+                width: 44,
+                height: 44,
+                child: VoltMascot(size: 44, emotion: VoltEmotion.thinking),
+              ),
+              const SizedBox(width: 8),
+            ],
             Flexible(
               child: ListenableBuilder(
                 listenable: log ?? const AlwaysStoppedAnimation<double>(0),
@@ -1249,6 +1276,7 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        if (_showMascot) ...[
         SizedBox(
           width: 34,
           height: 34,
@@ -1270,6 +1298,7 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
               : const VoltMascot(size: 34, emotion: VoltEmotion.happy),
         ),
         const SizedBox(width: 6),
+        ],
         Flexible(
       child: Container(
         margin: const EdgeInsets.only(bottom: 12, right: 12),
@@ -1640,6 +1669,7 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
             ),
           ),
         ),
+        if (voiceInputSupported)
         Padding(
           padding: EdgeInsets.only(bottom: 6, right: (canSend || _busy) ? 0 : 8),
           child: IconButton(

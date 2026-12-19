@@ -19,13 +19,31 @@ class TracePoint {
   final Logic value;
 }
 
+/// What the logic analyzer needs from a source of logic waveforms. The
+/// digital simulator implements it directly; the analog engine implements
+/// it for the logic parts of a mixed circuit.
+abstract interface class LogicSource implements Listenable {
+  List<DigitalSignal> get logicSignals;
+  Set<int> get logicWatched;
+  Map<int, List<TracePoint>> get logicTraces;
+  double get logicWindowNs;
+  int get logicTimeNs;
+  List<String> get logicErrors;
+  String? get logicEngineError;
+  bool get logicSupportsStepping;
+  void logicStepOnce();
+  void logicZoomIn();
+  void logicZoomOut();
+  void logicToggleWatch(int net);
+}
+
 /// Runs the event-driven logic engine for the shared simulator UI.
 ///
 /// It plugs into the same canvas, toolbar and properties panel as the analog
 /// `SimController` through [SimView]. Simulation time advances in real time
 /// multiplied by [speed], so a 1 Hz clock really blinks once a second at 1x
 /// and a 1 MHz clock can be slowed to something visible.
-class DigitalSimController extends SimView {
+class DigitalSimController extends SimView implements LogicSource {
   DigitalSimController();
 
   // ---- logic colours (shared by wires and symbols) ----------------------
@@ -40,6 +58,32 @@ class DigitalSimController extends SimView {
     Logic.x => colorUnknown,
     Logic.z => colorFloating,
   };
+
+  // ---- LogicSource --------------------------------------------------------
+  @override
+  List<DigitalSignal> get logicSignals => signals;
+  @override
+  Set<int> get logicWatched => watched;
+  @override
+  Map<int, List<TracePoint>> get logicTraces => traces;
+  @override
+  double get logicWindowNs => windowNs;
+  @override
+  int get logicTimeNs => timeNs;
+  @override
+  List<String> get logicErrors => errors;
+  @override
+  String? get logicEngineError => engineError;
+  @override
+  bool get logicSupportsStepping => supportsStepping;
+  @override
+  void logicStepOnce() => stepOnce();
+  @override
+  void logicZoomIn() => zoomIn();
+  @override
+  void logicZoomOut() => zoomOut();
+  @override
+  void logicToggleWatch(int net) => toggleWatch(net);
 
   // ---- speed ------------------------------------------------------------
   /// Simulated seconds per real second.

@@ -632,7 +632,7 @@ class CircuitCanvasState extends State<CircuitCanvas> {
   /// Tap targets over hand-operated digital inputs on a read-only board.
   List<Widget> _readOnlyInputTargets() {
     final sim = widget.sim;
-    if (!sim.isDigital) return const [];
+    if (!sim.showsLogic) return const [];
     return [
       for (final c in widget.board.components.values)
         if (sim.floatingToggleLabel(c) != null)
@@ -1835,8 +1835,9 @@ class _AnimatedComponentSymbolState extends State<_AnimatedComponentSymbol>
       widget.component.def.engineType == 'dcMotor' ||
       widget.component.def.engineType == 'acMotor';
   bool get _isLed => widget.component.def.engineType == 'led';
+  bool get _isLogic => widget.sim.isLogicPart(widget.component);
   bool get _needsSimulationUpdates =>
-      _isMotor || _isLed || widget.sim.isDigital;
+      _isMotor || _isLed || _isLogic;
 
   /// Last pin levels drawn (digital parts), to repaint only on change.
   List<int>? _lastLevels;
@@ -1936,7 +1937,7 @@ class _AnimatedComponentSymbolState extends State<_AnimatedComponentSymbol>
       setState(() {});
       return;
     }
-    if (widget.sim.isDigital) {
+    if (_isLogic) {
       final levels = widget.sim.pinLevelsFor(widget.component);
       if (!_sameLevels(levels, _lastLevels)) {
         _lastLevels = levels;
@@ -1954,7 +1955,7 @@ class _AnimatedComponentSymbolState extends State<_AnimatedComponentSymbol>
       if (oldType == 'led' ||
           oldType == 'dcMotor' ||
           oldType == 'acMotor' ||
-          oldWidget.sim.isDigital) {
+          oldWidget.sim.isLogicPart(oldWidget.component)) {
         oldWidget.sim.removeListener(_onSimulationChanged);
       }
       if (_needsSimulationUpdates) widget.sim.addListener(_onSimulationChanged);
@@ -2008,7 +2009,7 @@ class _AnimatedComponentSymbolState extends State<_AnimatedComponentSymbol>
     final pulse = _ledPulse;
     final pulseFactor = pulse == null ? 1.0 : 0.82 + pulse.value * 0.18;
     final ledIntensity = baseLedIntensity * pulseFactor;
-    final pinLevels = widget.sim.isDigital
+    final pinLevels = _isLogic
         ? widget.sim.pinLevelsFor(widget.component)
         : null;
     _lastLevels = pinLevels;

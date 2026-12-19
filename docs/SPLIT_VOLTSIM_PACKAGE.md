@@ -50,8 +50,8 @@ flutter pub get && flutter analyze && flutter run
 # package tests (simulator, engine, mixed signal)
 cd packages/voltsim && flutter pub get && flutter gen-l10n && flutter test
 
-# desktop app, first time only: create the Linux/Windows runner folders
-cd apps/voltsim_desktop && flutter create --platforms=linux,windows . && flutter pub get
+# desktop app, first time only: create the runner folders (see DESKTOP_BUILD.md)
+cd apps/voltsim_desktop && flutter create --platforms=linux,windows,macos . && flutter pub get
 flutter run -d linux
 flutter build linux --release
 ```

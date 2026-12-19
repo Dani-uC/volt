@@ -1,6 +1,7 @@
 import '../../digitalSim/engine/digital_build.dart';
 import '../../digitalSim/engine/digital_circuit.dart';
 import '../../digitalSim/engine/logic.dart';
+import '../../mcu/mcu_element.dart';
 import 'component.dart';
 import 'mna_solver.dart' show Solution;
 
@@ -49,6 +50,18 @@ class DigitalEvent {
   final int timeNs;
 }
 
+/// Text produced by one microcontroller since the last snapshot.
+class McuOutput {
+  const McuOutput(this.label, this.text, {this.error});
+  final String label;
+
+  /// Serial text printed by the sketch.
+  final String text;
+
+  /// A compile or runtime error, reported once.
+  final String? error;
+}
+
 /// Owns the digital circuit that runs next to the analog solver and keeps
 /// the two in step. The analog step is the clock: before each analog step
 /// the digital side is advanced to that time; after it, analog voltages are
@@ -88,11 +101,38 @@ class MixedSignalHost {
     digital.advanceTo(ns, maxInstants: maxInstantsPerStep);
   }
 
+  /// Serial text and errors from the microcontrollers since the last call.
+  List<McuOutput> drainMcuOutput() {
+    final out = <McuOutput>[];
+    for (final e in digital.elements) {
+      if (e is! McuElement) continue;
+      final text = e.drainSerial();
+      final error = e.takeError();
+      if (text.isNotEmpty || error != null) {
+        out.add(McuOutput(e.label, text, error: error));
+      }
+    }
+    return out;
+  }
+
+  /// Types [text] into the serial input of the MCU called [label].
+  void sendSerial(String label, String text) {
+    for (final e in digital.elements) {
+      if (e is McuElement && e.label == label) e.receive(text);
+    }
+  }
+
   /// Builds one bridge element per mixed net.
-  List<MixedNetBridge> buildBridges() => [
-    for (final b in setup.bridges)
-      MixedNetBridge(host: this, node: b.node, digitalNet: b.digitalNet, drives: b.drives),
-  ];
+  List<MixedNetBridge> buildBridges() {
+    final bridges = [
+      for (final b in setup.bridges)
+        MixedNetBridge(host: this, node: b.node, digitalNet: b.digitalNet, drives: b.drives),
+    ];
+    final byNet = {for (final b in bridges) b.digitalNet: b};
+    digital.analogRefVolts = setup.vHigh;
+    digital.analogVoltage = (net) => byNet[net]?.lastVolts;
+    return bridges;
+  }
 }
 
 /// Connects one analog node to one digital net.
@@ -136,6 +176,9 @@ class MixedNetBridge implements Element, TimeDependentElement, TransientElement 
   /// Last logic level read from the analog side.
   Logic get senseLevel => _level;
 
+  /// Last analog voltage seen on this net (null before the first step).
+  double? lastVolts;
+
   @override
   int get extraUnknowns => 0;
 
@@ -176,6 +219,7 @@ class MixedNetBridge implements Element, TimeDependentElement, TransientElement 
   @override
   void updateState(Solution s) {
     final v = node == 0 ? 0.0 : s.voltage(node);
+    lastVolts = v;
     final vHigh = host.setup.vHigh;
     var next = _level;
     if (v >= vHigh * highFraction) {

@@ -1,3 +1,6 @@
+import '../../mcu/mcu_element.dart' show mcuPinNames;
+import '../../mcu/mcu_examples.dart' show kMcuStarterSketch;
+
 /// Single source of truth for every digital part: its display name, engine
 /// type, pin names and which pins are inputs or outputs.
 ///
@@ -36,6 +39,9 @@ const String kCatSeq = 'Flip-Flops & Latches';
 const String kCatRegs = 'Registers & Counters';
 const String kCatMem = 'Memory';
 const String kCatMisc = 'Timing & Misc';
+
+/// Mixed-signal only: never shown in the Digital mode palette.
+const String kCatMcu = 'Microcontrollers';
 
 const List<String> kDigitalCategoryOrder = [
   kCatInputs,
@@ -335,6 +341,16 @@ List<DigitalPartInfo> _buildParts() {
       params: const {'delayNs': 1},
     ),
 
+    // ---- microcontrollers (Mixed mode only) ------------------------
+    DigitalPartInfo(
+      'Arduino-style MCU',
+      'dgMcu',
+      kCatMcu,
+      const [],
+      mcuPinNames(),
+      params: {'code': kMcuStarterSketch},
+    ),
+
     // ---- timing & misc ---------------------------------------------
     const DigitalPartInfo(
       'Delay element',
@@ -399,6 +415,8 @@ String digitalReferencePrefix(String engineType) {
     case 'dgRom16x4':
     case 'dgRam16x4':
       return 'MEM';
+    case 'dgMcu':
+      return 'MCU';
   }
   final info = kDigitalPartByEngineType[engineType];
   if (info != null && info.category == kCatGates) return 'G';

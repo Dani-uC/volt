@@ -26,6 +26,8 @@
 
 import 'dart:async';
 import 'dart:isolate';
+import '../../digitalSim/engine/digital_elements.dart'
+    show InputElement, ClockElement;
 import 'mna_solver.dart';
 import 'component.dart';
 import 'mixed_signal.dart';
@@ -185,6 +187,13 @@ class SetValueCmd implements EngineCommand {
   SetValueCmd(this.label, this.value);
 }
 
+/// Text typed into a microcontroller's serial monitor.
+class McuSerialInCmd implements EngineCommand {
+  final String label;
+  final String text;
+  McuSerialInCmd(this.label, this.text);
+}
+
 class StartCmd implements EngineCommand {
   /// Legacy fixed-work mode: how many internal steps to run per output tick.
   /// Used only when [timeScale] is null (kept for deterministic tests).
@@ -256,6 +265,9 @@ class SimulationSnapshot implements EngineEvent {
   /// Current level of every digital net (mixed circuits), else empty.
   final List<Logic> digitalValues;
 
+  /// Serial output and errors of microcontrollers since the last snapshot.
+  final List<McuOutput> mcuOutput;
+
   SimulationSnapshot(
     this.simTime,
     this.nodeVoltages,
@@ -268,6 +280,7 @@ class SimulationSnapshot implements EngineEvent {
     this.stepsPerSecond = 0.0,
     this.digitalEvents = const [],
     this.digitalValues = const [],
+    this.mcuOutput = const [],
   });
 }
 
@@ -1962,6 +1975,7 @@ void _engineMain(SendPort mainSendPort) {
       achievedSpeed: state.achievedSpeed,
       stepsPerSecond: state.stepsPerSecond,
       digitalEvents: state.mixed?.drainEvents() ?? const [],
+      mcuOutput: state.mixed?.drainMcuOutput() ?? const [],
       digitalValues: state.mixed == null
           ? const []
           : [
@@ -2388,9 +2402,15 @@ void _engineMain(SendPort mainSendPort) {
           CircuitLoadResultEvent(message.requestId, false, error: error),
         );
       }
+    } else if (message is McuSerialInCmd) {
+      state.mixed?.sendSerial(message.label, message.text);
     } else if (message is SetValueCmd) {
       final e = state.byLabel[message.label];
       if (e == null) {
+        // Logic parts of a mixed circuit live in the digital engine.
+        if (state.mixed != null && _applyDigitalValue(state.mixed!, message)) {
+          return;
+        }
         mainSendPort.send(
           EngineErrorEvent('Unknown component label: ${message.label}'),
         );
@@ -2457,6 +2477,25 @@ void _engineMain(SendPort mainSendPort) {
 // =====================================================================
 // UI-isolate side -- this is what your Flutter widgets talk to.
 // =====================================================================
+
+/// Live edit of a logic part (toggle, 4-bit input, clock) in a mixed
+/// circuit. Returns false when no logic part has that label.
+bool _applyDigitalValue(MixedSignalHost host, SetValueCmd message) {
+  for (final el in host.digital.elements) {
+    if (el.label != message.label) continue;
+    if (el is InputElement) {
+      (el as InputElement).setValue(message.value.round());
+    } else if (el is ClockElement) {
+      el.setFrequency(message.value);
+    } else {
+      return false;
+    }
+    // Apply the zero-time consequences of the edit right away.
+    host.digital.advanceTo(host.digital.timeNs);
+    return true;
+  }
+  return false;
+}
 
 class CircuitEngineHandle {
   Isolate? _isolate;
@@ -2533,6 +2572,9 @@ class CircuitEngineHandle {
 
   void setValue(String label, double value) =>
       _commandPort?.send(SetValueCmd(label, value));
+
+  void sendSerial(String label, String text) =>
+      _commandPort?.send(McuSerialInCmd(label, text));
 
   /// Starts (or re-times) the simulation. Pass [timeScale] for wall-clock
   /// paced playback (simulated seconds per real second); omit it for the

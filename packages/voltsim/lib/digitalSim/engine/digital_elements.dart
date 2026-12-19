@@ -1,5 +1,6 @@
 import 'digital_circuit.dart';
 import 'digital_parts_info.dart';
+import '../../mcu/mcu_element.dart';
 import 'logic.dart';
 
 int _asInt(Object? v, [int fallback = 0]) =>
@@ -764,6 +765,8 @@ DigitalElement? buildDigitalElement(
   if (allowed == null || !allowed.contains(pins.length)) return null;
 
   switch (engineType) {
+    case 'dgMcu':
+      return McuElement(label, pins, params);
     case 'dgToggle':
       return ToggleElement(label, pins, params);
     case 'dgInput4':

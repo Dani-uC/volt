@@ -18,6 +18,7 @@ class VoltSimHost {
     required this.userId,
     this.describeError,
     this.cloudBlockedReason,
+    this.aiBlockedReason,
     this.onUpgrade,
     this.shareCircuit,
     this.shareBlockedReason,
@@ -37,11 +38,15 @@ class VoltSimHost {
   final String? Function() userId;
 
   /// Friendly text for a network/auth error. Optional.
-  final String Function(Object error)? describeError;
+  final String? Function(Object error)? describeError;
 
   /// A message when cloud saving cannot be used right now (for example a
   /// dev session), or null when it can.
   final String? Function()? cloudBlockedReason;
+
+  /// A message when the AI assistant cannot be used (for example a dev
+  /// session), or null when it can.
+  final String? Function()? aiBlockedReason;
 
   /// Opens the app's upgrade / Plus screen. Null hides the upgrade button.
   final Future<void> Function(BuildContext context)? onUpgrade;

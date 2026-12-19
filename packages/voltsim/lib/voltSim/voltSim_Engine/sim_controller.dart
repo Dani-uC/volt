@@ -8,6 +8,15 @@ import 'netlist_builder.dart'; // your unified netlist file; use its real name
 import 'circuit_isolate.dart';
 import 'scope_trace.dart';
 import '../sim_view.dart';
+import '../../mcu/mcu_console.dart';
+import '../../digitalSim/digital_netlist.dart'
+    show DigitalSignal, digitalPinNames;
+import 'package:material_ui/material_ui.dart' show Color;
+import '../../digitalSim/digital_sim_controller.dart'
+    show DigitalSimController, LogicSource, TracePoint;
+import '../../digitalSim/engine/digital_parts_info.dart'
+    show kDigitalPartByEngineType;
+import '../../digitalSim/engine/logic.dart' show Logic, LogicOps;
 
 /// Result of asking the scope to plot something.
 enum AddTraceResult { added, alreadyPresent, full, invalid }
@@ -31,7 +40,7 @@ class MonitorNet {
   final List<String> pinNames;
 }
 
-class SimController extends SimView {
+class SimController extends SimView implements LogicSource {
   final _engine = CircuitEngineHandle();
   StreamSubscription<EngineEvent>? _sub;
   Netlist? _net;
@@ -208,6 +217,264 @@ class SimController extends SimView {
 
   bool get scopeFull => traces.length >= kMaxScopeTraces;
 
+  // ------------------------------------------------------------------
+  // LOGIC PARTS (mixed circuits)
+  //
+  // When the board has logic parts, the engine runs them in the digital
+  // engine alongside the analog solver. Their waveforms arrive with every
+  // snapshot and feed the logic analyzer through [LogicSource].
+  // ------------------------------------------------------------------
+  List<DigitalSignal> _logicSignals = const [];
+  final Set<int> _logicWatched = <int>{};
+  final Map<int, List<TracePoint>> _logicTraces = {};
+  double _logicWindowNs = 1e8;
+  bool _logicUserZoomed = false;
+  static const int _maxLogicPoints = 4000;
+
+  @override
+  List<DigitalSignal> get logicSignals => _logicSignals;
+  @override
+  Set<int> get logicWatched => _logicWatched;
+  @override
+  Map<int, List<TracePoint>> get logicTraces => _logicTraces;
+  @override
+  double get logicWindowNs => _logicWindowNs;
+  @override
+  int get logicTimeNs => (scopeTime * 1e9).round();
+  @override
+  List<String> get logicErrors => errors;
+  @override
+  String? get logicEngineError => engineError;
+  @override
+  bool get logicSupportsStepping => false;
+  @override
+  void logicStepOnce() {}
+  @override
+  void logicZoomIn() {
+    _logicUserZoomed = true;
+    _logicWindowNs = (_logicWindowNs / 2).clamp(1e3, 1e12).toDouble();
+    notifyListeners();
+  }
+
+  @override
+  void logicZoomOut() {
+    _logicUserZoomed = true;
+    _logicWindowNs = (_logicWindowNs * 2).clamp(1e3, 1e12).toDouble();
+    notifyListeners();
+  }
+
+  @override
+  void logicToggleWatch(int net) {
+    if (_logicWatched.add(net)) {
+      final v = _logicNow(net);
+      if (v != null) _recordLogic(net, v, logicTimeNs);
+    } else {
+      _logicWatched.remove(net);
+      _logicTraces.remove(net);
+    }
+    notifyListeners();
+  }
+
+  Logic? _logicNow(int net) {
+    final values = snapshot?.digitalValues;
+    if (values == null || net < 0 || net >= values.length) return null;
+    return values[net];
+  }
+
+  void _recordLogic(int net, Logic v, int tNs) {
+    if (!_logicWatched.contains(net)) return;
+    final list = _logicTraces.putIfAbsent(net, () => <TracePoint>[]);
+    if (list.isNotEmpty && list.last.value == v) return;
+    list.add(TracePoint(tNs, v));
+    if (list.length > _maxLogicPoints) {
+      list.removeRange(0, list.length - _maxLogicPoints);
+    }
+  }
+
+  final McuConsole _mcuConsole = McuConsole();
+
+  @override
+  McuConsole? get mcuConsole => _mcuConsole;
+
+  @override
+  void sendSerial(String label, String text) =>
+      _engine.sendSerial(label, text);
+
+  void _ingestMcu(SimulationSnapshot e) {
+    for (final o in e.mcuOutput) {
+      if (o.text.isNotEmpty) _mcuConsole.add(o.label, o.text);
+      if (o.error != null) _mcuConsole.setError(o.label, o.error!);
+    }
+  }
+
+  void _ingestLogic(SimulationSnapshot e) {
+    if (_logicWatched.isEmpty || e.digitalEvents.isEmpty) return;
+    final offsetNs = (_timeOffset * 1e9).round();
+    for (final ev in e.digitalEvents) {
+      _recordLogic(ev.net, ev.value, offsetNs + ev.timeNs);
+    }
+  }
+
+  /// Re-selects the analyzer's signals after a rebuild, keeping the ones
+  /// the user was watching (matched by name) and their history.
+  void _resetLogic(Netlist net, {required bool keepHistory}) {
+    final oldNameByNet = {for (final s in _logicSignals) s.net: s.name};
+    final oldWatched = {
+      for (final n in _logicWatched)
+        if (oldNameByNet[n] != null) oldNameByNet[n]!,
+    };
+    final oldTraces = Map<int, List<TracePoint>>.of(_logicTraces);
+
+    _logicSignals = net.digitalSignals;
+    _logicWatched.clear();
+    _logicTraces.clear();
+    if (_logicSignals.isEmpty) return;
+
+    for (final s in _logicSignals) {
+      if (oldWatched.contains(s.name)) _logicWatched.add(s.net);
+    }
+    if (_logicWatched.isEmpty) {
+      for (final s in _logicSignals) {
+        if (s.isClock) _logicWatched.add(s.net);
+      }
+      for (final s in _logicSignals) {
+        if (_logicWatched.length >= 6) break;
+        _logicWatched.add(s.net);
+      }
+    }
+    if (keepHistory) {
+      final oldNetByName = {
+        for (final e in oldNameByNet.entries) e.value: e.key,
+      };
+      for (final s in _logicSignals) {
+        final oldNet = oldNetByName[s.name];
+        final pts = oldNet == null ? null : oldTraces[oldNet];
+        if (pts != null && _logicWatched.contains(s.net)) {
+          _logicTraces[s.net] = pts;
+        }
+      }
+    }
+    if (!_logicUserZoomed) {
+      // About ten periods of the fastest clock, never shorter than 20 us.
+      double? fastest;
+      final board = _board;
+      if (board != null) {
+        for (final c in board.components.values) {
+          if (c.def.engineType != 'dgClock') continue;
+          final f = c.params['frequencyHz'];
+          if (f is num && f > 0 && (fastest == null || f > fastest)) {
+            fastest = f.toDouble();
+          }
+        }
+      }
+      _logicWindowNs = fastest == null
+          ? 1e8
+          : (10e9 / fastest).clamp(2e4, 1e12).toDouble();
+    }
+  }
+
+  static bool _isLogicType(String? engineType) =>
+      engineType != null && kDigitalPartByEngineType.containsKey(engineType);
+
+  @override
+  bool get showsLogic => _logicSignals.isNotEmpty || _hasLogicParts;
+
+  bool get _hasLogicParts {
+    final board = _board;
+    if (board == null) return false;
+    return board.components.values.any((c) => _isLogicType(c.def.engineType));
+  }
+
+  @override
+  bool isLogicPart(PlacedComponent component) =>
+      _isLogicType(component.def.engineType);
+
+  Logic? _pinLogic(PinRef pin) {
+    final net = _net?.digitalPinNet[pin];
+    if (net == null) return null;
+    return _logicNow(net);
+  }
+
+  @override
+  Color? logicColorAtPin(PinRef pin) {
+    // Only purely logic nets are drawn as logic; nets that touch analog
+    // parts keep the voltage colouring.
+    final net = _net;
+    if (net == null || net.pinNode[pin] != null) return null;
+    final v = _pinLogic(pin);
+    return v == null ? null : DigitalSimController.colorOf(v);
+  }
+
+  @override
+  List<int>? pinLevelsFor(PlacedComponent component) {
+    if (!isLogicPart(component) || _net == null) return null;
+    return [
+      for (var i = 0; i < component.def.pins.length; i++)
+        switch (_pinLogic(PinRef(component.id, i))) {
+          Logic.zero => 0,
+          Logic.one => 1,
+          Logic.x => 2,
+          Logic.z => 3,
+          null => -1,
+        },
+    ];
+  }
+
+  @override
+  String? stateText(PlacedComponent component) {
+    if (!isLogicPart(component) || snapshot == null) return null;
+    final names = digitalPinNames(component);
+    final parts = <String>[];
+    for (var i = 0; i < names.length && i < component.def.pins.length; i++) {
+      final v = _pinLogic(PinRef(component.id, i));
+      parts.add('${names[i]}=${v == null ? '-' : v.symbol}');
+    }
+    if (parts.length > 8) return '${parts.take(8).join('  ')} ...';
+    return parts.join('  ');
+  }
+
+  // Hand-operated logic inputs (toggle switch, 4-bit input).
+  int _valueOf(PlacedComponent c) {
+    final v = c.params['value'];
+    return v is num ? v.round() : 0;
+  }
+
+  @override
+  String? liveParamKey(String engineType) => switch (engineType) {
+    'dgToggle' || 'dgInput4' => 'value',
+    'dgClock' => 'frequencyHz',
+    _ => null,
+  };
+
+  @override
+  String? floatingToggleLabel(PlacedComponent component) {
+    switch (component.def.engineType) {
+      case 'dgToggle':
+        return '${_valueOf(component) & 1}';
+      case 'dgInput4':
+        return (_valueOf(component) & 0xF).toRadixString(16).toUpperCase();
+    }
+    return null;
+  }
+
+  @override
+  bool floatingToggleOn(PlacedComponent component) => _valueOf(component) != 0;
+
+  @override
+  void pressFloatingToggle(PlacedComponent component, CircuitBoard board) {
+    final current = _valueOf(component);
+    final int next;
+    switch (component.def.engineType) {
+      case 'dgToggle':
+        next = (current & 1) == 1 ? 0 : 1;
+      case 'dgInput4':
+        next = ((current & 0xF) + 1) & 0xF;
+      default:
+        return;
+    }
+    board.setComponentParamValue(component.id, 'value', next);
+  }
+
   @override
   Future<void> init() async {
     await _engine.start();
@@ -228,6 +495,8 @@ class SimController extends SimView {
         if (buf.length > _scopeLen) buf.removeAt(0);
       }
       _ingestSamples(e);
+      _ingestLogic(e);
+      _ingestMcu(e);
       _checkLimits();
       // Data is stored immediately, but listeners are told at most once per
       // display frame so the UI rebuilds in step with vsync.
@@ -485,6 +754,8 @@ class SimController extends SimView {
       scope.clear();
       snapshot = null;
       _pruneTraces(board);
+      _resetLogic(net, keepHistory: preserveTransientState);
+      _mcuConsole.clear();
 
       if (!preserveTransientState) {
         // Explicit reset: restart the scope's time axis and wipe history.
@@ -642,7 +913,14 @@ class SimController extends SimView {
   /// rebuild picks up the new value.
   @override
   void setValue(String label, String engineType, double v, CircuitBoard board) {
-    const liveTypes = {'resistor', 'voltageSource', 'currentSource'};
+    const liveTypes = {
+      'resistor',
+      'voltageSource',
+      'currentSource',
+      'dgToggle',
+      'dgInput4',
+      'dgClock',
+    };
     if (liveTypes.contains(engineType)) {
       _engine.setValue(label, v);
     } else {
@@ -830,6 +1108,7 @@ class SimController extends SimView {
     _rebuildDebounce?.cancel();
     _sub?.cancel();
     _engine.dispose();
+    _mcuConsole.dispose();
     super.dispose();
   }
 }

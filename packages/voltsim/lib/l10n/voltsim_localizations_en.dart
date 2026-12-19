@@ -4,7 +4,6 @@ import 'voltsim_localizations.dart';
 
 // ignore_for_file: type=lint
 
-/// The translations for English (`en`).
 class VoltSimLocalizationsEn extends VoltSimLocalizations {
   VoltSimLocalizationsEn([String locale = 'en']) : super(locale);
 
@@ -13,17 +12,17 @@ class VoltSimLocalizationsEn extends VoltSimLocalizations {
 
   @override
   String aiAgoDays(int n) {
-    return '$n d ago';
+    return '${n} d ago';
   }
 
   @override
   String aiAgoHours(int n) {
-    return '$n h ago';
+    return '${n} h ago';
   }
 
   @override
   String aiAgoMin(int n) {
-    return '$n min ago';
+    return '${n} min ago';
   }
 
   @override
@@ -49,7 +48,7 @@ class VoltSimLocalizationsEn extends VoltSimLocalizations {
 
   @override
   String aiBuildError(String error) {
-    return 'I couldn’t use that circuit, so nothing was changed: $error';
+    return 'I couldn’t use that circuit, so nothing was changed: ${error}';
   }
 
   @override
@@ -62,8 +61,7 @@ class VoltSimLocalizationsEn extends VoltSimLocalizations {
   String get aiBuilding => 'Building in VoltSim…';
 
   @override
-  String get aiCanSee =>
-      'I can see what’s on the canvas and the latest simulation results (press Run first for voltages and currents). Attach a photo of a schematic or hand-drawn diagram and I will build it in VoltSim, listing anything I had to guess.';
+  String get aiCanSee => 'I can see what’s on the canvas and the latest simulation results (press Run first for voltages and currents). Attach a photo of a schematic or hand-drawn diagram and I will build it in VoltSim, listing anything I had to guess.';
 
   @override
   String get aiChooseGallery => 'Choose from gallery';
@@ -79,7 +77,7 @@ class VoltSimLocalizationsEn extends VoltSimLocalizations {
 
   @override
   String aiDeleteChatBody(String title) {
-    return '“$title” and all its messages will be removed.';
+    return '“${title}” and all its messages will be removed.';
   }
 
   @override
@@ -90,22 +88,22 @@ class VoltSimLocalizationsEn extends VoltSimLocalizations {
 
   @override
   String aiDiffAdd(String items) {
-    return 'Add: $items';
+    return 'Add: ${items}';
   }
 
   @override
   String aiDiffMore(int count) {
-    return '…and $count more changes';
+    return '…and ${count} more changes';
   }
 
   @override
   String aiDiffRemove(String items) {
-    return 'Remove: $items';
+    return 'Remove: ${items}';
   }
 
   @override
   String aiDiffWires(Object before, Object after) {
-    return 'Wires: $before → $after';
+    return 'Wires: ${before} → ${after}';
   }
 
   @override
@@ -122,7 +120,7 @@ class VoltSimLocalizationsEn extends VoltSimLocalizations {
 
   @override
   String aiEngineProblem(String message) {
-    return 'VoltSim reported a problem with this circuit: $message. You can undo it.';
+    return 'VoltSim reported a problem with this circuit: ${message}. You can undo it.';
   }
 
   @override
@@ -144,8 +142,7 @@ class VoltSimLocalizationsEn extends VoltSimLocalizations {
   String get aiLoadError => 'Something went wrong while loading the circuit.';
 
   @override
-  String get aiMicPermission =>
-      'Allow microphone access to talk to the assistant.';
+  String get aiMicPermission => 'Allow microphone access to talk to the assistant.';
 
   @override
   String get aiNewChat => 'New chat';
@@ -157,8 +154,7 @@ class VoltSimLocalizationsEn extends VoltSimLocalizations {
   String get aiNoSavedChats => 'No saved chats yet.';
 
   @override
-  String get aiOfflineError =>
-      'No internet connection. Check your network and try again.';
+  String get aiOfflineError => 'No internet connection. Check your network and try again.';
 
   @override
   String get aiPastChats => 'Past chats';
@@ -171,12 +167,11 @@ class VoltSimLocalizationsEn extends VoltSimLocalizations {
 
   @override
   String aiProposedCircuit(int parts, int wires) {
-    return 'Proposed circuit — $parts parts, $wires wires';
+    return 'Proposed circuit — ${parts} parts, ${wires} wires';
   }
 
   @override
-  String get aiReplacesCanvas =>
-      'This replaces what is on the canvas. You can undo it.';
+  String get aiReplacesCanvas => 'This replaces what is on the canvas. You can undo it.';
 
   @override
   String get aiSend => 'Send';
@@ -215,8 +210,7 @@ class VoltSimLocalizationsEn extends VoltSimLocalizations {
   String get aiSuggestExplainDigital => 'Explain what my circuit does';
 
   @override
-  String get aiSuggestHalfAdder =>
-      'Build a half adder with two toggle switches and LEDs';
+  String get aiSuggestHalfAdder => 'Build a half adder with two toggle switches and LEDs';
 
   @override
   String get aiSuggestLed9v => 'Build an LED circuit powered from 9 V';
@@ -234,8 +228,7 @@ class VoltSimLocalizationsEn extends VoltSimLocalizations {
   String get aiTestRanClean => 'Test-ran in the simulator: it runs cleanly.';
 
   @override
-  String get aiTestRanFixed =>
-      'Test-ran in the simulator. Volt found a problem, fixed it, and it now runs cleanly.';
+  String get aiTestRanFixed => 'Test-ran in the simulator. Volt found a problem, fixed it, and it now runs cleanly.';
 
   @override
   String get aiThanksBad => 'Thanks, that helps Volt improve.';
@@ -253,8 +246,7 @@ class VoltSimLocalizationsEn extends VoltSimLocalizations {
   String get aiUndone => 'Undone';
 
   @override
-  String get aiVoiceUnavailable =>
-      'Voice input isn’t available. Check microphone and speech recognition permissions.';
+  String get aiVoiceUnavailable => 'Voice input isn’t available. Check microphone and speech recognition permissions.';
 
   @override
   String get commonCancel => 'Cancel';
@@ -273,4 +265,5 @@ class VoltSimLocalizationsEn extends VoltSimLocalizations {
 
   @override
   String get commonTryAgain => 'Try again';
+
 }

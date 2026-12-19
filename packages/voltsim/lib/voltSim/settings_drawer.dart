@@ -4,7 +4,8 @@ import 'package:material_ui/material_ui.dart';
 
 import 'circuit_file_section.dart';
 import 'circuit_model.dart';
-import 'circuit_serializer.dart' show kSimulatorDigital;
+import 'circuit_serializer.dart'
+    show kSimulatorAnalog, kSimulatorDigital;
 import 'sim_display_options.dart';
 import 'sound_service.dart';
 import '../digitalSim/digital_palette.dart' show kDigitalPalette;
@@ -22,6 +23,8 @@ class SettingsDrawer extends StatelessWidget {
     required this.onCircuitLoaded,
     this.digitalSection,
     this.displayOptions,
+    this.simulator = kSimulatorAnalog,
+    this.showFileSection = true,
   }) : assert(
          sim != null || digitalSection != null,
          'Pass the analog sim, or a digitalSection for digital mode.',
@@ -42,6 +45,12 @@ class SettingsDrawer extends StatelessWidget {
   /// Digital mode only: speed control shown instead of the analog timing
   /// settings. Circuit files are analog-only, so that section is hidden.
   final Widget? digitalSection;
+
+  /// Which circuit-file kind the Circuit file section reads and writes.
+  final String simulator;
+
+  /// The desktop workbench shows circuit files in its Files tab instead.
+  final bool showFileSection;
 
   /// Display switches shown in the drawer. A lesson window passes its own,
   /// so changes are kept with the lesson, not with the user's settings.
@@ -104,14 +113,16 @@ class SettingsDrawer extends StatelessWidget {
         const SizedBox(height: 20),
         const _SoundSwitch(),
         const SizedBox(height: 12),
-        _SectionLabel('Circuit file'),
-        CircuitFileSection(
-          board: board,
-          onLoaded: onCircuitLoaded,
-          simulator: kSimulatorDigital,
-          catalogue: kDigitalPalette,
-        ),
-        const SizedBox(height: 20),
+        if (showFileSection) ...[
+          _SectionLabel('Circuit file'),
+          CircuitFileSection(
+            board: board,
+            onLoaded: onCircuitLoaded,
+            simulator: kSimulatorDigital,
+            catalogue: kDigitalPalette,
+          ),
+          const SizedBox(height: 20),
+        ],
         _SectionLabel('Simulation'),
         if (digitalSection != null) digitalSection!,
       ],
@@ -138,9 +149,15 @@ class SettingsDrawer extends StatelessWidget {
         const SizedBox(height: 20),
         const _SoundSwitch(),
         const SizedBox(height: 12),
-        _SectionLabel('Circuit file'),
-        CircuitFileSection(board: board, onLoaded: onCircuitLoaded),
-        const SizedBox(height: 20),
+        if (showFileSection) ...[
+          _SectionLabel('Circuit file'),
+          CircuitFileSection(
+            board: board,
+            onLoaded: onCircuitLoaded,
+            simulator: simulator,
+          ),
+          const SizedBox(height: 20),
+        ],
         _SectionLabel('Canvas display'),
         _DisplayOptionSwitches(displayOptions: displayOptions),
         const SizedBox(height: 20),

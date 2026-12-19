@@ -2,7 +2,6 @@ import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:voltsim/host/voltsim_host.dart';
-import 'package:voltsim/voltSim/circuit_cloud.dart' show CloudCircuits;
 
 import 'community/community_models.dart' show PostType;
 import 'community/image_tools.dart' show compressCircuitPicture;
@@ -29,6 +28,9 @@ void installVoltSimHost() {
       },
       cloudBlockedReason: () => DevSession.active.value
           ? 'Cloud saving needs a real account (you are in dev mode).'
+          : null,
+      aiBlockedReason: () => DevSession.active.value
+          ? 'The AI assistant needs a real account (you are in dev mode).'
           : null,
       onUpgrade: SubscriptionService.available
           ? (context) async => PlusScreen.open(context)

@@ -47,8 +47,11 @@ void main() {
 
     test('inputs are on the left and outputs on the right of logic blocks', () {
       for (final info in kDigitalParts) {
-        if (info.category == kCatInputs || info.category == kCatOutputs)
-          continue;
+        if (info.category == kCatInputs ||
+            info.category == kCatOutputs ||
+            info.category == kCatMcu) {
+          continue; // the MCU board has its own pin layout
+        }
         final def = _def(info.type);
         for (var i = 0; i < info.pinCount; i++) {
           final onLeft = def.pins[i].dx == 0;
@@ -68,8 +71,10 @@ void main() {
       final names = parts.map((e) => e.key).toList();
       expect(names, kDigitalCategoryOrder);
       final all = parts.expand((e) => e.value).toList();
-      expect(all.length, kDigitalPalette.length);
-      expect(all.map((d) => d.type).toSet().length, kDigitalPalette.length);
+      // Mixed-only parts (the MCU) are not in the Digital mode palette.
+      final mixedOnly = kDigitalParts.where((p) => p.category == kCatMcu).length;
+      expect(all.length, kDigitalPalette.length - mixedOnly);
+      expect(all.map((d) => d.type).toSet().length, all.length);
       for (final e in parts) {
         expect(e.value, isNotEmpty, reason: e.key);
       }

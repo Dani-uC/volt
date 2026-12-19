@@ -59,6 +59,9 @@ class SimOutputPanelState extends State<SimOutputPanel> {
   static const double _compactWidth = 220;
   static const double _margin = 8;
 
+  /// Remembered vertical scale per channel, so auto-range doesn't jitter.
+  final Map<int, _AxisView> _viewCache = {};
+
   bool _collapsed = false;
   bool _showReadouts = true;
   bool _nodesOpen = true;
@@ -337,6 +340,7 @@ class SimOutputPanelState extends State<SimOutputPanel> {
                       tEnd: _hold ? _holdEnd : sim.scopeTime,
                       window: _effectiveTimePerDiv(sim) * 10.0,
                       compact: true,
+                      viewCache: _viewCache,
                     ),
                   ),
                 ),
@@ -518,6 +522,7 @@ class SimOutputPanelState extends State<SimOutputPanel> {
                       window: window,
                       compact: false,
                       cursorX: _cursorX,
+                      viewCache: _viewCache,
                     ),
                   ),
                 ),
@@ -815,6 +820,7 @@ class _ScopePainter extends CustomPainter {
     required this.tEnd,
     required this.window,
     required this.compact,
+    required this.viewCache,
     this.cursorX,
   });
 
@@ -827,6 +833,7 @@ class _ScopePainter extends CustomPainter {
   final double window;
   final bool compact;
   final double? cursorX;
+  final Map<int, _AxisView> viewCache;
 
   static const _bg = Color(0xFF0B0E13);
   static const _gridMinor = Color(0xFF18202B);
@@ -874,12 +881,28 @@ class _ScopePainter extends CustomPainter {
       final path = _buildPath(trace.buffer, t0, t1, plot, view);
       if (path == null) continue;
       final isSelected = trace.id == selectedId;
+      final color = _traceColorOf(trace);
+      if (!compact) {
+        // Soft phosphor glow under the trace.
+        canvas.drawPath(
+          path,
+          Paint()
+            ..isAntiAlias = true
+            ..color = color.withAlpha(isSelected ? 46 : 30)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 5
+            ..strokeCap = StrokeCap.round
+            ..strokeJoin = StrokeJoin.round,
+        );
+      }
       canvas.drawPath(
         path,
         Paint()
-          ..color = _traceColorOf(trace)
+          ..isAntiAlias = true
+          ..color = color
           ..style = PaintingStyle.stroke
           ..strokeWidth = compact ? 1.4 : (isSelected ? 2.0 : 1.5)
+          ..strokeCap = StrokeCap.round
           ..strokeJoin = StrokeJoin.round,
       );
     }
@@ -904,14 +927,15 @@ class _ScopePainter extends CustomPainter {
 
   _AxisView _viewFor(ScopeTrace trace, double t0, double t1) {
     final stats = computeTraceStats(trace.buffer, t0, t1);
-    if (stats == null) return const _AxisView(1.0, 0.0);
+    if (stats == null) return viewCache[trace.id] ?? const _AxisView(1.0, 0.0);
 
     final range = stats.max - stats.min;
     final mid = (stats.max + stats.min) / 2.0;
     final magnitude = math.max(stats.max.abs(), stats.min.abs());
+    final isDc = range < 1e-12 || range < magnitude * 0.02;
 
     double vdiv;
-    if (range < 1e-12 || range < magnitude * 0.02) {
+    if (isDc) {
       // Essentially DC: scale from the signal's magnitude so it stays on
       // screen with a sensible reference.
       vdiv = niceCeil125(math.max(magnitude, 1e-9) / 3.0);
@@ -919,8 +943,24 @@ class _ScopePainter extends CustomPainter {
       // Fit the waveform inside ~6.4 of the 8 vertical divisions.
       vdiv = niceCeil125(range / 6.4);
     }
-    final center = (mid / vdiv).round() * vdiv;
-    return _AxisView(vdiv, center);
+    final wanted = _AxisView(vdiv, (mid / vdiv).round() * vdiv);
+
+    // Hysteresis: like a real scope, keep the current V/div and position
+    // while the waveform still fits comfortably, so the trace doesn't hop
+    // between scales on every frame.
+    final prev = viewCache[trace.id];
+    if (prev != null) {
+      final span = prev.vdiv * _vDiv;
+      final lo = prev.center - span / 2;
+      final hi = prev.center + span / 2;
+      final fits = stats.min >= lo + span * 0.04 && stats.max <= hi - span * 0.04;
+      final visible = range >= span * 0.12;
+      if (fits && (visible || (isDc && wanted.vdiv == prev.vdiv))) {
+        return prev;
+      }
+    }
+    viewCache[trace.id] = wanted;
+    return wanted;
   }
 
   Path? _buildPath(
@@ -1032,7 +1072,7 @@ class _ScopePainter extends CustomPainter {
     final vDiv = compact ? 4 : _vDiv;
 
     for (var i = 0; i <= hDiv; i++) {
-      final x = plot.left + plot.width * i / hDiv;
+      final x = (plot.left + plot.width * i / hDiv).roundToDouble() + 0.5;
       canvas.drawLine(
         Offset(x, plot.top),
         Offset(x, plot.bottom),
@@ -1040,7 +1080,7 @@ class _ScopePainter extends CustomPainter {
       );
     }
     for (var j = 0; j <= vDiv; j++) {
-      final y = plot.top + plot.height * j / vDiv;
+      final y = (plot.top + plot.height * j / vDiv).roundToDouble() + 0.5;
       canvas.drawLine(
         Offset(plot.left, y),
         Offset(plot.right, y),
@@ -1149,6 +1189,7 @@ class _ScopePainter extends CustomPainter {
     // Absolute time of the right edge.
     _drawText(
       canvas,
+      '${formatSeconds(window / _hDiv, digits: 3)}/div   '
       't=${formatSeconds(tEnd, digits: 4)}',
       Offset(plot.right - 4, plot.top + 3),
       color: _axisText,

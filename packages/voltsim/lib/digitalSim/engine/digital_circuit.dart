@@ -212,6 +212,13 @@ class DigitalCircuit {
   /// Called whenever a net's resolved value changes.
   NetChangeCallback? onNetChange;
 
+  /// Set by the mixed-signal host: the analog voltage on a digital net, or
+  /// null when the net has no analog side (a microcontroller's ADC uses it).
+  double? Function(int net)? analogVoltage;
+
+  /// Logic supply / ADC reference voltage of the mixed circuit.
+  double analogRefVolts = 5.0;
+
   Logic netValue(int net) => _value[net];
 
   /// Adds a weak driver that carries an analog voltage (already converted

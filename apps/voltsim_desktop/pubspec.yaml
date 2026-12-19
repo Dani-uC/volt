@@ -1,5 +1,5 @@
 name: voltsim_desktop
-description: "VoltSim for desktop (Linux, Windows). Uses the shared voltsim package, the same simulator as the Volt phone app."
+description: "VoltSim for desktop (Linux, Windows, macOS). Uses the shared voltsim package, the same simulator as the Volt phone app."
 publish_to: 'none'
 version: 1.0.0+1
 

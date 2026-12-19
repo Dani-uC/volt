@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:material_ui/material_ui.dart';
 import '../l10n/app_localizations.dart';
 import 'package:voltsim/voltSim/circuit_cloud.dart';
+import 'package:voltsim/host/platform.dart';
 import 'package:voltsim/voltSim/circuit_serializer.dart';
 import 'package:voltsim/voltSim/local_circuits.dart';
 import 'package:voltsim/voltSim/simulator_shell.dart';
@@ -48,6 +49,13 @@ class _LabScreenState extends State<LabScreen> {
     try {
       final tag = (jsonDecode(json) as Map<String, dynamic>)['simulator'];
       if (tag == kSimulatorDigital) mode = SimulatorMode.digital;
+      if (tag == kSimulatorMixed) {
+        if (!isDesktopPlatform) {
+          _toast('Mixed circuits open in the VoltSim desktop app.');
+          return;
+        }
+        mode = SimulatorMode.circuit;
+      }
     } catch (_) {}
     await Navigator.push(
       context,
@@ -151,7 +159,7 @@ class _LabScreenState extends State<LabScreen> {
                             name: c.name,
                             subtitle:
                                 '${c.componentCount} components · '
-                                '${c.simulator == kSimulatorDigital ? 'digital' : 'analog'}',
+                                '${c.simulator == kSimulatorDigital ? 'digital' : (c.simulator == kSimulatorMixed ? 'circuit' : 'analog')}',
                             icon: Icons.save_alt_rounded,
                             badge: 'LOCAL',
                             onTap: () => _openInSimulator(c.json),

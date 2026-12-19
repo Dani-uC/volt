@@ -4,7 +4,6 @@ import 'voltsim_localizations.dart';
 
 // ignore_for_file: type=lint
 
-/// The translations for Japanese (`ja`).
 class VoltSimLocalizationsJa extends VoltSimLocalizations {
   VoltSimLocalizationsJa([String locale = 'ja']) : super(locale);
 
@@ -13,17 +12,17 @@ class VoltSimLocalizationsJa extends VoltSimLocalizations {
 
   @override
   String aiAgoDays(int n) {
-    return '$n日前';
+    return '${n}日前';
   }
 
   @override
   String aiAgoHours(int n) {
-    return '$n時間前';
+    return '${n}時間前';
   }
 
   @override
   String aiAgoMin(int n) {
-    return '$n分前';
+    return '${n}分前';
   }
 
   @override
@@ -49,7 +48,7 @@ class VoltSimLocalizationsJa extends VoltSimLocalizations {
 
   @override
   String aiBuildError(String error) {
-    return 'その回路は使えなかったため、何も変更されていません：$error';
+    return 'その回路は使えなかったため、何も変更されていません：${error}';
   }
 
   @override
@@ -62,8 +61,7 @@ class VoltSimLocalizationsJa extends VoltSimLocalizations {
   String get aiBuilding => 'VoltSimで作成中…';
 
   @override
-  String get aiCanSee =>
-      'キャンバスの内容と最新のシミュレーション結果が見えます（電圧と電流を見るには先に実行を押してください）。回路図や手描きの図の写真を添付すると、VoltSimで組み立て、推測した点もすべて一覧にします。';
+  String get aiCanSee => 'キャンバスの内容と最新のシミュレーション結果が見えます（電圧と電流を見るには先に実行を押してください）。回路図や手描きの図の写真を添付すると、VoltSimで組み立て、推測した点もすべて一覧にします。';
 
   @override
   String get aiChooseGallery => 'ギャラリーから選択';
@@ -79,7 +77,7 @@ class VoltSimLocalizationsJa extends VoltSimLocalizations {
 
   @override
   String aiDeleteChatBody(String title) {
-    return '「$title」とすべてのメッセージが削除されます。';
+    return '「${title}」とすべてのメッセージが削除されます。';
   }
 
   @override
@@ -90,22 +88,22 @@ class VoltSimLocalizationsJa extends VoltSimLocalizations {
 
   @override
   String aiDiffAdd(String items) {
-    return '追加：$items';
+    return '追加：${items}';
   }
 
   @override
   String aiDiffMore(int count) {
-    return '…ほか$count件の変更';
+    return '…ほか${count}件の変更';
   }
 
   @override
   String aiDiffRemove(String items) {
-    return '削除：$items';
+    return '削除：${items}';
   }
 
   @override
   String aiDiffWires(Object before, Object after) {
-    return '配線：$before → $after';
+    return '配線：${before} → ${after}';
   }
 
   @override
@@ -122,7 +120,7 @@ class VoltSimLocalizationsJa extends VoltSimLocalizations {
 
   @override
   String aiEngineProblem(String message) {
-    return 'VoltSimがこの回路の問題を報告しました：$message。元に戻せます。';
+    return 'VoltSimがこの回路の問題を報告しました：${message}。元に戻せます。';
   }
 
   @override
@@ -169,7 +167,7 @@ class VoltSimLocalizationsJa extends VoltSimLocalizations {
 
   @override
   String aiProposedCircuit(int parts, int wires) {
-    return '提案された回路 — 部品$parts個、配線$wires本';
+    return '提案された回路 — 部品${parts}個、配線${wires}本';
   }
 
   @override
@@ -267,4 +265,5 @@ class VoltSimLocalizationsJa extends VoltSimLocalizations {
 
   @override
   String get commonTryAgain => 'もう一度試す';
+
 }

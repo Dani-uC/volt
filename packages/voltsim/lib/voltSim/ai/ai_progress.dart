@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart' show ChangeNotifier;
 import 'package:material_ui/material_ui.dart';
 
+import '../../host/platform.dart';
 import '../../host/voltsim_host.dart';
 
 /// One piece of news about a request that is still running.
@@ -132,27 +133,17 @@ String aiStepLabel(String step) => _t(step);
 
 String get aiProgressTitle => _t('title');
 
-/// The bottom drawer with the live steps and thinking summary.
-Future<void> showAiProgressDrawer(BuildContext context, AiProgressLog log) =>
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      backgroundColor: const Color(0xFF1A1F29),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (_) => DraggableScrollableSheet(
-        expand: false,
-        initialChildSize: 0.55,
-        minChildSize: 0.3,
-        maxChildSize: 0.92,
-        builder: (context, controller) => ListenableBuilder(
-          listenable: log,
-          builder: (context, _) => ListView(
-            controller: controller,
-            padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
-            children: [
+/// The live steps and thinking summary. A bottom drawer on phones, a dialog
+/// on desktop.
+Future<void> showAiProgressDrawer(BuildContext context, AiProgressLog log) {
+  Widget body(ScrollController? controller, {required bool handle}) =>
+      ListenableBuilder(
+        listenable: log,
+        builder: (context, _) => ListView(
+          controller: controller,
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
+          children: [
+            if (handle) ...[
               Center(
                 child: Container(
                   width: 36,
@@ -164,25 +155,68 @@ Future<void> showAiProgressDrawer(BuildContext context, AiProgressLog log) =>
                 ),
               ),
               const SizedBox(height: 14),
-              Text(
-                aiProgressTitle,
-                style: const TextStyle(
-                  color: Color(0xFFE7ECF2),
-                  fontSize: 16,
-                  fontWeight: FontWeight.w700,
+            ],
+            Text(
+              aiProgressTitle,
+              style: const TextStyle(
+                color: Color(0xFFE7ECF2),
+                fontSize: 16,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 14),
+            for (final (i, e) in log.entries.indexed)
+              _StepTile(
+                entry: e,
+                running: !log.done && i == log.entries.length - 1,
+              ),
+          ],
+        ),
+      );
+
+  if (isDesktopPlatform) {
+    return showDialog<void>(
+      context: context,
+      builder: (_) => Dialog(
+        backgroundColor: const Color(0xFF1A1F29),
+        child: SizedBox(
+          width: 520,
+          height: 480,
+          child: Stack(
+            children: [
+              body(null, handle: false),
+              Positioned(
+                top: 4,
+                right: 4,
+                child: IconButton(
+                  icon: const Icon(Icons.close_rounded, color: Color(0xFF7C8798)),
+                  onPressed: () => Navigator.of(context).maybePop(),
                 ),
               ),
-              const SizedBox(height: 14),
-              for (final (i, e) in log.entries.indexed)
-                _StepTile(
-                  entry: e,
-                  running: !log.done && i == log.entries.length - 1,
-                ),
             ],
           ),
         ),
       ),
     );
+  }
+
+  return showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    backgroundColor: const Color(0xFF1A1F29),
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+    ),
+    builder: (_) => DraggableScrollableSheet(
+      expand: false,
+      initialChildSize: 0.55,
+      minChildSize: 0.3,
+      maxChildSize: 0.92,
+      builder: (context, controller) => body(controller, handle: true),
+    ),
+  );
+}
 
 class _StepTile extends StatelessWidget {
   const _StepTile({required this.entry, required this.running});

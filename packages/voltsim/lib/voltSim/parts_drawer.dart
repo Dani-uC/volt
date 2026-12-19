@@ -4,7 +4,16 @@ import 'component_palette.dart';
 import 'circuit_symbols.dart';
 
 class PartsDrawer extends StatelessWidget {
-  const PartsDrawer({super.key, required this.onSelect, this.categories});
+  const PartsDrawer({
+    super.key,
+    required this.onSelect,
+    this.categories,
+    this.extraCategories = const [],
+  });
+
+  /// Added after the built-in analog categories (the merged Circuit tab
+  /// adds the logic parts here).
+  final List<MapEntry<String, List<ComponentDef>>> extraCategories;
 
   final ValueChanged<ComponentDef> onSelect;
 
@@ -94,6 +103,8 @@ class PartsDrawer extends StatelessWidget {
                   _buildCategory('Specialized Analog', _specializedParts),
                   _buildCategory('Advanced Analog', _advancedParts),
                   _buildCategory('Connections', _connectionParts),
+                  for (final e in extraCategories)
+                    _buildCategory(e.key, e.value),
                       ],
               ),
             ),

@@ -38,7 +38,7 @@ Map<String, dynamic> buildSimulationState(CircuitBoard board, SimView sim) {
     if (components.length >= 80) break;
     if (c.def.isGround || c.def.engineType == null) continue;
     final entry = <String, dynamic>{'label': c.label, 'type': c.def.type};
-    if (sim.isDigital) {
+    if (sim.isLogicPart(c)) {
       final text = sim.stateText(c);
       if (text == null) continue;
       entry['state'] = text;

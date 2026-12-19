@@ -246,10 +246,9 @@ class VoltSimAiService {
     Map<String, dynamic>? proposedCircuit,
     void Function(AiProgress event)? onProgress,
   }) async {
-    if (DevSession.active.value) {
-      throw const AiAssistantException(
-        'The AI assistant needs a real account (you are in dev mode).',
-      );
+    final blocked = VoltSimHost.instance.aiBlockedReason?.call();
+    if (blocked != null) {
+      throw AiAssistantException(blocked);
     }
     if (VoltSimHost.instance.client.auth.currentUser == null) {
       throw AiAssistantException(
@@ -387,7 +386,7 @@ class VoltSimAiService {
     required bool digital,
   }) async {
     final uid = VoltSimHost.instance.client.auth.currentUser?.id;
-    if (uid == null || DevSession.active.value) return;
+    if (uid == null || VoltSimHost.instance.aiBlockedReason?.call() != null) return;
     try {
       await VoltSimHost.instance.client.from('voltsim_ai_feedback').insert({
         'user_id': uid,

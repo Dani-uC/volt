@@ -183,6 +183,8 @@ class _DigitalPen {
         _led();
       case 'dgSevenSeg':
         _sevenSegment();
+      case 'dgMcu':
+        _mcu();
       default:
         _block();
     }
@@ -454,6 +456,41 @@ class _DigitalPen {
                   : const Color(0x33FF4545)),
       ),
     );
+  }
+
+  // ---- microcontroller board ----------------------------------------------
+  void _mcu() {
+    final w = def.size.width;
+    final h = def.size.height;
+    final info = _info();
+    final body = RRect.fromRectAndRadius(
+      Rect.fromLTRB(
+        p(1, 0.5).dx,
+        p(1, 0.5).dy,
+        p(w - 1, h - 0.5).dx,
+        p(w - 1, h - 0.5).dy,
+      ),
+      Radius.circular(0.4 * sx),
+    );
+    canvas.drawRRect(body, fill(const Color(0x22000000)));
+    canvas.drawRRect(body, _line);
+
+    text('MCU', w / 2, 2.2, cells: 1.0, bold: true);
+    text('Arduino-style', w / 2, 3.8, cells: 0.4);
+    text('</>', w / 2, h / 2 + 1.0, cells: 1.6, bold: true, color: kLogicHigh);
+
+    final names = info?.pinNames ?? const <String>[];
+    for (var i = 0; i < def.pins.length; i++) {
+      final left = i < 11;
+      final py = def.pins[i].dy;
+      if (left) {
+        lead(i, 0, py, 1, py);
+        text(i < names.length ? names[i] : '', 1.3, py, cells: 0.5, align: -1);
+      } else {
+        lead(i, w - 1, py, w, py);
+        text(i < names.length ? names[i] : '', w - 1.3, py, cells: 0.5, align: 1);
+      }
+    }
   }
 
   // ---- generic logic block ----------------------------------------------

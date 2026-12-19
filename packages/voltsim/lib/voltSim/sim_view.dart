@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../mcu/mcu_console.dart';
 import 'circuit_model.dart';
 import 'voltSim_Engine/circuit_isolate.dart' show SimulationSnapshot;
 import 'voltSim_Engine/scope_trace.dart' show ScopeTrace;
@@ -63,6 +64,14 @@ abstract class SimView extends ChangeNotifier {
   /// properties panel shows a logic state instead of volts/amps.
   bool get isDigital => false;
 
+  /// True when the board has logic parts whose levels should be drawn
+  /// (always true for the digital simulator; true for a mixed circuit that
+  /// contains logic parts).
+  bool get showsLogic => isDigital;
+
+  /// Whether [component] is a logic part (shows pin levels, not volts/amps).
+  bool isLogicPart(PlacedComponent component) => isDigital;
+
   /// Wire colour for the logic level at [pin], or null in analog mode.
   Color? logicColorAtPin(PinRef pin) => null;
 
@@ -86,6 +95,12 @@ abstract class SimView extends ChangeNotifier {
 
   /// Called when the floating button is pressed.
   void pressFloatingToggle(PlacedComponent component, CircuitBoard board) {}
+
+  /// Serial output and errors of microcontrollers (Mixed mode), else null.
+  McuConsole? get mcuConsole => null;
+
+  /// Types [text] into the serial input of the MCU called [label].
+  void sendSerial(String label, String text) {}
 
   /// Advance one clock event while paused (digital only).
   bool get supportsStepping => false;

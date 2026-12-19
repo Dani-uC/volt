@@ -1,5 +1,6 @@
 
 import 'package:material_ui/material_ui.dart';
+import '../mcu/mcu_edit_request.dart';
 import 'circuit_model.dart';
 import 'component_limits.dart';
 import 'sim_view.dart';
@@ -698,7 +699,7 @@ class _ComponentPropertiesPanelState extends State<ComponentPropertiesPanel> {
                 const SizedBox(height: 12),
                 // Analog parts show voltage and current; logic parts show
                 // the level on each of their pins instead.
-                if (widget.sim?.isDigital == true)
+                if (widget.sim?.isLogicPart(component) == true)
                   _StateBlock(
                     label: 'Pin levels',
                     value: widget.sim?.stateText(component) ?? '—',
@@ -714,6 +715,19 @@ class _ComponentPropertiesPanelState extends State<ComponentPropertiesPanel> {
                     label: 'Current',
                     value: _formatCurrent(
                       widget.sim?.currentThroughComponent(component),
+                    ),
+                  ),
+                ],
+
+                if (component.def.engineType == 'dgMcu') ...[
+                  const SizedBox(height: 10),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
+                      onPressed: () =>
+                          kMcuEditRequests.value = McuEditRequest(component.id),
+                      icon: const Icon(Icons.code, size: 18),
+                      label: const Text('Edit code'),
                     ),
                   ),
                 ],

@@ -14,7 +14,7 @@ PlacedComponent _make(String type) => PlacedComponent(
 void main() {
   test('new parts carry their limit parameters', () {
     expect(_make('LED').params['maxCurrent'], 0.030);
-    expect(_make('LED').params['minCurrent'], 0.0002);
+    expect(_make('LED').params['minCurrent'], 0.0005);
     expect(_make('Resistor').params['powerRating'], 0.25);
     expect(_make('Capacitor').params['maxVoltage'], 50.0);
   });

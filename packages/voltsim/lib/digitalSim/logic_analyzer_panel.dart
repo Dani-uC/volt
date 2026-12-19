@@ -22,7 +22,7 @@ class LogicAnalyzerPanel extends StatefulWidget {
     this.docked = false,
   });
 
-  final DigitalSimController sim;
+  final LogicSource sim;
 
   /// Desktop: fill the bottom panel instead of floating over the canvas.
   final bool docked;
@@ -56,7 +56,7 @@ class _LogicAnalyzerPanelState extends State<LogicAnalyzerPanel> {
 
   Widget _chip(DigitalSignal signal, bool selected) {
     return GestureDetector(
-      onTap: () => widget.sim.toggleWatch(signal.net),
+      onTap: () => widget.sim.logicToggleWatch(signal.net),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
         decoration: BoxDecoration(
@@ -110,8 +110,8 @@ class _LogicAnalyzerPanelState extends State<LogicAnalyzerPanel> {
       listenable: widget.sim,
       builder: (context, _) {
         final sim = widget.sim;
-        final shown = sim.signals
-            .where((s) => sim.watched.contains(s.net))
+        final shown = sim.logicSignals
+            .where((s) => sim.logicWatched.contains(s.net))
             .take(_maxRows)
             .toList();
 
@@ -144,7 +144,7 @@ class _LogicAnalyzerPanelState extends State<LogicAnalyzerPanel> {
                     ),
                     const Spacer(),
                     Text(
-                      formatNs(sim.timeNs),
+                      formatNs(sim.logicTimeNs),
                       style: const TextStyle(
                         fontSize: 11,
                         fontFamily: 'monospace',
@@ -171,31 +171,32 @@ class _LogicAnalyzerPanelState extends State<LogicAnalyzerPanel> {
                 const SizedBox(height: 4),
                 Row(
                   children: [
-                    _iconButton(
-                      Icons.skip_next,
-                      'Step to next event',
-                      sim.stepOnce,
-                    ),
+                    if (sim.logicSupportsStepping)
+                      _iconButton(
+                        Icons.skip_next,
+                        'Step to next event',
+                        sim.logicStepOnce,
+                      ),
                     _iconButton(
                       Icons.zoom_in,
                       'Zoom in (shorter window)',
-                      sim.zoomIn,
+                      sim.logicZoomIn,
                     ),
                     _iconButton(
                       Icons.zoom_out,
                       'Zoom out (longer window)',
-                      sim.zoomOut,
+                      sim.logicZoomOut,
                     ),
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(
-                        'window ${formatNs(sim.windowNs)}',
+                        'window ${formatNs(sim.logicWindowNs)}',
                         style: const TextStyle(fontSize: 10.5, color: _dim),
                       ),
                     ),
                   ],
                 ),
-                for (final e in sim.errors.take(3))
+                for (final e in sim.logicErrors.take(3))
                   Padding(
                     padding: const EdgeInsets.only(top: 4),
                     child: Text(
@@ -206,18 +207,18 @@ class _LogicAnalyzerPanelState extends State<LogicAnalyzerPanel> {
                       ),
                     ),
                   ),
-                if (sim.engineError != null)
+                if (sim.logicEngineError != null)
                   Padding(
                     padding: const EdgeInsets.only(top: 4),
                     child: Text(
-                      sim.engineError!,
+                      sim.logicEngineError!,
                       style: const TextStyle(
                         fontSize: 11.5,
                         color: Color(0xFFFF6B6B),
                       ),
                     ),
                   ),
-                if (sim.signals.isEmpty && sim.errors.isEmpty)
+                if (sim.logicSignals.isEmpty && sim.logicErrors.isEmpty)
                   const Padding(
                     padding: EdgeInsets.only(top: 6),
                     child: Text(
@@ -225,7 +226,7 @@ class _LogicAnalyzerPanelState extends State<LogicAnalyzerPanel> {
                       style: TextStyle(fontSize: 11.5, color: _dim),
                     ),
                   )
-                else if (sim.signals.isNotEmpty) ...[
+                else if (sim.logicSignals.isNotEmpty) ...[
                   const SizedBox(height: 6),
                   ConstrainedBox(
                     constraints: const BoxConstraints(maxHeight: 62),
@@ -234,8 +235,8 @@ class _LogicAnalyzerPanelState extends State<LogicAnalyzerPanel> {
                         spacing: 4,
                         runSpacing: 4,
                         children: [
-                          for (final s in sim.signals.take(40))
-                            _chip(s, sim.watched.contains(s.net)),
+                          for (final s in sim.logicSignals.take(40))
+                            _chip(s, sim.logicWatched.contains(s.net)),
                         ],
                       ),
                     ),
@@ -249,8 +250,8 @@ class _LogicAnalyzerPanelState extends State<LogicAnalyzerPanel> {
                         painter: _WaveformPainter(
                           sim: sim,
                           rows: shown,
-                          nowNs: sim.timeNs,
-                          windowNs: sim.windowNs,
+                          nowNs: sim.logicTimeNs,
+                          windowNs: sim.logicWindowNs,
                         ),
                       ),
                     ),
@@ -273,7 +274,7 @@ class _WaveformPainter extends CustomPainter {
     required this.windowNs,
   });
 
-  final DigitalSimController sim;
+  final LogicSource sim;
   final List<DigitalSignal> rows;
   final int nowNs;
   final double windowNs;
@@ -350,7 +351,7 @@ class _WaveformPainter extends CustomPainter {
         canvas.drawLine(Offset(x1, y), Offset(x2, y), paint);
       }
 
-      final points = sim.traces[signal.net];
+      final points = sim.logicTraces[signal.net];
       if (points == null || points.isEmpty) continue;
 
       // Level at the left edge of the window.

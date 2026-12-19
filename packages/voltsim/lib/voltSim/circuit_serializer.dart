@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:material_ui/material_ui.dart';
 
 import 'circuit_model.dart';
+import '../digitalSim/digital_palette.dart' show isDigitalDef, kDigitalPalette;
 import 'component_palette.dart';
 
 /// Marker and version written into every saved circuit.
@@ -12,6 +13,14 @@ const int kCircuitFormatVersion = 1;
 /// Simulator tags. Files without a tag are analog (every older save).
 const String kSimulatorAnalog = 'analog';
 const String kSimulatorDigital = 'digital';
+
+/// The merged simulator: analog and logic parts on one board.
+const String kSimulatorMixed = 'circuit';
+
+/// Name a part is saved under. Logic parts of a merged circuit carry a
+/// "(logic)" suffix because a few share a name with an analog part (LED).
+String serializedTypeName(ComponentDef def, {required bool mixed}) =>
+    mixed && isDigitalDef(def) ? '${def.type} (logic)' : def.type;
 
 /// Thrown by [decodeCircuit] with a message that is safe to show to the user.
 class CircuitFormatException implements Exception {
@@ -88,7 +97,7 @@ Map<String, dynamic> circuitToJson(
       for (final c in board.components.values)
         <String, dynamic>{
           'id': c.id,
-          'type': c.def.type,
+          'type': serializedTypeName(c.def, mixed: simulator == kSimulatorMixed),
           'x': c.gridPosition.dx,
           'y': c.gridPosition.dy,
           'rotation': c.rotationQuarterTurns % 4,
@@ -186,7 +195,10 @@ CircuitDocument decodeCircuit(
     throw CircuitFormatException('This is not a VoltSim circuit file.');
   }
   final fileSimulator = (root['simulator'] as String?) ?? kSimulatorAnalog;
-  if (fileSimulator != simulator) {
+  // The merged simulator also opens every older analog and digital file.
+  final openAsMixed = simulator == kSimulatorMixed &&
+      (fileSimulator == kSimulatorAnalog || fileSimulator == kSimulatorDigital);
+  if (fileSimulator != simulator && !openAsMixed) {
     throw CircuitFormatException(
       'This is a $fileSimulator circuit. Open it in the '
       '$fileSimulator simulator.',
@@ -200,10 +212,29 @@ CircuitDocument decodeCircuit(
     );
   }
 
-  final defs = <String, ComponentDef>{
-    for (final d in (catalogue ?? kComponentPalette)) d.type: d,
-    kJunctionComponent.type: kJunctionComponent,
-  };
+  final defs = <String, ComponentDef>{};
+  if (simulator == kSimulatorMixed) {
+    // Old digital files use plain names; analog and merged files use the
+    // analog names plus the "(logic)" ones. Digital files go first so the
+    // plain name 'LED' means the logic LED in them.
+    if (fileSimulator == kSimulatorDigital) {
+      for (final d in kDigitalPalette) {
+        defs[d.type] = d;
+      }
+    }
+    for (final d in (catalogue ?? kComponentPalette)) {
+      defs.putIfAbsent(d.type, () => d);
+    }
+    for (final d in kDigitalPalette) {
+      defs['${d.type} (logic)'] = d;
+      defs.putIfAbsent(d.type, () => d);
+    }
+  } else {
+    for (final d in (catalogue ?? kComponentPalette)) {
+      defs[d.type] = d;
+    }
+  }
+  defs[kJunctionComponent.type] = kJunctionComponent;
 
   final rawComponents = root['components'];
   final rawWires = root['wires'] ?? const [];

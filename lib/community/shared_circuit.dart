@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../data/volt_repository.dart';
 import '../theme/app_theme.dart';
 import 'package:voltsim/voltSim/circuit_model.dart';
+import 'package:voltsim/host/platform.dart';
 import 'package:voltsim/voltSim/circuit_serializer.dart';
 import 'package:voltsim/voltSim/voltsim_screen.dart';
 import 'community_widgets.dart';
@@ -159,7 +160,9 @@ class _SharedCircuitCardState extends State<SharedCircuitCard> {
           builder: (_) => VoltSimScreen(
             mode: data.simulator == kSimulatorDigital
                 ? SimulatorMode.digital
-                : SimulatorMode.analog,
+                : (data.simulator == kSimulatorMixed && isDesktopPlatform
+                      ? SimulatorMode.circuit
+                      : SimulatorMode.analog),
             initialCircuitJson: data.json,
             initialCircuitName: data.name,
           ),

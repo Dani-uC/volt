@@ -6,7 +6,15 @@ import 'package:flutter/services.dart';
 import 'package:flutter/foundation.dart';
 import 'canvas_info.dart';
 import '../host/voltsim_host.dart';
+import 'dart:async';
+import 'dart:io' show File;
 import 'desktop/workbench.dart';
+import 'desktop/workspace.dart';
+import '../mcu/mcu_code_panel.dart';
+import '../mcu/mcu_edit_request.dart';
+import '../mcu/mcu_lang.dart' show compileSketch;
+import 'desktop/side_panels.dart';
+import 'circuit_file_io.dart' show kCircuitFileExtension, saveCircuitFileAs;
 
 import 'canvas_capture.dart';
 import 'circuit_canvas.dart';
@@ -28,12 +36,14 @@ import 'voltsim_prefs.dart';
 import 'ai/ai_circuit_builder.dart';
 import 'ai/ai_context.dart';
 import 'ai/voltsim_assistant_sheet.dart';
-import '../digitalSim/digital_palette.dart' show kDigitalCategories;
+import '../digitalSim/digital_palette.dart'
+    show kDigitalCategories, kLogicCategoriesForMixed;
 import '../digitalSim/digital_sim_controller.dart';
 import '../digitalSim/logic_analyzer_panel.dart';
 
 /// Which simulator a [VoltSimScreen] runs.
-enum SimulatorMode { analog, digital }
+/// [circuit] is the merged simulator: analog and logic parts on one board.
+enum SimulatorMode { analog, digital, circuit }
 
 /// One screen for both simulators: the same canvas, parts drawer, toolbar
 /// and properties panel, driven by a [SimView] backend. The analog mode is
@@ -45,6 +55,11 @@ class VoltSimScreen extends StatefulWidget {
     this.mode,
     this.isActive = true,
     this.onSwitchSimulator,
+    this.onSelectMode,
+    this.availableModes = const [],
+    this.docs,
+    this.docId,
+    this.initialPath,
     this.initialCircuitJson,
     this.initialCloudId,
     this.initialCircuitName,
@@ -113,8 +128,19 @@ class VoltSimScreen extends StatefulWidget {
   /// paused so it does not burn CPU in the background.
   final bool isActive;
 
+  /// Desktop: the open circuits (tabs). [docId] is this screen's entry.
+  final DocsController? docs;
+  final int? docId;
+
+  /// Where the circuit was opened from (desktop), so Save writes back.
+  final String? initialPath;
+
   /// Called by the toolbar's analog/digital switch button.
   final VoidCallback? onSwitchSimulator;
+
+  /// Desktop editor tabs: pick a mode directly, and which modes exist.
+  final ValueChanged<SimulatorMode>? onSelectMode;
+  final List<SimulatorMode> availableModes;
 
   @override
   State<VoltSimScreen> createState() => _VoltSimScreenState();
@@ -137,13 +163,14 @@ class _VoltSimScreenState extends State<VoltSimScreen>
     }
     return sim == kSimulatorDigital
         ? SimulatorMode.digital
-        : SimulatorMode.analog;
+        : (sim == kSimulatorMixed ? SimulatorMode.circuit : SimulatorMode.analog);
   }
 
   late final SimView sim = _mode == SimulatorMode.digital
       ? DigitalSimController()
       : SimController();
   final board = CircuitBoard();
+  late final McuCodeSession _codeSession = McuCodeSession(board);
 
   final GlobalKey<CircuitCanvasState> _canvasKey =
       GlobalKey<CircuitCanvasState>();
@@ -189,18 +216,173 @@ class _VoltSimScreenState extends State<VoltSimScreen>
   final bool _gridType = true;
   final bool _snapToGrid = true;
 
-  String get _simulatorId => _mode == SimulatorMode.digital
-      ? kSimulatorDigital
-      : kSimulatorAnalog;
+  String get _simulatorId => switch (_mode) {
+    SimulatorMode.digital => kSimulatorDigital,
+    SimulatorMode.circuit => kSimulatorMixed,
+    SimulatorMode.analog => kSimulatorAnalog,
+  };
+
+  bool get _merged => _mode == SimulatorMode.circuit;
+
+  /// Parts the drawer adds below the analog categories (merged tab only).
+  List<MapEntry<String, List<ComponentDef>>> get _extraCategories =>
+      _merged ? kLogicCategoriesForMixed : const [];
+
+  /// The logic analyzer's data source: the digital simulator itself, or the
+  /// analog engine's logic parts in the merged tab.
+  LogicSource? get _logicSource {
+    final s = sim;
+    if (s is DigitalSimController) return s;
+    if (_merged && s is SimController) return s;
+    return null;
+  }
 
   /// Free play in the lab (not a lesson window / task / editor): only these
   /// sessions keep an autosaved draft.
   bool get _keepsDraft =>
+      widget.docs == null && // desktop documents track their own files
       widget.lessonTitle == null &&
       widget.onSaveToLesson == null &&
       widget.initialCircuit == null;
 
   VoidCallback? _stopSavingPrefs;
+
+  // ---- desktop documents: name, file, unsaved-changes dot -------------
+  late String _name = _initialName();
+  String? _path;
+  String? _savedText;
+  Timer? _dirtyTimer;
+
+  String _initialName() {
+    final n = widget.initialCircuitName;
+    if (n == null || n.trim().isEmpty) return 'Untitled circuit';
+    return circuitNameOfPath(n);
+  }
+
+  String _snapshotText() =>
+      encodeCircuit(board, pretty: false, simulator: _simulatorId);
+
+  void _markSaved() {
+    _savedText = _snapshotText();
+    final id = widget.docId;
+    if (id != null) widget.docs?.update(id, dirty: false);
+  }
+
+  void _onBoardEdited() {
+    if (widget.docs == null || widget.docId == null) return;
+    _dirtyTimer?.cancel();
+    _dirtyTimer = Timer(const Duration(milliseconds: 350), () {
+      if (!mounted) return;
+      widget.docs?.update(
+        widget.docId!,
+        dirty: _codeSession.hasPending ||
+            (_savedText != null && _snapshotText() != _savedText),
+      );
+    });
+  }
+
+  void _onEditRequest() {
+    final r = kMcuEditRequests.value;
+    if (r == null || !widget.isActive || !_merged) return;
+    if (!board.components.containsKey(r.componentId)) return;
+    _codeSession.select(r.componentId);
+    WorkbenchLayout.instance.openCode();
+  }
+
+  /// Ctrl+U in the code editor: put the edited code on the MCUs and run.
+  void _uploadCode() {
+    final bad = _codeSession.mcus
+        .where((c) => !compileSketch(_codeSession.codeOf(c)).ok)
+        .toList();
+    if (bad.isNotEmpty) {
+      _codeSession.select(bad.first.id);
+      _toast('${bad.first.label} has errors. See the Problems tab.');
+      return;
+    }
+    final changed = _codeSession.commit();
+    if (!changed) sim.reset(board); // same code: just restart the sketch
+    if (!sim.running) _run();
+  }
+
+  void _rename(String value) {
+    final clean = safeFileName(value);
+    final old = _path;
+    if (old != null) {
+      // Keep the file in step with its name.
+      final cut = old.lastIndexOf(RegExp(r'[/\\]'));
+      final dir = cut >= 0 ? old.substring(0, cut + 1) : '';
+      final ext = old.toLowerCase().endsWith('.json') ? 'json' : 'voltsim';
+      final target = '$dir$clean.$ext';
+      if (target != old) {
+        try {
+          if (!File(target).existsSync()) {
+            File(old).renameSync(target);
+            _path = target;
+          } else {
+            _toast('A file named "$clean.$ext" already exists there.');
+            return;
+          }
+        } catch (_) {
+          // Could not rename on disk; the tab still takes the new name.
+        }
+      }
+    }
+    setState(() => _name = clean);
+    final id = widget.docId;
+    if (id != null) widget.docs?.update(id, name: clean, path: _path);
+  }
+
+  void _toast(String text) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  /// Ctrl+S. A circuit with a file is written back; a new one goes into the
+  /// workspace folder under its name, without asking.
+  Future<void> _save() async {
+    _codeSession.commit();
+    final text = encodeCircuit(board, simulator: _simulatorId);
+    try {
+      var path = _path;
+      if (path == null) {
+        await WorkspaceSettings.instance.load();
+        path = await WorkspaceSettings.instance.freePathFor(_name);
+      }
+      await File(path).writeAsString(text, flush: true);
+      _afterSave(path);
+    } catch (e) {
+      _toast('Could not save: $e');
+    }
+  }
+
+  /// Ctrl+Shift+S: choose a file name and folder.
+  Future<void> _saveAs() async {
+    _codeSession.commit();
+    final text = encodeCircuit(board, simulator: _simulatorId);
+    try {
+      final path = await saveCircuitFileAs(
+        text,
+        fileName: '${safeFileName(_name)}.$kCircuitFileExtension',
+      );
+      if (path == null) return;
+      _afterSave(path, rename: true);
+    } catch (e) {
+      _toast('Could not save: $e');
+    }
+  }
+
+  void _afterSave(String path, {bool rename = false}) {
+    _path = path;
+    if (rename) _name = circuitNameOfPath(path);
+    _markSaved();
+    final id = widget.docId;
+    if (id != null) widget.docs?.update(id, path: path, name: _name);
+    if (mounted) setState(() {});
+    SoundService.instance.play(Sfx.save);
+    _toast('Saved to $path');
+  }
 
   /// Display switches private to a lesson window (null = the user's own).
   SimDisplayOptions? _lessonOptions;
@@ -224,7 +406,15 @@ class _VoltSimScreenState extends State<VoltSimScreen>
     SoundService.instance.ensureLoaded();
     _lastCount = board.components.length;
     board.addListener(_soundOnBoardChange);
+    board.addListener(_onBoardEdited);
+    _codeSession.onPendingChanged = _onBoardEdited;
+    kMcuEditRequests.addListener(_onEditRequest);
+    _path = widget.initialPath;
     _loadInitialCircuit();
+    // The circuit as it was opened counts as saved.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _markSaved();
+    });
     // Speed / time-step settings stay as the user last set them.
     if (_lessonScoped) {
       final opts = _lessonOptions = SimDisplayOptions.scoped(
@@ -266,7 +456,13 @@ class _VoltSimScreenState extends State<VoltSimScreen>
   /// Brings back the circuit that was on the board when VoltSim was last
   /// closed, so closing it by mistake never loses work.
   Future<void> _restoreDraft() async {
-    final draft = await VoltSimDrafts.load(_simulatorId);
+    var draft = await VoltSimDrafts.load(_simulatorId);
+    if (draft == null && _merged) {
+      // First time in the merged tab: pick up the last analog or digital
+      // circuit left in the old tabs.
+      draft = await VoltSimDrafts.load(kSimulatorAnalog) ??
+          await VoltSimDrafts.load(kSimulatorDigital);
+    }
     if (draft == null || !mounted || board.components.isNotEmpty) return;
     final digital = _mode == SimulatorMode.digital;
     final CircuitDocument doc;
@@ -372,7 +568,7 @@ class _VoltSimScreenState extends State<VoltSimScreen>
       final doc = decodeCircuit(
         text,
         catalogue: digital ? kDigitalPalette : null,
-        simulator: digital ? kSimulatorDigital : kSimulatorAnalog,
+        simulator: _simulatorId,
       );
       SoundService.instance.quietly(
         () => board.loadCircuit(
@@ -419,6 +615,10 @@ class _VoltSimScreenState extends State<VoltSimScreen>
     _canvasInfo.dispose();
     _drafts?.dispose();
     board.removeListener(_soundOnBoardChange);
+    board.removeListener(_onBoardEdited);
+    kMcuEditRequests.removeListener(_onEditRequest);
+    _codeSession.dispose();
+    _dirtyTimer?.cancel();
     sim.dispose(); // kills the isolate
     super.dispose();
   }
@@ -557,7 +757,10 @@ class _VoltSimScreenState extends State<VoltSimScreen>
   /// lesson editor keep the compact layout.
   bool _workbenchOn(BuildContext c) =>
       _desktopPlatform &&
-      _isWide(c) &&
+      // The desktop app always uses the workbench, however narrow the window.
+      (_isWide(c) ||
+          (VoltSimHost.isInstalled &&
+              VoltSimHost.instance.features.workbenchChrome)) &&
       widget.lessonTitle == null &&
       widget.onSaveToLesson == null &&
       !widget.lockParts &&
@@ -669,22 +872,39 @@ class _VoltSimScreenState extends State<VoltSimScreen>
     final digital = sim is DigitalSimController;
     return [
       WbMenu('File', [
-        WbMenuItem('New circuit', onTap: _confirmClear),
         WbMenuItem(
-          'Saved circuits...',
-          onTap: () => layout.openSide(WbSide.settings),
+          'New circuit',
+          shortcut: '${mod}N',
+          onTap: () => widget.docs?.onNew?.call(_mode),
+        ),
+        WbMenuItem(
+          'Open file...',
+          shortcut: '${mod}O',
+          onTap: () => widget.docs?.onOpenDialog?.call(),
+        ),
+        WbMenuItem(
+          'Open recent / workspace',
+          onTap: () => layout.openSide(WbSide.files),
         ),
         const WbMenuItem.divider(),
+        WbMenuItem('Save', shortcut: '${mod}S', onTap: _save),
+        WbMenuItem('Save as...', shortcut: '${mod}Shift+S', onTap: _saveAs),
+        const WbMenuItem.divider(),
         WbMenuItem(
-          digital ? 'Switch to analog' : 'Switch to digital',
-          onTap: widget.onSwitchSimulator,
+          'Close circuit',
+          shortcut: '${mod}W',
+          onTap: () {
+            final id = widget.docId;
+            if (id != null) widget.docs?.onClose?.call(id);
+          },
         ),
+        WbMenuItem('Clear canvas', onTap: _confirmClear),
         if (VoltSimHost.isInstalled &&
             VoltSimHost.instance.onAccount != null) ...[
           const WbMenuItem.divider(),
           WbMenuItem(
             'Account (${VoltSimHost.instance.accountLabel?.call() ?? 'signed in'})...',
-            onTap: () => VoltSimHost.instance.onAccount!(context),
+            onTap: () => layout.openSide(WbSide.account),
           ),
         ],
       ]),
@@ -711,10 +931,22 @@ class _VoltSimScreenState extends State<VoltSimScreen>
           onTap: () => layout.openSide(WbSide.parts),
         ),
         WbMenuItem(
-          'Circuits and settings',
+          'Files',
+          checked: layout.sidebarOpen && layout.side == WbSide.files,
+          onTap: () => layout.openSide(WbSide.files),
+        ),
+        WbMenuItem(
+          'Settings',
           checked: layout.sidebarOpen && layout.side == WbSide.settings,
           onTap: () => layout.openSide(WbSide.settings),
         ),
+        if (_merged)
+          WbMenuItem(
+            'Code editor',
+            shortcut: '${mod}E',
+            checked: layout.codeOpen,
+            onTap: layout.toggleCode,
+          ),
         WbMenuItem(
           'Side bar',
           shortcut: '${mod}B',
@@ -761,6 +993,7 @@ class _VoltSimScreenState extends State<VoltSimScreen>
     final s = sim;
     return PartsDrawer(
       categories: s is DigitalSimController ? kDigitalCategories : null,
+      extraCategories: _extraCategories,
       onSelect: (def) {
         final center =
             _canvasKey.currentState?.visibleCanvasCenterGrid() ??
@@ -778,13 +1011,49 @@ class _VoltSimScreenState extends State<VoltSimScreen>
     );
   }
 
+  String _modeLabelOf(OpenDoc d) => switch (d.mode) {
+    SimulatorMode.analog => 'Analog',
+    SimulatorMode.digital => 'Digital',
+    SimulatorMode.circuit => 'Mixed',
+  };
+
+  Widget _wbFiles() {
+    final docs = widget.docs;
+    if (docs == null) return const SizedBox.shrink();
+    return FilesPanel(
+      docs: docs,
+      board: board,
+      simulator: _simulatorId,
+      modeLabel: _modeLabelOf,
+      onCircuitLoaded: (center) {
+        sim.rebuild(board);
+        if (center != null) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            _canvasKey.currentState?.centerOnGrid(center);
+          });
+        }
+      },
+    );
+  }
+
   Widget _wbSettings() {
+    return Column(
+      children: [
+        const WorkspaceSection(),
+        Expanded(child: _wbSettingsBody()),
+      ],
+    );
+  }
+
+  Widget _wbSettingsBody() {
     final s = sim;
     return SettingsDrawer(
+      showFileSection: false,
       sim: s is SimController ? s : null,
       digitalSection: s is DigitalSimController
           ? DigitalSpeedSection(sim: s)
           : null,
+      simulator: _simulatorId,
       board: board,
       displayOptions: _lessonOptions,
       onCircuitLoaded: (center) {
@@ -800,8 +1069,10 @@ class _VoltSimScreenState extends State<VoltSimScreen>
 
   Widget _buildWorkbench(BuildContext context) {
     final s = sim;
-    final name = widget.initialCircuitName;
-    final kind = s is DigitalSimController ? 'Digital' : 'Analog';
+    final name = _name;
+    final kind = _merged
+        ? 'Mixed'
+        : (s is DigitalSimController ? 'Digital' : 'Analog');
     return Scaffold(
       backgroundColor: kWbBg,
       body: Workbench(
@@ -812,6 +1083,9 @@ class _VoltSimScreenState extends State<VoltSimScreen>
             ' - VoltSim ($kind)',
         menus: _wbMenus,
         onSwitchSimulator: widget.onSwitchSimulator,
+        mode: _mode,
+        modes: widget.availableModes,
+        onSelectMode: widget.onSelectMode,
         onRun: () => s.running ? s.stop() : _run(),
         onReset: () => s.reset(board),
         onStep: s.supportsStepping ? s.stepOnce : null,
@@ -824,6 +1098,19 @@ class _VoltSimScreenState extends State<VoltSimScreen>
         onFit: () => _canvasKey.currentState?.fitToContent(maxScale: 1.5),
         partsView: _wbParts(),
         settingsView: _wbSettings(),
+        filesView: _wbFiles(),
+        accountView: const AccountPanel(),
+        docs: widget.docs,
+        circuitName: _name,
+        onRename: _rename,
+        codeView: _merged
+            ? McuCodePanel(
+                session: _codeSession,
+                sim: s,
+                onUpload: _uploadCode,
+                onClose: WorkbenchLayout.instance.toggleCode,
+              )
+            : null,
         chatBuilder: () => VoltSimAssistantSheet(
           board: board,
           sim: sim,
@@ -838,9 +1125,9 @@ class _VoltSimScreenState extends State<VoltSimScreen>
         readoutsView: s is SimController
             ? SimOutputPanel(sim: s, docked: true, readoutsOnly: true)
             : null,
-        logicView: s is DigitalSimController
-            ? LogicAnalyzerPanel(sim: s, docked: true)
-            : null,
+        logicView: _logicSource == null
+            ? null
+            : LogicAnalyzerPanel(sim: _logicSource!, docked: true),
         editor: Stack(
           children: [
             Positioned.fill(
@@ -957,6 +1244,10 @@ class _VoltSimScreenState extends State<VoltSimScreen>
         layout.toggleBottom();
         return KeyEventResult.handled;
       }
+      if (ctrl && k == LogicalKeyboardKey.keyE && _merged) {
+        layout.toggleCode();
+        return KeyEventResult.handled;
+      }
       if (!ctrl && k == LogicalKeyboardKey.f5) {
         sim.running ? sim.stop() : _run();
         return KeyEventResult.handled;
@@ -972,8 +1263,27 @@ class _VoltSimScreenState extends State<VoltSimScreen>
         _redo();
         return KeyEventResult.handled;
       }
+      if (_workbenchOn(context) && widget.docs != null) {
+        if (k == LogicalKeyboardKey.keyS) {
+          shift ? _saveAs() : _save();
+          return KeyEventResult.handled;
+        }
+        if (k == LogicalKeyboardKey.keyO) {
+          widget.docs!.onOpenDialog?.call();
+          return KeyEventResult.handled;
+        }
+        if (k == LogicalKeyboardKey.keyW) {
+          final id = widget.docId;
+          if (id != null) widget.docs!.onClose?.call(id);
+          return KeyEventResult.handled;
+        }
+      }
       if (k == LogicalKeyboardKey.keyN && _workbenchOn(context)) {
-        _confirmClear();
+        if (widget.docs != null) {
+          widget.docs!.onNew?.call(_mode);
+        } else {
+          _confirmClear();
+        }
         return KeyEventResult.handled;
       }
       if (canvas == null) return KeyEventResult.ignored;
@@ -1155,6 +1465,16 @@ class _VoltSimScreenState extends State<VoltSimScreen>
                     bottom: 0,
                     child: LogicAnalyzerPanel(sim: s),
                   ),
+                // Merged tab: the logic analyzer joins the scope once the
+                // board has logic parts.
+                if (_merged && _logicSource != null && s.showsLogic)
+                  Positioned(
+                    left: dockL,
+                    right: dockR,
+                    top: 0,
+                    bottom: 0,
+                    child: LogicAnalyzerPanel(sim: _logicSource!),
+                  ),
 
                 // Back to the lesson: a small round button (icon only, so it
                 // never covers the canvas).
@@ -1265,6 +1585,7 @@ class _VoltSimScreenState extends State<VoltSimScreen>
                       categories: s is DigitalSimController
                           ? kDigitalCategories
                           : null,
+                      extraCategories: _extraCategories,
                       onSelect: (def) {
                         // Place immediately and leave the drawer open so
                         // the user can keep tapping parts in.
@@ -1308,6 +1629,7 @@ class _VoltSimScreenState extends State<VoltSimScreen>
                       digitalSection: s is DigitalSimController
                           ? DigitalSpeedSection(sim: s)
                           : null,
+                      simulator: _simulatorId,
                       board: board,
                       displayOptions: _lessonOptions,
                       onCircuitLoaded: (center) {

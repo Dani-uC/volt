@@ -1,9 +1,13 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
+import '../voltsim_screen.dart' show SimulatorMode;
 import 'package:material_ui/material_ui.dart';
 
+import '../../host/platform.dart' show wbKeys;
 import '../canvas_info.dart';
 import '../circuit_model.dart';
 import '../sim_view.dart';
+import 'workspace.dart';
 
 // The desktop window of VoltSim, laid out like VS Code:
 //
@@ -30,7 +34,7 @@ const Color kWbAccent = Color(0xFF5B93FF);
 const Color kWbGreen = Color(0xFF46F0A0);
 const Color kWbStatus = Color(0xFF1E4FD8);
 
-enum WbSide { parts, settings }
+enum WbSide { parts, files, settings, account }
 
 enum WbBottom { scope, readouts, logic, problems }
 
@@ -51,6 +55,26 @@ class WorkbenchLayout extends ChangeNotifier {
   bool chatOpen = false;
   bool chatEverOpened = false;
   double chatWidth = 380;
+
+  /// Code editor docked to the right of the canvas (Mixed mode).
+  bool codeOpen = false;
+  double codeWidth = 540;
+
+  void toggleCode() {
+    codeOpen = !codeOpen;
+    notifyListeners();
+  }
+
+  void openCode() {
+    if (codeOpen) return;
+    codeOpen = true;
+    notifyListeners();
+  }
+
+  void setCodeWidth(double w) {
+    codeWidth = w.clamp(360.0, 1100.0).toDouble();
+    notifyListeners();
+  }
 
   void toggleSidebar() {
     sidebarOpen = !sidebarOpen;
@@ -131,6 +155,114 @@ class WbMenu {
   final List<WbMenuItem> items;
 }
 
+/// The desktop look: navy panels, thin borders, teal/blue accents. Used by
+/// the desktop app for the whole window so menus, dialogs, popups and
+/// notifications all match the workbench (no default Material tints).
+ThemeData voltsimDesktopTheme() {
+  const scheme = ColorScheme(
+    brightness: Brightness.dark,
+    primary: kWbGreen,
+    onPrimary: kWbBg,
+    primaryContainer: Color(0xFF123A36),
+    onPrimaryContainer: kWbText,
+    secondary: kWbAccent,
+    onSecondary: kWbBg,
+    secondaryContainer: Color(0xFF1E2C47),
+    onSecondaryContainer: kWbText,
+    tertiary: Color(0xFFFFB454),
+    onTertiary: kWbBg,
+    error: Color(0xFFFF6B6B),
+    onError: Colors.white,
+    surface: kWbPanel,
+    onSurface: kWbText,
+    onSurfaceVariant: kWbDim,
+    outline: kWbBorder,
+    outlineVariant: kWbBorder,
+    surfaceTint: Colors.transparent,
+    surfaceContainerLowest: kWbBg,
+    surfaceContainerLow: kWbBg,
+    surfaceContainer: kWbPanel,
+    surfaceContainerHigh: kWbPanel,
+    surfaceContainerHighest: Color(0xFF232A36),
+    inverseSurface: kWbText,
+    onInverseSurface: kWbBg,
+    inversePrimary: kWbAccent,
+    scrim: Colors.black,
+    shadow: Colors.black,
+  );
+  final base = ThemeData(
+    useMaterial3: true,
+    brightness: Brightness.dark,
+    colorScheme: scheme,
+  );
+  const menuShape = RoundedRectangleBorder(
+    borderRadius: BorderRadius.all(Radius.circular(4)),
+    side: BorderSide(color: kWbBorder),
+  );
+  return base.copyWith(
+    scaffoldBackgroundColor: kWbBg,
+    canvasColor: kWbPanel,
+    dividerColor: kWbBorder,
+    visualDensity: VisualDensity.compact,
+    popupMenuTheme: const PopupMenuThemeData(
+      color: kWbPanel,
+      surfaceTintColor: Colors.transparent,
+      shape: menuShape,
+      elevation: 6,
+    ),
+    menuTheme: const MenuThemeData(
+      style: MenuStyle(
+        backgroundColor: WidgetStatePropertyAll(kWbPanel),
+        surfaceTintColor: WidgetStatePropertyAll(Colors.transparent),
+        shape: WidgetStatePropertyAll(menuShape),
+        elevation: WidgetStatePropertyAll(6),
+        padding: WidgetStatePropertyAll(EdgeInsets.symmetric(vertical: 4)),
+      ),
+    ),
+    menuButtonTheme: MenuButtonThemeData(
+      style: ButtonStyle(
+        foregroundColor: const WidgetStatePropertyAll(kWbText),
+        iconColor: const WidgetStatePropertyAll(kWbText),
+        overlayColor: WidgetStatePropertyAll(kWbAccent.withAlpha(36)),
+        textStyle: const WidgetStatePropertyAll(TextStyle(fontSize: 12.5)),
+      ),
+    ),
+    dialogTheme: const DialogThemeData(
+      backgroundColor: kWbPanel,
+      surfaceTintColor: Colors.transparent,
+      shape: menuShape,
+    ),
+    tooltipTheme: TooltipThemeData(
+      decoration: BoxDecoration(
+        color: const Color(0xFF232A36),
+        borderRadius: BorderRadius.circular(3),
+        border: Border.all(color: kWbBorder),
+      ),
+      textStyle: const TextStyle(color: kWbText, fontSize: 11.5),
+      waitDuration: const Duration(milliseconds: 500),
+    ),
+    cardTheme: const CardThemeData(
+      color: kWbPanel,
+      surfaceTintColor: Colors.transparent,
+    ),
+    // Desktop-style notification: a small bordered toast, not the stretched
+    // dark bar of a phone.
+    snackBarTheme: SnackBarThemeData(
+      behavior: SnackBarBehavior.floating,
+      width: 380,
+      backgroundColor: const Color(0xFF232A36),
+      contentTextStyle: const TextStyle(color: kWbText, fontSize: 12.5),
+      actionTextColor: kWbAccent,
+      elevation: 6,
+      insetPadding: const EdgeInsets.all(16),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(4),
+        side: const BorderSide(color: kWbBorder),
+      ),
+    ),
+  );
+}
+
 class Workbench extends StatelessWidget {
   const Workbench({
     super.key,
@@ -142,11 +274,20 @@ class Workbench extends StatelessWidget {
     required this.editor,
     required this.partsView,
     required this.settingsView,
+    required this.filesView,
+    required this.accountView,
     required this.chatBuilder,
+    this.codeView,
+    this.docs,
+    this.circuitName = '',
+    this.onRename,
     required this.scopeView,
     required this.readoutsView,
     required this.logicView,
     required this.onSwitchSimulator,
+    this.mode = SimulatorMode.analog,
+    this.modes = const [],
+    this.onSelectMode,
     required this.onRun,
     required this.onReset,
     required this.onStep,
@@ -169,9 +310,21 @@ class Workbench extends StatelessWidget {
   final Widget editor;
   final Widget partsView;
   final Widget settingsView;
+  final Widget filesView;
+  final Widget accountView;
+
+  /// Open circuits (editor tabs). Null hides the tab strip.
+  final DocsController? docs;
+
+  /// Name shown in the title bar; [onRename] is called when the user edits it.
+  final String circuitName;
+  final ValueChanged<String>? onRename;
 
   /// Built the first time the chat is opened (so nothing loads before).
   final Widget Function() chatBuilder;
+
+  /// The code editor (Mixed mode only); null hides its button.
+  final Widget? codeView;
 
   /// Analog only.
   final Widget? scopeView;
@@ -181,6 +334,14 @@ class Workbench extends StatelessWidget {
   final Widget? logicView;
 
   final VoidCallback? onSwitchSimulator;
+
+  /// Current mode, the modes offered as editor tabs, and the callback for
+  /// picking one. Mixed is listed only on desktop.
+  final SimulatorMode mode;
+  final List<SimulatorMode> modes;
+  final ValueChanged<SimulatorMode>? onSelectMode;
+
+  bool get mergedCircuit => mode == SimulatorMode.circuit;
   final VoidCallback onRun;
   final VoidCallback onReset;
   final VoidCallback? onStep;
@@ -202,19 +363,27 @@ class Workbench extends StatelessWidget {
         builder: (context, _) {
           return Column(
             children: [
-              _TitleBar(title: title, menus: menus(), layout: layout),
+              _TitleBar(
+                title: title,
+                name: circuitName,
+                onRename: onRename,
+                menus: menus(),
+                layout: layout,
+              ),
               const Divider(height: 1, thickness: 1, color: kWbBorder),
               Expanded(
                 child: Row(
                   children: [
-                    _ActivityBar(layout: layout),
+                    _ActivityBar(layout: layout, hasCode: codeView != null),
                     if (layout.sidebarOpen) ...[
                       SizedBox(
                         width: layout.sidebarWidth,
                         child: _SideBar(
                           layout: layout,
                           partsView: partsView,
+                          filesView: filesView,
                           settingsView: settingsView,
+                          accountView: accountView,
                         ),
                       ),
                       _Splitter(
@@ -229,6 +398,17 @@ class Workbench extends StatelessWidget {
                         color: kWbBorder,
                       ),
                     Expanded(child: _EditorColumn(wb: this, layout: layout)),
+                    if (codeView != null && layout.codeOpen) ...[
+                      _Splitter(
+                        axis: Axis.horizontal,
+                        onDrag: (d) =>
+                            layout.setCodeWidth(layout.codeWidth - d),
+                      ),
+                      SizedBox(
+                        width: layout.codeWidth,
+                        child: ClipRect(child: codeView!),
+                      ),
+                    ],
                     if (layout.chatOpen) ...[
                       _Splitter(
                         axis: Axis.horizontal,
@@ -251,7 +431,12 @@ class Workbench extends StatelessWidget {
                   ],
                 ),
               ),
-              _StatusBar(sim: sim, info: info, onSwitch: onSwitchSimulator),
+              _StatusBar(
+                sim: sim,
+                info: info,
+                merged: mergedCircuit,
+                onSwitch: mergedCircuit ? null : onSwitchSimulator,
+              ),
             ],
           );
         },
@@ -264,19 +449,72 @@ class Workbench extends StatelessWidget {
 // title bar
 // ---------------------------------------------------------------------
 
-class _TitleBar extends StatelessWidget {
+class _TitleBar extends StatefulWidget {
   const _TitleBar({
     required this.title,
+    required this.name,
+    required this.onRename,
     required this.menus,
     required this.layout,
   });
 
   final String title;
+  final String name;
+  final ValueChanged<String>? onRename;
   final List<WbMenu> menus;
   final WorkbenchLayout layout;
 
   @override
+  State<_TitleBar> createState() => _TitleBarState();
+}
+
+class _TitleBarState extends State<_TitleBar> {
+  bool _editing = false;
+  final TextEditingController _text = TextEditingController();
+  final FocusNode _focus = FocusNode();
+
+  @override
+  void initState() {
+    super.initState();
+    _focus.addListener(() {
+      if (!_focus.hasFocus && _editing) _commit();
+    });
+  }
+
+  @override
+  void dispose() {
+    _text.dispose();
+    _focus.dispose();
+    super.dispose();
+  }
+
+  void _startEdit() {
+    if (widget.onRename == null) return;
+    setState(() {
+      _editing = true;
+      _text.text = widget.name;
+      _text.selection = TextSelection(
+        baseOffset: 0,
+        extentOffset: widget.name.length,
+      );
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) => _focus.requestFocus());
+  }
+
+  void _commit() {
+    if (!_editing) return;
+    final v = _text.text.trim();
+    setState(() => _editing = false);
+    if (v.isNotEmpty && v != widget.name) widget.onRename?.call(v);
+  }
+
+  void _cancel() => setState(() => _editing = false);
+
+  @override
   Widget build(BuildContext context) {
+    final title = widget.title;
+    final menus = widget.menus;
+    final layout = widget.layout;
     return Container(
       height: 38,
       color: kWbPanel,
@@ -355,30 +593,68 @@ class _TitleBar extends StatelessWidget {
                   borderRadius: BorderRadius.circular(8),
                   border: Border.all(color: kWbBorder),
                 ),
-                child: Text(
-                  title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: kWbDim, fontSize: 12.5),
-                ),
+                child: _editing
+                    ? CallbackShortcuts(
+                        bindings: {
+                          const SingleActivator(LogicalKeyboardKey.escape):
+                              _cancel,
+                        },
+                        child: TextField(
+                          controller: _text,
+                          focusNode: _focus,
+                          autofocus: true,
+                          maxLength: 80,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            color: kWbText,
+                            fontSize: 12.5,
+                          ),
+                          cursorColor: kWbGreen,
+                          decoration: const InputDecoration(
+                            isDense: true,
+                            counterText: '',
+                            border: InputBorder.none,
+                          ),
+                          onSubmitted: (_) => _commit(),
+                        ),
+                      )
+                    : Tooltip(
+                        message: widget.onRename == null
+                            ? ''
+                            : 'Click to rename this circuit',
+                        child: InkWell(
+                          onTap: _startEdit,
+                          child: Center(
+                            child: Text(
+                              title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: kWbDim,
+                                fontSize: 12.5,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
               ),
             ),
           ),
           _LayoutToggle(
             icon: Icons.vertical_split_outlined,
-            tooltip: 'Toggle side bar (Ctrl+B)',
+            tooltip: wbKeys('Toggle side bar (Ctrl+B)'),
             on: layout.sidebarOpen,
             onTap: layout.toggleSidebar,
           ),
           _LayoutToggle(
             icon: Icons.horizontal_split_outlined,
-            tooltip: 'Toggle oscilloscope panel (Ctrl+J)',
+            tooltip: wbKeys('Toggle oscilloscope panel (Ctrl+J)'),
             on: layout.bottomOpen,
             onTap: layout.toggleBottom,
           ),
           _LayoutToggle(
             icon: Icons.auto_awesome_outlined,
-            tooltip: 'Toggle AI chat (Ctrl+Alt+B)',
+            tooltip: wbKeys('Toggle AI chat (Ctrl+Alt+B)'),
             on: layout.chatOpen,
             onTap: layout.toggleChat,
           ),
@@ -419,8 +695,9 @@ class _LayoutToggle extends StatelessWidget {
 // ---------------------------------------------------------------------
 
 class _ActivityBar extends StatelessWidget {
-  const _ActivityBar({required this.layout});
+  const _ActivityBar({required this.layout, required this.hasCode});
   final WorkbenchLayout layout;
+  final bool hasCode;
 
   Widget _item(
     IconData icon,
@@ -457,16 +734,16 @@ class _ActivityBar extends StatelessWidget {
       child: Column(
         children: [
           _item(
-            Icons.extension_outlined,
+            Icons.widgets_outlined,
             'Parts',
             layout.sidebarOpen && layout.side == WbSide.parts,
             () => layout.toggleSide(WbSide.parts),
           ),
           _item(
-            Icons.folder_open_outlined,
-            'Circuits and settings',
-            layout.sidebarOpen && layout.side == WbSide.settings,
-            () => layout.toggleSide(WbSide.settings),
+            Icons.file_copy_outlined,
+            'Files',
+            layout.sidebarOpen && layout.side == WbSide.files,
+            () => layout.toggleSide(WbSide.files),
           ),
           _item(
             Icons.auto_awesome_outlined,
@@ -474,7 +751,26 @@ class _ActivityBar extends StatelessWidget {
             layout.chatOpen,
             layout.toggleChat,
           ),
+          if (hasCode)
+            _item(
+              Icons.code,
+              wbKeys('Code editor (Ctrl+E)'),
+              layout.codeOpen,
+              layout.toggleCode,
+            ),
           const Spacer(),
+          _item(
+            Icons.account_circle_outlined,
+            'Account',
+            layout.sidebarOpen && layout.side == WbSide.account,
+            () => layout.toggleSide(WbSide.account),
+          ),
+          _item(
+            Icons.settings_outlined,
+            'Settings',
+            layout.sidebarOpen && layout.side == WbSide.settings,
+            () => layout.toggleSide(WbSide.settings),
+          ),
         ],
       ),
     );
@@ -485,16 +781,19 @@ class _SideBar extends StatelessWidget {
   const _SideBar({
     required this.layout,
     required this.partsView,
+    required this.filesView,
     required this.settingsView,
+    required this.accountView,
   });
 
   final WorkbenchLayout layout;
   final Widget partsView;
+  final Widget filesView;
   final Widget settingsView;
+  final Widget accountView;
 
   @override
   Widget build(BuildContext context) {
-    final parts = layout.side == WbSide.parts;
     return Material(
       color: kWbPanel,
       child: Column(
@@ -503,7 +802,12 @@ class _SideBar extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 10, 8, 6),
             child: Text(
-              parts ? 'PARTS' : 'CIRCUITS AND SETTINGS',
+              switch (layout.side) {
+                WbSide.parts => 'PARTS',
+                WbSide.files => 'FILES',
+                WbSide.settings => 'SETTINGS',
+                WbSide.account => 'ACCOUNT',
+              },
               style: const TextStyle(
                 color: kWbDim,
                 fontSize: 11,
@@ -514,8 +818,8 @@ class _SideBar extends StatelessWidget {
           ),
           Expanded(
             child: IndexedStack(
-              index: parts ? 0 : 1,
-              children: [partsView, settingsView],
+              index: layout.side.index,
+              children: [partsView, filesView, settingsView, accountView],
             ),
           ),
         ],
@@ -575,15 +879,25 @@ class _EditorColumn extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final digital = wb.sim.isDigital;
-    final tabs = digital
-        ? const [WbBottom.logic, WbBottom.problems]
-        : const [WbBottom.scope, WbBottom.readouts, WbBottom.problems];
+    final tabs = [
+      if (wb.scopeView != null) WbBottom.scope,
+      if (wb.logicView != null) WbBottom.logic,
+      if (wb.readoutsView != null) WbBottom.readouts,
+      WbBottom.problems,
+    ];
     final current = tabs.contains(layout.bottom) ? layout.bottom : tabs.first;
 
     return Column(
       children: [
-        _EditorTabs(digital: digital, onSwitch: wb.onSwitchSimulator),
-        _Toolbar(wb: wb),
+        _EditorTabs(
+          digital: digital,
+          mode: wb.mode,
+          modes: wb.modes,
+          onSelect: wb.onSelectMode,
+          onSwitch: wb.onSwitchSimulator,
+          trailing: _Toolbar(wb: wb),
+        ),
+        if (wb.docs != null) _DocTabs(wb: wb),
         const Divider(height: 1, thickness: 1, color: kWbBorder),
         Expanded(
           child: LayoutBuilder(
@@ -619,8 +933,19 @@ class _EditorColumn extends StatelessWidget {
 }
 
 class _EditorTabs extends StatelessWidget {
-  const _EditorTabs({required this.digital, required this.onSwitch});
+  const _EditorTabs({
+    required this.digital,
+    required this.onSwitch,
+    required this.mode,
+    required this.modes,
+    required this.onSelect,
+    required this.trailing,
+  });
+  final Widget trailing;
   final bool digital;
+  final SimulatorMode mode;
+  final List<SimulatorMode> modes;
+  final ValueChanged<SimulatorMode>? onSelect;
   final VoidCallback? onSwitch;
 
   Widget _tab(IconData icon, String label, bool active, VoidCallback? onTap) {
@@ -664,13 +989,41 @@ class _EditorTabs extends StatelessWidget {
       color: kWbPanel,
       alignment: Alignment.centerLeft,
       child: Row(
-        mainAxisSize: MainAxisSize.min,
         children: [
-          _tab(Icons.show_chart, 'Analog circuit', !digital, onSwitch),
-          _tab(Icons.memory, 'Digital circuit', digital, onSwitch),
+          ..._modeTabs(),
+          Expanded(
+            child: Align(alignment: Alignment.centerRight, child: trailing),
+          ),
         ],
       ),
     );
+  }
+
+  List<Widget> _modeTabs() {
+    return [
+      ...(modes.isEmpty
+            ? [
+                _tab(Icons.show_chart, 'Analog circuit', !digital, onSwitch),
+                _tab(Icons.memory, 'Digital circuit', digital, onSwitch),
+              ]
+            : [
+                for (final m in modes)
+                  _tab(
+                    switch (m) {
+                      SimulatorMode.analog => Icons.show_chart,
+                      SimulatorMode.digital => Icons.memory,
+                      SimulatorMode.circuit => Icons.developer_board,
+                    },
+                    switch (m) {
+                      SimulatorMode.analog => 'Analog',
+                      SimulatorMode.digital => 'Digital',
+                      SimulatorMode.circuit => 'Mixed',
+                    },
+                    m == mode,
+                    onSelect == null ? null : () => onSelect!(m),
+                  ),
+              ]),
+    ];
   }
 }
 
@@ -707,11 +1060,12 @@ class _Toolbar extends StatelessWidget {
       listenable: Listenable.merge([wb.sim, wb.board]),
       builder: (context, _) {
         final running = wb.sim.running;
-        return Container(
-          height: 38,
-          color: kWbBg,
-          padding: const EdgeInsets.symmetric(horizontal: 8),
+        return SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          reverse: true,
+          padding: const EdgeInsets.symmetric(horizontal: 6),
           child: Row(
+            mainAxisSize: MainAxisSize.min,
             children: [
               _btn(
                 running ? Icons.pause_rounded : Icons.play_arrow_rounded,
@@ -725,18 +1079,18 @@ class _Toolbar extends StatelessWidget {
               _sep(),
               _btn(
                 Icons.undo_rounded,
-                'Undo (Ctrl+Z)',
+                wbKeys('Undo (Ctrl+Z)'),
                 wb.board.canUndo ? wb.onUndo : null,
               ),
               _btn(
                 Icons.redo_rounded,
-                'Redo (Ctrl+Y)',
+                wbKeys('Redo (Ctrl+Y)'),
                 wb.board.canRedo ? wb.onRedo : null,
               ),
               _sep(),
               _btn(
                 Icons.control_point_duplicate,
-                'Duplicate (Ctrl+D)',
+                wbKeys('Duplicate (Ctrl+D)'),
                 wb.onDuplicate,
               ),
               _btn(
@@ -745,10 +1099,10 @@ class _Toolbar extends StatelessWidget {
                 wb.onClear,
                 color: const Color(0xFFFF6B6B),
               ),
-              const Spacer(),
-              _btn(Icons.zoom_out, 'Zoom out (Ctrl -)', wb.onZoomOut),
-              _btn(Icons.zoom_in, 'Zoom in (Ctrl +)', wb.onZoomIn),
-              _btn(Icons.fit_screen_outlined, 'Fit circuit (Ctrl 0)', wb.onFit),
+              _sep(),
+              _btn(Icons.zoom_out, wbKeys('Zoom out (Ctrl -)'), wb.onZoomOut),
+              _btn(Icons.zoom_in, wbKeys('Zoom in (Ctrl +)'), wb.onZoomIn),
+              _btn(Icons.fit_screen_outlined, wbKeys('Fit circuit (Ctrl 0)'), wb.onFit),
             ],
           ),
         );
@@ -828,7 +1182,7 @@ class _BottomPanel extends StatelessWidget {
                       ),
                     const Spacer(),
                     IconButton(
-                      tooltip: 'Close panel (Ctrl+J)',
+                      tooltip: wbKeys('Close panel (Ctrl+J)'),
                       icon: const Icon(Icons.close, size: 16, color: kWbDim),
                       visualDensity: VisualDensity.compact,
                       constraints: const BoxConstraints.tightFor(
@@ -910,8 +1264,10 @@ class _StatusBar extends StatelessWidget {
     required this.sim,
     required this.info,
     required this.onSwitch,
+    this.merged = false,
   });
 
+  final bool merged;
   final SimView sim;
   final CanvasInfo info;
   final VoidCallback? onSwitch;
@@ -948,11 +1304,14 @@ class _StatusBar extends StatelessWidget {
               children: [
                 const Icon(Icons.bolt_rounded, size: 14, color: Colors.white),
                 const SizedBox(width: 4),
-                Text(sim.isDigital ? 'Digital' : 'Analog', style: _style),
+                Text(
+                  merged ? 'Mixed' : (sim.isDigital ? 'Digital' : 'Analog'),
+                  style: _style,
+                ),
               ],
             ),
             onTap: onSwitch,
-            tip: 'Switch simulator',
+            tip: merged ? null : 'Switch simulator',
           ),
           ListenableBuilder(
             listenable: sim,
@@ -1031,6 +1390,110 @@ class _StatusBar extends StatelessWidget {
             },
           ),
         ],
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------
+// open circuits (editor tabs)
+// ---------------------------------------------------------------------
+
+class _DocTabs extends StatelessWidget {
+  const _DocTabs({required this.wb});
+  final Workbench wb;
+
+  @override
+  Widget build(BuildContext context) {
+    final docs = wb.docs!;
+    return ListenableBuilder(
+      listenable: docs,
+      builder: (context, _) {
+        final mine = docs.ofMode(wb.mode).toList();
+        return Container(
+          height: 32,
+          decoration: const BoxDecoration(
+            color: kWbPanel,
+            border: Border(top: BorderSide(color: kWbBorder)),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  children: [
+                    for (final d in mine) _docTab(d, d.id == docs.activeId),
+                  ],
+                ),
+              ),
+              Tooltip(
+                message: wbKeys('New circuit (Ctrl+N)'),
+                child: InkWell(
+                  onTap: () => docs.onNew?.call(wb.mode),
+                  child: const SizedBox(
+                    width: 34,
+                    height: 32,
+                    child: Icon(Icons.add, size: 18, color: kWbDim),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _docTab(OpenDoc d, bool active) {
+    final docs = wb.docs!;
+    return InkWell(
+      onTap: active ? null : () => docs.onSelect?.call(d.id),
+      child: Container(
+        height: 32,
+        constraints: const BoxConstraints(maxWidth: 220),
+        padding: const EdgeInsets.only(left: 12, right: 4),
+        decoration: BoxDecoration(
+          color: active ? kWbBg : kWbPanel,
+          border: Border(
+            top: BorderSide(
+              color: active ? kWbAccent : Colors.transparent,
+              width: 2,
+            ),
+            right: const BorderSide(color: kWbBorder),
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(
+              child: Tooltip(
+                message: d.path ?? 'Not saved yet',
+                child: Text(
+                  d.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: active ? kWbText : kWbDim,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 4),
+            InkWell(
+              onTap: () => docs.onClose?.call(d.id),
+              child: SizedBox(
+                width: 22,
+                height: 22,
+                child: d.dirty
+                    ? const Center(
+                        child: Icon(Icons.circle, size: 9, color: kWbText),
+                      )
+                    : const Icon(Icons.close, size: 14, color: kWbDim),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
