@@ -1,7 +1,7 @@
 import '../../digitalSim/engine/digital_build.dart';
 import '../../digitalSim/engine/digital_circuit.dart';
 import '../../digitalSim/engine/logic.dart';
-import '../../mcu/mcu_element.dart';
+import '../../mcu/mcu_serial.dart';
 import 'component.dart';
 import 'mna_solver.dart' show Solution;
 
@@ -105,11 +105,12 @@ class MixedSignalHost {
   List<McuOutput> drainMcuOutput() {
     final out = <McuOutput>[];
     for (final e in digital.elements) {
-      if (e is! McuElement) continue;
-      final text = e.drainSerial();
-      final error = e.takeError();
+      if (e is! McuSerialDevice) continue;
+      final dev = e as McuSerialDevice;
+      final text = dev.drainSerial();
+      final error = dev.takeError();
       if (text.isNotEmpty || error != null) {
-        out.add(McuOutput(e.label, text, error: error));
+        out.add(McuOutput(dev.label, text, error: error));
       }
     }
     return out;
@@ -118,7 +119,9 @@ class MixedSignalHost {
   /// Types [text] into the serial input of the MCU called [label].
   void sendSerial(String label, String text) {
     for (final e in digital.elements) {
-      if (e is McuElement && e.label == label) e.receive(text);
+      if (e is McuSerialDevice && (e as McuSerialDevice).label == label) {
+        (e as McuSerialDevice).receive(text);
+      }
     }
   }
 

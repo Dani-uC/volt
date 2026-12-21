@@ -66,9 +66,10 @@ class SimOutputPanelState extends State<SimOutputPanel> {
   bool _showReadouts = true;
   bool _nodesOpen = true;
   bool _currentsOpen = true;
+  bool _powerOpen = true;
   Offset _offset = const Offset(_margin, _margin);
 
-  bool get _allSectionsClosed => !_nodesOpen && !_currentsOpen;
+  bool get _allSectionsClosed => !_nodesOpen && !_currentsOpen && !_powerOpen;
 
   int? _selectedTraceId;
   double? _timePerDiv; // null = Auto
@@ -132,7 +133,9 @@ class SimOutputPanelState extends State<SimOutputPanel> {
           child: Padding(
             padding: const EdgeInsets.fromLTRB(12, 6, 12, 8),
             child: widget.readoutsOnly
-                ? SingleChildScrollView(child: _buildCompactBody(sim))
+                ? SingleChildScrollView(
+                    child: _buildCompactBody(sim, showScope: false),
+                  )
                 : _buildEnlargedScope(sim),
           ),
         );
@@ -261,6 +264,7 @@ class SimOutputPanelState extends State<SimOutputPanel> {
                 final open = _allSectionsClosed;
                 _nodesOpen = open;
                 _currentsOpen = open;
+                _powerOpen = open;
               }),
             ),
           _TinyIconButton(
@@ -295,7 +299,7 @@ class SimOutputPanelState extends State<SimOutputPanel> {
   // compact body: mini scope + node voltages + currents
   // ------------------------------------------------------------------
 
-  Widget _buildCompactBody(SimController sim) {
+  Widget _buildCompactBody(SimController sim, {bool showScope = true}) {
     final snap = sim.snapshot;
     final nets = sim.monitorNets;
 
@@ -309,7 +313,8 @@ class SimOutputPanelState extends State<SimOutputPanel> {
             style: TextStyle(color: _dim, fontSize: 12),
           ),
 
-        // Mini scope.
+        // Mini scope (not shown in the desktop Readouts tab).
+        if (showScope)
         SizedBox(
           height: 90,
           width: double.infinity,
@@ -431,9 +436,64 @@ class SimOutputPanelState extends State<SimOutputPanel> {
                 ],
               ),
             ),
+          const SizedBox(height: 6),
+          _sectionHeader(
+            'Power',
+            _powerOpen,
+            () => setState(() => _powerOpen = !_powerOpen),
+          ),
+          if (_powerOpen) ..._powerRows(sim),
         ],
       ],
     );
+  }
+
+  List<Widget> _powerRows(SimController sim) {
+    final entries = sim.componentPowerEntries;
+    var absorbed = 0.0;
+    var delivered = 0.0;
+    for (final e in entries) {
+      if (e.value > 0) {
+        absorbed += e.value;
+      } else {
+        delivered -= e.value;
+      }
+    }
+    Widget row(String name, double w, {bool bold = false}) => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 1),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: _text,
+                fontSize: 12,
+                fontFamily: 'monospace',
+                fontWeight: bold ? FontWeight.w700 : FontWeight.w400,
+              ),
+            ),
+          ),
+          Text(
+            formatEngineering(w, 'W'),
+            style: TextStyle(
+              color: _text,
+              fontSize: 12,
+              fontFamily: 'monospace',
+              fontWeight: bold ? FontWeight.w700 : FontWeight.w400,
+            ),
+          ),
+        ],
+      ),
+    );
+    return [
+      for (final e in entries)
+        if (e.value.abs() >= 1e-12) row(e.key, e.value),
+      if (entries.isNotEmpty) row('Total absorbed', absorbed, bold: true),
+      if (entries.isNotEmpty) row('Total supplied', delivered, bold: true),
+    ];
   }
 
   Widget _sectionHeader(String title, bool open, VoidCallback onTap) {
@@ -963,6 +1023,75 @@ class _ScopePainter extends CustomPainter {
     return wanted;
   }
 
+  Path _appendRaw(
+    Path path,
+    TraceBuffer b,
+    int from,
+    int end,
+    Rect plot,
+    _AxisView view,
+    double Function(double) xOf,
+    double scaleX,
+  ) {
+    // Newest (raw) part: one line point per sample, or a per-column
+    // min/max envelope when there are far more samples than pixels.
+    var col = -1000000;
+    var lo = 0.0, hi = 0.0, first = 0.0, last = 0.0;
+    var loI = 0, hiI = 0;
+    var started = false;
+    var moved = false;
+
+    void line(double x, double y) {
+      if (!moved) {
+        path.moveTo(x, y);
+        moved = true;
+      } else {
+        path.lineTo(x, y);
+      }
+    }
+
+    void emit() {
+      final x = plot.left + col.toDouble();
+      line(x, _yOf(first, view, plot));
+      if (loI <= hiI) {
+        line(x, _yOf(lo, view, plot));
+        line(x, _yOf(hi, view, plot));
+      } else {
+        line(x, _yOf(hi, view, plot));
+        line(x, _yOf(lo, view, plot));
+      }
+      line(x, _yOf(last, view, plot));
+    }
+
+    for (var i = from; i < end; i++) {
+      final c = (xOf(b.timeAt(i)) - plot.left).floor();
+      final v = b.valueAt(i);
+      if (!started || c != col) {
+        if (started) emit();
+        started = true;
+        col = c;
+        first = v;
+        last = v;
+        lo = v;
+        hi = v;
+        loI = i;
+        hiI = i;
+      } else {
+        last = v;
+        if (v < lo) {
+          lo = v;
+          loI = i;
+        }
+        if (v > hi) {
+          hi = v;
+          hiI = i;
+        }
+      }
+    }
+    if (started) emit();
+    return path;
+  }
+
   Path? _buildPath(
     TraceBuffer b,
     double t0,
@@ -982,6 +1111,49 @@ class _ScopePainter extends CustomPainter {
 
     final path = Path();
     final count = end - start;
+
+    // Old, thinned history (min/max summaries): when it is denser than the
+    // screen, draw a vertical min..max bar per pixel column. Joining those
+    // summary points with lines would zig-zag between far-apart extremes and
+    // look like garbage on a zoomed-out damped wave.
+    final thinEnd = math.min(end, b.thinnedCount);
+    var rawFrom = start;
+    if (thinEnd - start >= 2) {
+      final spanPx = xOf(b.timeAt(thinEnd - 1)) - xOf(b.timeAt(start));
+      if (spanPx <= 0 || (thinEnd - start) / spanPx >= 0.7) {
+        var col = (xOf(b.timeAt(start)) - plot.left).floor();
+        var lo = b.valueAt(start), hi = lo;
+        void bar() {
+          final x = plot.left + col.toDouble() + 0.5;
+          final yLo = _yOf(lo, view, plot);
+          final yHi = _yOf(hi, view, plot);
+          path.moveTo(x, yLo);
+          path.lineTo(x, (yHi - yLo).abs() < 1 ? yLo - 1 : yHi);
+        }
+
+        for (var i = start + 1; i < thinEnd; i++) {
+          final c = (xOf(b.timeAt(i)) - plot.left).floor();
+          final v = b.valueAt(i);
+          if (c != col) {
+            bar();
+            col = c;
+            lo = v;
+            hi = v;
+          } else {
+            if (v < lo) lo = v;
+            if (v > hi) hi = v;
+          }
+        }
+        bar();
+        rawFrom = thinEnd;
+        if (end - rawFrom < 1) return path;
+        // Continue with the raw samples; keep one summary point for joining.
+        rawFrom = thinEnd - 1 >= start ? thinEnd - 1 : thinEnd;
+      }
+    }
+    if (rawFrom > start) {
+      return _appendRaw(path, b, rawFrom, end, plot, view, xOf, scaleX);
+    }
 
     if (count <= (plot.width * 2).ceil()) {
       for (var i = start; i < end; i++) {

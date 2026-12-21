@@ -28,6 +28,8 @@ class ParamDial extends StatefulWidget {
     required this.onDone,
     this.onDragStart,
     this.onMove,
+    this.onLockChanged,
+    this.initialLocked = false,
     this.linear = false,
   });
 
@@ -48,6 +50,11 @@ class ParamDial extends StatefulWidget {
   final ValueChanged<Offset>? onMove;
   final VoidCallback onDone;
 
+  /// Reports the lock state. A locked dial cannot be dragged or turned, and
+  /// the host keeps it open while other parts are selected.
+  final ValueChanged<bool>? onLockChanged;
+  final bool initialLocked;
+
   @override
   State<ParamDial> createState() => _ParamDialState();
 }
@@ -62,11 +69,13 @@ class _ParamDialState extends State<ParamDial> {
   late double _fraction;
   late double _value;
   bool _dragging = false;
+  bool _locked = false;
 
   @override
   void initState() {
     super.initState();
     _value = widget.value;
+    _locked = widget.initialLocked;
     if (widget.linear) {
       _logScale = false;
       _lo = 0.0;
@@ -138,7 +147,10 @@ class _ParamDialState extends State<ParamDial> {
           children: [
             GestureDetector(
               behavior: HitTestBehavior.opaque,
-              onPanUpdate: (d) => widget.onMove?.call(d.delta),
+              onPanUpdate: (d) {
+                // Locking freezes the value; the dial can still be moved.
+                widget.onMove?.call(d.delta);
+              },
               child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -154,7 +166,24 @@ class _ParamDialState extends State<ParamDial> {
                     fontSize: 12,
                   ),
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: 6),
+                InkResponse(
+                  onTap: () {
+                    setState(() => _locked = !_locked);
+                    widget.onLockChanged?.call(_locked);
+                  },
+                  radius: 16,
+                  child: Padding(
+                    padding: const EdgeInsets.all(4),
+                    child: Icon(
+                      _locked ? Icons.lock_rounded : Icons.lock_open_rounded,
+                      size: 18,
+                      color: _locked
+                          ? const Color(0xFFFFB454)
+                          : const Color(0xFF7C8798),
+                    ),
+                  ),
+                ),
                 InkResponse(
                   onTap: widget.onDone,
                   radius: 18,
@@ -174,16 +203,22 @@ class _ParamDialState extends State<ParamDial> {
             SizedBox(
               width: size.width,
               height: size.height,
-              child: GestureDetector(
+              child: AbsorbPointer(
+                absorbing: _locked,
+                child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onPanStart: (d) {
+                  if (_locked) return;
                   _dragging = true;
                   widget.onDragStart?.call();
                   _setFromPointer(d.localPosition, size);
                 },
-                onPanUpdate: (d) => _setFromPointer(d.localPosition, size),
+                onPanUpdate: (d) {
+                  if (!_locked) _setFromPointer(d.localPosition, size);
+                },
                 onPanEnd: (_) => _dragging = false,
                 onTapDown: (d) {
+                  if (_locked) return;
                   widget.onDragStart?.call();
                   _setFromPointer(d.localPosition, size);
                 },
@@ -205,6 +240,7 @@ class _ParamDialState extends State<ParamDial> {
                     ),
                   ],
                 ),
+              ),
               ),
             ),
           ],

@@ -19,6 +19,7 @@ import 'package:voltsim/voltSim/circuit_file_io.dart'
     show readCircuitFileAtPath;
 import 'package:voltsim/voltSim/desktop/workbench.dart'
     show voltsimDesktopTheme;
+import 'package:voltsim/voltSim/desktop/ic_files.dart' show IcStore;
 import 'package:voltsim/voltSim/simulator_shell.dart';
 import 'package:voltsim/voltSim/voltsim_screen.dart' show SimulatorMode;
 
@@ -77,6 +78,8 @@ Future<void> main(List<String> args) async {
       onAccount: _confirmSignOut,
     ),
   );
+  // Custom ICs must be known before any circuit that uses them is opened.
+  await IcStore.loadAll();
   runApp(const VoltSimDesktopApp());
 }
 

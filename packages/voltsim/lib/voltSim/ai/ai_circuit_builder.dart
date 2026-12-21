@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../../digitalSim/digital_palette.dart' show kDigitalPalette;
+import '../../ic/custom_ic.dart';
 import '../circuit_model.dart';
 import '../circuit_serializer.dart';
 import '../component_palette.dart';
@@ -89,11 +90,20 @@ class AiCircuitBuilder {
     required Map<String, dynamic> circuitJson,
     required CircuitBoard board,
     required bool digital,
+    bool mixed = false,
     required AiAction action,
     String description = '',
   }) {
     final catalogue = digital ? kDigitalPalette : kComponentPalette;
-    final defs = {for (final d in catalogue) d.type: d};
+    final defs = <String, ComponentDef>{
+      for (final d in catalogue) d.type: d,
+      if (mixed) ...{
+        for (final d in kDigitalPalette)
+          serializedTypeName(d, mixed: true): d,
+        kIcPortType: kIcPortDef,
+        for (final ic in CustomIcLibrary.instance.all) ic.type: ic.def,
+      },
+    };
 
     final rawComponents = circuitJson['components'];
     final rawWires = circuitJson['wires'] ?? const [];
@@ -210,12 +220,13 @@ class AiCircuitBuilder {
       'format': kCircuitFormat,
       'version': kCircuitFormatVersion,
       if (digital) 'simulator': kSimulatorDigital,
+      if (mixed) 'simulator': kSimulatorMixed,
       'nextId': maxId + 1,
       'components': [
         for (final d in comps)
           <String, dynamic>{
             'id': d.id,
-            'type': d.def.type,
+            'type': serializedTypeName(d.def, mixed: mixed),
             'x': d.x,
             'y': d.y,
             'rotation': d.rotation,
@@ -232,7 +243,9 @@ class AiCircuitBuilder {
       doc = decodeCircuit(
         jsonEncode(normalised),
         catalogue: catalogue,
-        simulator: digital ? kSimulatorDigital : kSimulatorAnalog,
+        simulator: mixed
+            ? kSimulatorMixed
+            : (digital ? kSimulatorDigital : kSimulatorAnalog),
       );
     } on CircuitFormatException {
       rethrow;
@@ -251,7 +264,8 @@ class AiCircuitBuilder {
           newWires: doc.wires,
           nextId: doc.nextId,
         );
-      for (final e in buildNetlist(scratch).errors) {
+      final netBoard = mixed ? flattenCustomIcs(scratch) : scratch;
+      for (final e in buildNetlist(netBoard).errors) {
         warnings.add(e);
       }
       final hasGround = doc.components.any((c) => c.def.isGround);

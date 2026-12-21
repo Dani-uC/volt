@@ -1,0 +1,301 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VoltSim Desktop – Build and simulate circuits with AI</title>
+<meta name="description" content="VoltSim Desktop is a circuit simulator for Linux, Windows and macOS. Analog, digital and mixed-signal simulation, a built-in code editor for microcontrollers, custom ICs and an AI assistant.">
+<meta name="color-scheme" content="light dark">
+<style>
+:root{color-scheme:light dark;--bg:#fff;--fg:#14202b;--mut:#5b6b7a;--ac:#0a8f6a;--card:#f3f6f8;--line:#e2e8ee;--onac:#04201a}
+@media (prefers-color-scheme:dark){:root{--bg:#0b1219;--fg:#e8eef3;--mut:#93a3b1;--ac:#35d6b0;--card:#131d27;--line:#1e2b37}}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.65 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+a{color:var(--ac);text-decoration:none}
+a:hover{text-decoration:underline}
+.wrap{max-width:1120px;margin:0 auto;padding:0 22px}
+.brand{font-weight:800;letter-spacing:.2em;color:var(--ac)}
+/* nav */
+header{position:sticky;top:0;z-index:10;background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+nav{display:flex;align-items:center;gap:26px;height:64px}
+nav .links{display:flex;gap:22px;margin-left:auto;align-items:center}
+nav .links a{color:var(--fg);font-size:15px}
+nav .links a:hover{color:var(--ac);text-decoration:none}
+.btn{display:inline-block;background:var(--ac);color:var(--onac);padding:12px 18px;border-radius:12px;font-weight:700}
+.btn:hover{text-decoration:none;filter:brightness(1.06)}
+.btn.ghost{background:transparent;color:var(--fg);border:1px solid var(--line)}
+.btn.sm{padding:8px 14px;font-size:14px}
+/* hero */
+.hero{text-align:center;padding:84px 0 40px}
+.pill{display:inline-block;background:var(--card);border:1px solid var(--line);color:var(--mut);padding:5px 14px;border-radius:99px;font-size:13px}
+h1{font-size:clamp(36px,6vw,64px);line-height:1.08;margin:20px auto 18px;max-width:860px;letter-spacing:-.02em}
+h1 span{color:var(--ac)}
+.sub{color:var(--mut);font-size:19px;max-width:660px;margin:0 auto 30px}
+.cta{display:flex;gap:12px;justify-content:center;flex-wrap:wrap}
+.os{color:var(--mut);font-size:14px;margin-top:16px}
+/* app mock */
+.shot{margin:46px auto 0;max-width:1000px;border:1px solid var(--line);border-radius:16px;overflow:hidden;background:var(--card);box-shadow:0 24px 70px rgba(0,0,0,.18)}
+.shot svg{display:block;width:100%;height:auto}
+/* sections */
+section{padding:84px 0}
+section h2{font-size:clamp(28px,4vw,40px);line-height:1.15;text-align:center;margin:0 0 12px;letter-spacing:-.01em}
+section .lead{text-align:center;color:var(--mut);max-width:660px;margin:0 auto 44px}
+.grid{display:grid;gap:18px;grid-template-columns:repeat(auto-fit,minmax(290px,1fr))}
+.card{background:var(--card);border-radius:14px;padding:22px 22px 24px;border:1px solid var(--line)}
+.card h3{margin:0 0 6px;font-size:18px}
+.card p{margin:0;color:var(--mut);font-size:15px}
+.card .tag{display:inline-block;font-size:12px;font-weight:700;color:var(--ac);letter-spacing:.06em;text-transform:uppercase;margin-bottom:10px}
+.alt{background:var(--card)}
+.alt .card{background:var(--bg)}
+/* tabs */
+.tabs{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-bottom:26px}
+.tabs button{font:inherit;font-weight:600;background:var(--card);color:var(--fg);border:1px solid var(--line);padding:9px 18px;border-radius:99px;cursor:pointer}
+.tabs button[aria-selected=true]{background:var(--ac);color:var(--onac);border-color:var(--ac)}
+.panel{display:none;max-width:820px;margin:0 auto;text-align:center}
+.panel.on{display:block}
+.panel p{color:var(--mut);font-size:18px}
+/* steps */
+.steps{counter-reset:s;display:grid;gap:18px;grid-template-columns:repeat(auto-fit,minmax(260px,1fr))}
+.step{position:relative;padding:22px;border-left:3px solid var(--ac);background:var(--bg);border-radius:0 14px 14px 0}
+.step:before{counter-increment:s;content:"0" counter(s);font-weight:800;color:var(--ac);letter-spacing:.1em}
+.step h3{margin:4px 0 6px}
+.step p{margin:0;color:var(--mut);font-size:15px}
+/* code */
+pre{background:#0b1219;color:#e8eef3;border-radius:14px;padding:20px;overflow:auto;font:14px/1.6 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;max-width:720px;margin:0 auto;border:1px solid var(--line)}
+pre i{color:#35d6b0;font-style:normal}
+pre u{color:#93a3b1;text-decoration:none}
+/* download */
+.dl{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));max-width:820px;margin:0 auto}
+.dl .card{text-align:center}
+.dl .card .btn{margin-top:14px}
+/* faq */
+details{max-width:760px;margin:0 auto 10px;background:var(--card);border-radius:14px;padding:16px 20px;border:1px solid var(--line)}
+summary{cursor:pointer;font-weight:700}
+details p{color:var(--mut);margin:10px 0 0}
+/* final */
+.final{text-align:center}
+footer{border-top:1px solid var(--line);padding:34px 0;color:var(--mut);font-size:14px}
+footer .row{display:flex;flex-wrap:wrap;gap:14px 28px;align-items:center}
+footer .row .r{margin-left:auto;display:flex;gap:20px;flex-wrap:wrap}
+@media(max-width:760px){nav .links a.h{display:none}.hero{padding-top:56px}section{padding:60px 0}footer .row .r{margin-left:0}}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="wrap">
+    <nav>
+      <a class="brand" href="#top">VOLTSIM</a>
+      <div class="links">
+        <a class="h" href="#features">Features</a>
+        <a class="h" href="#modes">Modes</a>
+        <a class="h" href="#ai">AI assistant</a>
+        <a class="h" href="#download">Download</a>
+        <a class="h" href="#faq">FAQ</a>
+        <a class="btn sm" href="#download">Download</a>
+      </div>
+    </nav>
+  </div>
+</header>
+
+<main id="top">
+<div class="wrap hero">
+  <span class="pill">VoltSim Desktop · Linux · Windows · macOS</span>
+  <h1>Build and simulate circuits <span>with AI.</span></h1>
+  <p class="sub">Draw a circuit, add a microcontroller, write its code, and watch it run on a real oscilloscope. Analog, digital and mixed-signal in one desktop app.</p>
+  <div class="cta">
+    <a class="btn" href="#download">Download VoltSim</a>
+    <a class="btn ghost" href="#features">See what it does</a>
+  </div>
+  <p class="os">Works offline after your first sign-in.</p>
+
+  <div class="shot" aria-label="VoltSim Desktop window">
+    <svg viewBox="0 0 1000 560" role="img" aria-label="VoltSim Desktop interface preview">
+      <rect width="1000" height="560" fill="#0b1219"/>
+      <rect width="1000" height="34" fill="#131d27"/>
+      <circle cx="18" cy="17" r="5" fill="#ff5f57"/><circle cx="36" cy="17" r="5" fill="#febc2e"/><circle cx="54" cy="17" r="5" fill="#28c840"/>
+      <text x="500" y="22" fill="#93a3b1" font-size="12" text-anchor="middle" font-family="system-ui">lc-oscillator.voltsim — VoltSim</text>
+      <rect y="34" width="44" height="526" fill="#0e161d"/>
+      <g fill="#93a3b1"><rect x="14" y="56" width="16" height="16" rx="3"/><rect x="14" y="94" width="16" height="16" rx="3"/><rect x="14" y="132" width="16" height="16" rx="3"/></g>
+      <rect x="14" y="56" width="16" height="16" rx="3" fill="#35d6b0"/>
+      <rect x="44" y="34" width="190" height="526" fill="#101922"/>
+      <text x="58" y="60" fill="#93a3b1" font-size="11" letter-spacing="2" font-family="system-ui">PARTS</text>
+      <rect x="56" y="72" width="166" height="26" rx="6" fill="#0b1219"/>
+      <text x="68" y="90" fill="#93a3b1" font-size="12" font-family="system-ui">Search parts…</text>
+      <g fill="#e8eef3" font-size="13" font-family="system-ui">
+        <text x="58" y="126">▸ Passive</text><text x="58" y="152">▸ Sources</text><text x="58" y="178">▸ Semiconductors</text><text x="58" y="204">▾ Logic</text>
+        <text x="74" y="228" fill="#93a3b1">AND  ·  OR  ·  NOT</text><text x="74" y="250" fill="#93a3b1">Flip-flop  ·  Counter</text>
+        <text x="58" y="278">▾ Embedded</text><text x="74" y="302" fill="#93a3b1">Arduino  ·  VS8 CPU</text><text x="74" y="324" fill="#93a3b1">RAM 256x8  ·  Keypad</text><text x="74" y="346" fill="#93a3b1">LCD 16x4</text>
+      </g>
+      <rect x="234" y="34" width="500" height="526" fill="#0b1219"/>
+      <g stroke="#1b2733" stroke-width="1">
+        <path d="M234 100H734M234 160H734M234 220H734M234 280H734M234 340H734M234 400H734M234 460H734"/>
+        <path d="M294 34V560M354 34V560M414 34V560M474 34V560M534 34V560M594 34V560M654 34V560M714 34V560"/>
+      </g>
+      <g stroke="#35d6b0" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M300 160H360"/><path d="M360 160v0"/>
+        <path d="M410 160H520M520 160V190M520 250V300M520 300H300M300 300V160"/>
+        <path d="M580 160H660V230M660 290V300H520"/>
+      </g>
+      <g stroke="#35d6b0" stroke-width="2.5" fill="none">
+        <path d="M360 140v40M372 140v40"/>
+        <path d="M372 160H410"/>
+        <path d="M520 190c0-8 12-8 12 0s-12 8-12 0 12-8 12 0 12 8 12 0" transform="translate(-6,8) rotate(0)"/>
+        <rect x="640" y="230" width="40" height="60" rx="4"/>
+      </g>
+      <g fill="#e8eef3" font-size="11" font-family="system-ui">
+        <text x="352" y="128">C1 100µF</text><text x="540" y="222">L1 10mH</text><text x="626" y="226">R1 220Ω</text>
+      </g>
+      <g fill="#35d6b0" font-size="11" font-family="ui-monospace,monospace"><text x="408" y="150">4.82 V</text><text x="560" y="150">3.10 V</text></g>
+      <rect x="734" y="34" width="266" height="526" fill="#101922"/>
+      <text x="748" y="60" fill="#93a3b1" font-size="11" letter-spacing="2" font-family="system-ui">OSCILLOSCOPE</text>
+      <rect x="748" y="72" width="238" height="150" rx="8" fill="#050a0e" stroke="#1e2b37"/>
+      <g stroke="#14222c"><path d="M748 110H986M748 147H986M748 184H986M807 72V222M867 72V222M926 72V222"/></g>
+      <path d="M752 150 C 770 90, 790 90, 806 150 S 842 210, 858 150 S 894 100, 908 140 S 940 190, 954 152 S 972 128, 982 142" stroke="#35d6b0" stroke-width="2" fill="none"/>
+      <text x="748" y="250" fill="#93a3b1" font-size="12" font-family="system-ui">Frequency</text><text x="986" y="250" fill="#e8eef3" font-size="12" text-anchor="end" font-family="ui-monospace,monospace">503 Hz</text>
+      <text x="748" y="274" fill="#93a3b1" font-size="12" font-family="system-ui">Vpp</text><text x="986" y="274" fill="#e8eef3" font-size="12" text-anchor="end" font-family="ui-monospace,monospace">4.9 V</text>
+      <text x="748" y="298" fill="#93a3b1" font-size="12" font-family="system-ui">Power (R1)</text><text x="986" y="298" fill="#e8eef3" font-size="12" text-anchor="end" font-family="ui-monospace,monospace">41 mW</text>
+      <rect x="748" y="330" width="238" height="110" rx="10" fill="#131d27"/>
+      <text x="762" y="354" fill="#35d6b0" font-size="12" font-weight="700" font-family="system-ui">AI Assistant</text>
+      <text x="762" y="378" fill="#e8eef3" font-size="12" font-family="system-ui">Build a 500 Hz LC tank</text>
+      <text x="762" y="398" fill="#93a3b1" font-size="12" font-family="system-ui">with a 100µF capacitor…</text>
+      <rect x="0" y="540" width="1000" height="20" fill="#35d6b0"/>
+      <text x="14" y="554" fill="#04201a" font-size="11" font-weight="700" font-family="system-ui">Running · Mixed mode</text>
+    </svg>
+  </div>
+</div>
+
+<section id="features">
+  <div class="wrap">
+    <h2>Everything you need to learn and build electronics</h2>
+    <p class="lead">A real workbench layout, a fast simulation engine, and an assistant that can build circuits for you.</p>
+    <div class="grid">
+      <div class="card"><span class="tag">Simulate</span><h3>Analog, digital and mixed</h3><p>Pick the mode that fits the job. Mixed mode runs analog parts and logic together in one circuit.</p></div>
+      <div class="card"><span class="tag">Code</span><h3>Built-in code editor</h3><p>Write Arduino-style C++ for the microcontroller, or assembly for the VS8 microprocessor, then upload and run.</p></div>
+      <div class="card"><span class="tag">Measure</span><h3>Oscilloscope and readouts</h3><p>Voltage, current and power on every part, with a scope that shows duty cycle, frequency and more.</p></div>
+      <div class="card"><span class="tag">Reuse</span><h3>Custom ICs</h3><p>Build something once, like a 555 timer from scratch, save it as one chip, reuse it and share it with others.</p></div>
+      <div class="card"><span class="tag">Embedded</span><h3>Keypad, LCD, RAM and more</h3><p>Keypad 4x4 that follows your keyboard, LCD 16x4, RAM 256x8, latches, registers, counters and shift registers.</p></div>
+      <div class="card"><span class="tag">Desktop</span><h3>Made for your computer</h3><p>Tabs, multiple circuits open at once, keyboard shortcuts, a settings panel and your own save folder.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="alt" id="modes">
+  <div class="wrap">
+    <h2>Three modes. One app.</h2>
+    <p class="lead">Start simple. Move up when your circuit needs it.</p>
+    <div class="tabs" role="tablist">
+      <button role="tab" aria-selected="true" data-t="a">Analog</button>
+      <button role="tab" aria-selected="false" data-t="d">Digital</button>
+      <button role="tab" aria-selected="false" data-t="m">Mixed</button>
+    </div>
+    <div class="panel on" id="p-a"><p>Resistors, capacitors, inductors, diodes, transistors and sources. See real currents and voltages, and watch an LC tank ring on the scope.</p></div>
+    <div class="panel" id="p-d"><p>Gates, flip-flops, counters, registers and displays. Build logic and step through it without the analog overhead.</p></div>
+    <div class="panel" id="p-m"><p>Every analog and digital part together, plus microcontrollers and a microprocessor. Mixed mode is exclusive to VoltSim Desktop.</p></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="wrap">
+    <h2>From idea to running circuit</h2>
+    <p class="lead">Three steps, and you stay in control the whole time.</p>
+    <div class="steps">
+      <div class="step"><h3>Describe or draw</h3><p>Place parts yourself, or tell the assistant what you want and it builds the circuit on the canvas.</p></div>
+      <div class="step"><h3>Write the code</h3><p>Add a microcontroller, open the code editor, write your sketch and upload it to the chip.</p></div>
+      <div class="step"><h3>Run and measure</h3><p>Press Ctrl+Enter. Tweak values with the dial while it runs and read the scope.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="alt" id="ai">
+  <div class="wrap">
+    <h2>An AI assistant that builds circuits</h2>
+    <p class="lead">Ask for a circuit in plain words. The assistant places the parts, wires them and checks the result before it shows you.</p>
+    <div class="grid">
+      <div class="card"><h3>Works in every mode</h3><p>Analog, digital or mixed, including microcontroller circuits.</p></div>
+      <div class="card"><h3>Sees your circuit</h3><p>Ask why something is not working and it looks at your parts, values and readouts.</p></div>
+      <div class="card"><h3>Checked before you see it</h3><p>Every circuit is validated, so you do not get loose wires or missing parts.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="code">
+  <div class="wrap">
+    <h2>Write code. Watch it run.</h2>
+    <p class="lead">A familiar Arduino-style language, wired to real pins in the simulation.</p>
+<pre><u>// Fade an LED with PWM</u>
+<i>int</i> led = 9;
+
+<i>void</i> setup() {
+  pinMode(led, OUTPUT);
+}
+
+<i>void</i> loop() {
+  <i>for</i> (<i>int</i> v = 0; v &lt; 255; v++) {
+    analogWrite(led, v);
+    delay(4);
+  }
+}</pre>
+  </div>
+</section>
+
+<section class="alt" id="download">
+  <div class="wrap">
+    <h2>Download VoltSim Desktop</h2>
+    <p class="lead">Free to try. Sign in once, then work offline.</p>
+    <div class="dl">
+      <div class="card"><h3>Windows</h3><p>Windows 10 and 11</p><a class="btn" href="#" data-dl="windows">Download</a></div>
+      <div class="card"><h3>macOS</h3><p>Intel and Apple silicon</p><a class="btn" href="#" data-dl="macos">Download</a></div>
+      <div class="card"><h3>Linux</h3><p>x64 bundle</p><a class="btn" href="#" data-dl="linux">Download</a></div>
+    </div>
+  </div>
+</section>
+
+<section id="faq">
+  <div class="wrap">
+    <h2>Questions</h2>
+    <p class="lead">Short answers.</p>
+    <details><summary>Does VoltSim work offline?</summary><p>Yes. You need internet to sign in the first time. After that the simulator, code editor and your saved circuits work offline. The AI assistant and cloud saves need a connection.</p></details>
+    <details><summary>Which systems does it run on?</summary><p>Linux, Windows and macOS.</p></details>
+    <details><summary>What is a .voltsim file?</summary><p>It is VoltSim's circuit file. Open it on desktop or mobile, and keep it wherever you like.</p></details>
+    <details><summary>What is Mixed mode?</summary><p>It lets you use analog and digital parts in one circuit, together with microcontrollers and a microprocessor. It is only on desktop.</p></details>
+    <details><summary>Can I make my own chips?</summary><p>Yes. Build a circuit, save it as a custom IC, and reuse it in other circuits or share it.</p></details>
+    <details><summary>Is there a mobile app?</summary><p>Yes. VoltSim is also part of the Volt app for Android, with Analog and Digital modes.</p></details>
+    <details><summary>How much does it cost?</summary><p>Pricing will be announced at launch. You can try the app free.</p></details>
+    <details><summary>Who makes VoltSim?</summary><p>Troonics, an independent developer in Nigeria. Questions: <a href="mailto:volt.circuits@gmail.com">volt.circuits@gmail.com</a></p></details>
+  </div>
+</section>
+
+<section class="alt final">
+  <div class="wrap">
+    <h2>Let's start building.</h2>
+    <p class="lead">Open VoltSim and have your first circuit running in minutes.</p>
+    <a class="btn" href="#download">Download VoltSim</a>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap row">
+    <span class="brand">VOLT</span>
+    <span>© 2026 Troonics</span>
+    <span class="r">
+      <a href="https://volt-legals.volt-circuits.workers.dev/privacy">Privacy policy</a>
+      <a href="https://volt-legals.volt-circuits.workers.dev/delete-account">Delete account</a>
+      <a href="mailto:volt.circuits@gmail.com">Contact</a>
+    </span>
+  </div>
+</footer>
+
+<script>
+document.querySelectorAll('.tabs button').forEach(function(b){
+  b.addEventListener('click',function(){
+    document.querySelectorAll('.tabs button').forEach(function(x){x.setAttribute('aria-selected',x===b)});
+    document.querySelectorAll('.panel').forEach(function(p){p.classList.remove('on')});
+    document.getElementById('p-'+b.dataset.t).classList.add('on');
+  });
+});
+</script>
+</body>
+</html>

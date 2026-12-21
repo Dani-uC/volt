@@ -185,6 +185,8 @@ class _DigitalPen {
         _sevenSegment();
       case 'dgMcu':
         _mcu();
+      case 'dgCpu':
+        _cpu();
       default:
         _block();
     }
@@ -394,6 +396,23 @@ class _DigitalPen {
     lead(0, 0, 1, 1.4, 1);
     final lv = level(0);
     const cx = 2.2, cy = 1.0;
+    final extra = levels;
+    if (extra != null && extra.length > def.pins.length) {
+      // PWM duty (see SimController.pinLevelsFor): steady, dimmed glow.
+      final duty = ((extra.last - 10) / 100.0).clamp(0.0, 1.0);
+      final b = math.sqrt(duty);
+      const red = Color(0xFFFF4545);
+      circle(cx, cy, 1.25, fill(Color.fromRGBO(255, 69, 69, 0.2 * b)));
+      circle(cx, cy, 1.0, fill(Color.fromRGBO(255, 69, 69, 0.33 * b)));
+      circle(
+        cx,
+        cy,
+        0.7,
+        fill(Color.lerp(const Color(0xFF3A2327), red, b)!),
+      );
+      circle(cx, cy, 0.7, _line);
+      return;
+    }
     Color fillColor;
     switch (lv) {
       case 1:
@@ -489,6 +508,41 @@ class _DigitalPen {
       } else {
         lead(i, w - 1, py, w, py);
         text(i < names.length ? names[i] : '', w - 1.3, py, cells: 0.5, align: 1);
+      }
+    }
+  }
+
+  void _cpu() {
+    final w = def.size.width;
+    final h = def.size.height;
+    final info = _info();
+    final body = RRect.fromRectAndRadius(
+      Rect.fromLTRB(
+        p(1, 0.5).dx,
+        p(1, 0.5).dy,
+        p(w - 1, h - 0.5).dx,
+        p(w - 1, h - 0.5).dy,
+      ),
+      Radius.circular(0.4 * sx),
+    );
+    canvas.drawRRect(body, fill(const Color(0x22000000)));
+    canvas.drawRRect(body, _line);
+
+    text('VS8', w / 2, h / 2 - 1.0, cells: 1.2, bold: true);
+    text('8-bit CPU', w / 2, h / 2 + 0.4, cells: 0.45);
+    text('ASM', w / 2, h / 2 + 1.8, cells: 0.9, bold: true, color: kLogicHigh);
+
+    final names = info?.pinNames ?? const <String>[];
+    for (var i = 0; i < def.pins.length; i++) {
+      final left = i < 9;
+      final py = def.pins[i].dy;
+      final label = i < names.length ? names[i] : '';
+      if (left) {
+        lead(i, 0, py, 1, py);
+        text(label, 1.3, py, cells: 0.5, align: -1);
+      } else {
+        lead(i, w - 1, py, w, py);
+        text(label, w - 1.3, py, cells: 0.5, align: 1);
       }
     }
   }

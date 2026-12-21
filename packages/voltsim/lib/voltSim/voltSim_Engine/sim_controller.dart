@@ -3,12 +3,14 @@ import 'dart:async';
 import 'package:flutter/scheduler.dart';
 
 import '../circuit_model.dart';
+import '../sim_display_options.dart';
 import '../component_limits.dart';
 import 'netlist_builder.dart'; // your unified netlist file; use its real name
 import 'circuit_isolate.dart';
 import 'scope_trace.dart';
 import '../sim_view.dart';
 import '../../mcu/mcu_console.dart';
+import '../../ic/custom_ic.dart' show flattenCustomIcs;
 import '../../digitalSim/digital_netlist.dart'
     show DigitalSignal, digitalPinNames;
 import 'package:material_ui/material_ui.dart' show Color;
@@ -41,6 +43,12 @@ class MonitorNet {
 }
 
 class SimController extends SimView implements LogicSource {
+  /// Set by the editor when this controller backs a Mixed circuit.
+  bool mixed = false;
+
+  @override
+  bool get isMixed => mixed;
+
   final _engine = CircuitEngineHandle();
   StreamSubscription<EngineEvent>? _sub;
   Netlist? _net;
@@ -408,7 +416,7 @@ class SimController extends SimView implements LogicSource {
   @override
   List<int>? pinLevelsFor(PlacedComponent component) {
     if (!isLogicPart(component) || _net == null) return null;
-    return [
+    final levels = [
       for (var i = 0; i < component.def.pins.length; i++)
         switch (_pinLogic(PinRef(component.id, i))) {
           Logic.zero => 0,
@@ -418,6 +426,15 @@ class SimController extends SimView implements LogicSource {
           null => -1,
         },
     ];
+    if (component.def.engineType == 'dgLed') {
+      // PWM: an extra entry (10 + duty percent) lets the symbol glow with
+      // the average brightness instead of flickering.
+      final d = digitalDutyAtPin(PinRef(component.id, 0));
+      if (d != null && d > 0.01 && d < 0.99) {
+        levels.add(10 + (d * 100).round());
+      }
+    }
+    return levels;
   }
 
   @override
@@ -494,6 +511,8 @@ class SimController extends SimView implements LogicSource {
         buf.add(e.nodeVoltages[i]);
         if (buf.length > _scopeLen) buf.removeAt(0);
       }
+      _updateGlow(e);
+      _updateDuty(e);
       _ingestSamples(e);
       _ingestLogic(e);
       _ingestMcu(e);
@@ -739,7 +758,7 @@ class SimController extends SimView implements LogicSource {
       // load. A user Stop explicitly clears this request.
       final shouldResume = running || _resumeAfterLoad;
       _resumeAfterLoad = shouldResume;
-      final net = buildNetlist(board);
+      final net = buildNetlist(flattenCustomIcs(board));
 
       _labelByComponentId
         ..clear()
@@ -755,6 +774,11 @@ class SimController extends SimView implements LogicSource {
       snapshot = null;
       _pruneTraces(board);
       _resetLogic(net, keepHistory: preserveTransientState);
+      _glowCurrent.clear();
+      _duty.clear();
+      _dutyLevel.clear();
+      _dutyLastNs.clear();
+      _dutyFrameStartNs = 0;
       _mcuConsole.clear();
 
       if (!preserveTransientState) {
@@ -859,6 +883,10 @@ class SimController extends SimView implements LogicSource {
   void _checkLimits() {
     final board = _board;
     if (board == null) return;
+    if (!SimDisplayOptions.instance.partLimits) {
+      _overstressFrames.clear();
+      return;
+    }
     String? message;
     final ids = <String>[];
     for (final c in board.components.values) {
@@ -917,6 +945,8 @@ class SimController extends SimView implements LogicSource {
       'resistor',
       'voltageSource',
       'currentSource',
+      'capacitor',
+      'inductor',
       'dgToggle',
       'dgInput4',
       'dgClock',
@@ -975,6 +1005,88 @@ class SimController extends SimView implements LogicSource {
   /// The engine's primary component current follows the component's defined
   /// terminal/branch orientation. For multi-terminal parts, use
   /// [currentAtPin] when a specific terminal current is required.
+  /// Smoothed copy of each part's frame-averaged current (see
+  /// [SimulationSnapshot.averageCurrents]); it never flickers with PWM.
+  final Map<String, double> _glowCurrent = {};
+
+  void _updateGlow(SimulationSnapshot e) {
+    if (e.averageCurrents.isEmpty) return;
+    // Light smoothing across frames (about 0.1 s) on top of the true
+    // per-frame average from the engine.
+    const alpha = 0.3;
+    e.averageCurrents.forEach((label, v) {
+      final old = _glowCurrent[label];
+      _glowCurrent[label] = old == null ? v : old + (v - old) * alpha;
+    });
+  }
+
+  // Smoothed "fraction of time high" per logic net, so a PWM-driven digital
+  // LED glows steadily instead of flickering.
+  final Map<int, double> _duty = {};
+  final Map<int, Logic> _dutyLevel = {};
+  final Map<int, int> _dutyLastNs = {};
+  int _dutyFrameStartNs = 0;
+
+  void _updateDuty(SimulationSnapshot e) {
+    final endNs = (e.simTime * 1e9).round();
+    final startNs = _dutyFrameStartNs;
+    final span = endNs - startNs;
+    _dutyFrameStartNs = endNs;
+    if (span <= 0) return;
+    final high = <int, int>{};
+    final touched = <int>{};
+    for (final ev in e.digitalEvents) {
+      final n = ev.net;
+      touched.add(n);
+      final prevLevel = _dutyLevel[n] ?? _logicNow(n) ?? Logic.zero;
+      final from = _dutyLastNs[n] ?? startNs;
+      final t = ev.timeNs.clamp(startNs, endNs);
+      if (prevLevel == Logic.one && t > from) {
+        high[n] = (high[n] ?? 0) + (t - from);
+      }
+      _dutyLevel[n] = ev.value;
+      _dutyLastNs[n] = t;
+    }
+    const alpha = 0.3;
+    for (final n in touched) {
+      final from = _dutyLastNs[n] ?? startNs;
+      var h = high[n] ?? 0;
+      if (_dutyLevel[n] == Logic.one && endNs > from) h += endNs - from;
+      final frac = (h / span).clamp(0.0, 1.0);
+      final old = _duty[n];
+      _duty[n] = old == null ? frac : old + (frac - old) * alpha;
+      _dutyLastNs[n] = endNs;
+    }
+    // Nets that did not change this frame settle toward their level.
+    for (final n in _duty.keys.toList()) {
+      if (touched.contains(n)) continue;
+      final target = _dutyLevel[n] == Logic.one ? 1.0 : 0.0;
+      final old = _duty[n]!;
+      final next = old + (target - old) * alpha;
+      if ((next - target).abs() < 0.002) {
+        _duty.remove(n);
+      } else {
+        _duty[n] = next;
+      }
+    }
+  }
+
+  @override
+  double? digitalDutyAtPin(PinRef pin) {
+    final net = _net?.digitalPinNet[pin];
+    if (net == null) return null;
+    return _duty[net];
+  }
+
+  @override
+  double? displayCurrentThroughComponent(PlacedComponent component) {
+    if (component.def.isGround || component.def.engineType == null) {
+      return null;
+    }
+    final label = _labelByComponentId[component.id] ?? component.label;
+    return _glowCurrent[label] ?? currentThrough(label);
+  }
+
   @override
   double? currentThroughComponent(PlacedComponent component) {
     if (component.def.isGround || component.def.engineType == null) {
@@ -997,6 +1109,40 @@ class SimController extends SimView implements LogicSource {
   double? currentThroughWire(String wireId) {
     final label = _net?.wireLabelById[wireId] ?? '__WIRE_$wireId';
     return snapshot?.componentCurrents[label];
+  }
+
+  /// Power absorbed by a component: the sum over its terminals of
+  /// V(terminal to ground) x I(entering that terminal). Positive means the
+  /// part dissipates or stores energy, negative means it delivers energy.
+  @override
+  double? powerOfComponent(PlacedComponent component) {
+    if (component.def.isGround || component.def.engineType == null) {
+      return null;
+    }
+    final label = _labelByComponentId[component.id] ?? component.label;
+    final terminals = snapshot?.terminalCurrents[label]?.terminalCurrents;
+    if (terminals == null || terminals.isEmpty) return null;
+    var p = 0.0;
+    var any = false;
+    for (var i = 0; i < terminals.length && i < component.def.pins.length; i++) {
+      final v = voltageAtPin(PinRef(component.id, i));
+      if (v == null) continue;
+      p += v * terminals[i];
+      any = true;
+    }
+    return any ? p : null;
+  }
+
+  /// Per-component power for the readout list (analog parts only).
+  List<MapEntry<String, double>> get componentPowerEntries {
+    final board = _board;
+    if (board == null || snapshot == null) return const [];
+    final out = <MapEntry<String, double>>[];
+    for (final c in board.components.values) {
+      final p = powerOfComponent(c);
+      if (p != null) out.add(MapEntry(c.label, p));
+    }
+    return out;
   }
 
   /// Real rotor speed (rad/s, signed) of a DC motor from the live model.

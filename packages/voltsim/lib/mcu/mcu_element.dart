@@ -2,6 +2,7 @@ import '../digitalSim/engine/digital_circuit.dart';
 import '../digitalSim/engine/logic.dart';
 import 'mcu_lang.dart';
 import 'mcu_runtime.dart';
+import 'mcu_serial.dart';
 
 /// Pins of the Arduino-style board, in part order:
 /// D0-D13 (0-13), A0-A5 (14-19), 5V (20), GND (21).
@@ -22,7 +23,7 @@ List<String> mcuPinNames() => [
 /// Pins drive the net strongly as outputs and float (high impedance) as
 /// inputs, so the mixed-signal bridge turns them into real voltages for the
 /// analog parts and reads the analog parts' voltages back (analogRead).
-class McuElement extends DigitalElement implements McuIo {
+class McuElement extends DigitalElement implements McuIo, McuSerialDevice {
   McuElement(super.label, super.pins, super.params) {
     final code = params['code'];
     final result = compileSketch(code is String ? code : '');

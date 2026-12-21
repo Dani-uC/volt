@@ -50,6 +50,13 @@ ComponentDef digitalDefFor(DigitalPartInfo info) {
         for (var i = 0; i < 11; i++) Offset(0, 2.0 + 2.0 * i),
         for (var i = 0; i < 11; i++) Offset(10, 2.0 + 2.0 * i),
       ];
+    case 'dgCpu':
+      // Left: RST and the data bus D0-D7. Right: address bus A0-A7, RD, WR.
+      size = const Size(10, 22);
+      pins = [
+        for (var i = 0; i < 9; i++) Offset(0, 2.0 + 2.0 * i),
+        for (var i = 0; i < 10; i++) Offset(10, 2.0 + 2.0 * i),
+      ];
     case 'dgConst0':
     case 'dgConst1':
     case 'dgPullUp':

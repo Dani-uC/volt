@@ -9,6 +9,8 @@ import '../voltSim/circuit_model.dart';
 import '../voltSim/desktop/workbench.dart'
     show kWbAccent, kWbBg, kWbBorder, kWbDim, kWbGreen, kWbPanel, kWbText;
 import '../voltSim/sim_view.dart';
+import 'cpu_asm.dart';
+import 'cpu_examples.dart';
 import 'mcu_examples.dart';
 import 'mcu_lang.dart';
 
@@ -19,6 +21,8 @@ import 'mcu_lang.dart';
 /// Holds the code being edited for each MCU in the circuit. Typing only
 /// changes a draft; [commit] ("Upload") writes the drafts into the parts,
 /// which restarts the simulation with the new program.
+bool isAsmPart(PlacedComponent? c) => c?.def.engineType == 'dgCpu';
+
 class McuCodeSession extends ChangeNotifier {
   McuCodeSession(this.board);
 
@@ -31,7 +35,7 @@ class McuCodeSession extends ChangeNotifier {
 
   List<PlacedComponent> get mcus => [
     for (final c in board.components.values)
-      if (c.def.engineType == 'dgMcu') c,
+      if (c.def.engineType == 'dgMcu' || c.def.engineType == 'dgCpu') c,
   ];
 
   PlacedComponent? get selected {
@@ -123,9 +127,49 @@ final RegExp _highlightRe = RegExp(
   r'|([A-Za-z_]\w*)', // 5 identifier
 );
 
+final RegExp _asmRe = RegExp(
+  r'(;[^\n]*|//[^\n]*)' // 1 comment
+  r'|(\b[A-Za-z_]\w*:)' // 2 label
+  r'|(\.\w+)' // 3 directive
+  r"|(0[xX][0-9a-fA-F]+\b|0[bB][01]+\b|\b\d+\b|'.')" // 4 number / char
+  r'|(\b[A-Za-z_]\w*\b)', // 5 word
+);
+
+TextSpan _asmSpan(String src, TextStyle? style) {
+  final spans = <TextSpan>[];
+  var last = 0;
+  for (final m in _asmRe.allMatches(src)) {
+    if (m.start > last) spans.add(TextSpan(text: src.substring(last, m.start)));
+    Color? color;
+    if (m.group(1) != null) {
+      color = _cComment;
+    } else if (m.group(2) != null) {
+      color = _cFunction;
+    } else if (m.group(3) != null) {
+      color = _cPreproc;
+    } else if (m.group(4) != null) {
+      color = _cNumber;
+    } else {
+      final w = m.group(5)!.toUpperCase();
+      if (kCpuMnemonics.contains(w)) {
+        color = _cKeyword;
+      } else if (w == 'A' || w == 'B' || w == 'X') {
+        color = _cConstant;
+      }
+    }
+    spans.add(TextSpan(text: m.group(0), style: color == null ? null : TextStyle(color: color)));
+    last = m.end;
+  }
+  if (last < src.length) spans.add(TextSpan(text: src.substring(last)));
+  return TextSpan(style: style, children: spans);
+}
+
 /// A text controller that colours the Arduino-style C++ as you type.
 class McuCodeController extends TextEditingController {
   McuCodeController({super.text});
+
+  /// True for VS8 assembly, false for the Arduino-style C++.
+  bool asm = false;
 
   @override
   TextSpan buildTextSpan({
@@ -134,6 +178,7 @@ class McuCodeController extends TextEditingController {
     required bool withComposing,
   }) {
     final src = text;
+    if (asm) return _asmSpan(src, style);
     final spans = <TextSpan>[];
     var last = 0;
     for (final m in _highlightRe.allMatches(src)) {
@@ -204,12 +249,16 @@ class _AutoIndent extends TextInputFormatter {
 
 enum _BottomTab { problems, serial }
 
+/// What the Verify / Upload buttons are doing right now.
+enum _Busy { none, verifying, uploading }
+
 class McuCodePanel extends StatefulWidget {
   const McuCodePanel({
     super.key,
     required this.session,
     required this.sim,
     required this.onUpload,
+    required this.onToggleRun,
     required this.onClose,
   });
 
@@ -218,6 +267,9 @@ class McuCodePanel extends StatefulWidget {
 
   /// Upload (Ctrl+U): the screen commits the drafts and restarts the sketch.
   final VoidCallback onUpload;
+
+  /// Run / pause (Ctrl+Enter), same as everywhere else in the workbench.
+  final VoidCallback onToggleRun;
   final VoidCallback onClose;
 
   @override
@@ -280,6 +332,7 @@ class _McuCodePanelState extends State<McuCodePanel> {
 
   @override
   void dispose() {
+    _noteTimer?.cancel();
     _checkTimer?.cancel();
     widget.session.removeListener(_onSession);
     widget.sim.mcuConsole?.removeListener(_onConsole);
@@ -305,6 +358,7 @@ class _McuCodePanelState extends State<McuCodePanel> {
   void _bind() {
     final sel = widget.session.selected;
     _boundId = sel?.id;
+    _ctl.asm = isAsmPart(sel);
     _setText(sel == null ? '' : widget.session.codeOf(sel));
     _runCheck();
   }
@@ -361,8 +415,78 @@ class _McuCodePanelState extends State<McuCodePanel> {
   }
 
   void _runCheck() {
-    final r = compileSketch(_ctl.text);
-    setState(() => _diags = r.diagnostics);
+    final List<McuDiagnostic> diags;
+    if (_ctl.asm) {
+      diags = assembleCpu(_ctl.text).diagnostics;
+    } else {
+      diags = compileSketch(_ctl.text).diagnostics;
+    }
+    setState(() => _diags = diags);
+  }
+
+  _Busy _busy = _Busy.none;
+  String? _note;
+  Timer? _noteTimer;
+
+  // Checking a sketch takes a few milliseconds, which is too short to see.
+  // The busy state is held for a minimum time so the person can tell that
+  // something happened and what the result was.
+  static const Duration _minVerifyTime = Duration(milliseconds: 450);
+  static const Duration _minUploadTime = Duration(milliseconds: 750);
+
+  void _flash(String text) {
+    _noteTimer?.cancel();
+    setState(() => _note = text);
+    _noteTimer = Timer(const Duration(seconds: 4), () {
+      if (mounted) setState(() => _note = null);
+    });
+  }
+
+  String _errorCountText() {
+    final n = _diags.where((d) => d.isError).length;
+    return n == 1 ? '1 error' : '$n errors';
+  }
+
+  Future<void> _verify() async {
+    if (_busy != _Busy.none) return;
+    setState(() {
+      _busy = _Busy.verifying;
+      _note = null;
+      _tab = _BottomTab.problems;
+    });
+    final started = DateTime.now();
+    await Future<void>.delayed(const Duration(milliseconds: 40)); // paint first
+    if (!mounted) return;
+    _runCheck();
+    final left = _minVerifyTime - DateTime.now().difference(started);
+    if (left > Duration.zero) await Future<void>.delayed(left);
+    if (!mounted) return;
+    setState(() => _busy = _Busy.none);
+    final hasErrors = _diags.any((d) => d.isError);
+    _flash(hasErrors ? 'Verify failed: ${_errorCountText()}' : 'Verified: no errors');
+  }
+
+  Future<void> _upload() async {
+    if (_busy != _Busy.none) return;
+    setState(() {
+      _busy = _Busy.uploading;
+      _note = null;
+    });
+    final started = DateTime.now();
+    await Future<void>.delayed(const Duration(milliseconds: 40)); // paint first
+    if (!mounted) return;
+    _runCheck();
+    final blocked = _diags.any((d) => d.isError);
+    if (blocked) {
+      setState(() => _tab = _BottomTab.problems);
+    } else {
+      widget.onUpload();
+    }
+    final left = _minUploadTime - DateTime.now().difference(started);
+    if (left > Duration.zero) await Future<void>.delayed(left);
+    if (!mounted) return;
+    setState(() => _busy = _Busy.none);
+    _flash(blocked ? 'Upload blocked: ${_errorCountText()}' : 'Uploaded');
   }
 
   // ---- actions ----------------------------------------------------------------
@@ -391,16 +515,17 @@ class _McuCodePanelState extends State<McuCodePanel> {
     var end = text.indexOf('\n', endSearch);
     if (end < 0) end = text.length;
     final lines = text.substring(start, end).split('\n');
-    final allCommented = lines.every((l) => l.trim().isEmpty || l.trimLeft().startsWith('//'));
+    final mark = _ctl.asm ? ';' : '//';
+    final allCommented = lines.every((l) => l.trim().isEmpty || l.trimLeft().startsWith(mark));
     final out = <String>[];
     for (final l in lines) {
       if (l.trim().isEmpty) {
         out.add(l);
       } else if (allCommented) {
-        out.add(l.replaceFirst(RegExp(r'//[ ]?'), ''));
+        out.add(l.replaceFirst(RegExp('${RegExp.escape(mark)}[ ]?'), ''));
       } else {
         final indent = RegExp(r'^[ \t]*').stringMatch(l) ?? '';
-        out.add('$indent// ${l.substring(indent.length)}');
+        out.add('$indent$mark ${l.substring(indent.length)}');
       }
     }
     final replaced = out.join('\n');
@@ -424,7 +549,14 @@ class _McuCodePanelState extends State<McuCodePanel> {
       return KeyEventResult.handled;
     }
     if (ctrl && key == LogicalKeyboardKey.keyU) {
-      widget.onUpload();
+      if (e is KeyDownEvent) _upload();
+      return KeyEventResult.handled;
+    }
+    if (ctrl &&
+        (key == LogicalKeyboardKey.enter ||
+            key == LogicalKeyboardKey.numpadEnter)) {
+      // Run / pause. Handled here so Ctrl+Enter never inserts a new line.
+      if (e is KeyDownEvent) widget.onToggleRun();
       return KeyEventResult.handled;
     }
     return KeyEventResult.ignored;
@@ -446,11 +578,13 @@ class _McuCodePanelState extends State<McuCodePanel> {
     }
   }
 
+  List<McuExample> get _examples => _ctl.asm ? kCpuExamples : kMcuExamples;
+
   Future<void> _loadExample(McuExample ex) async {
     final sel = widget.session.selected;
     if (sel == null) return;
     final current = _ctl.text.trim();
-    final isKnown = current.isEmpty || kMcuExamples.any((e) => e.code.trim() == current);
+    final isKnown = current.isEmpty || _examples.any((e) => e.code.trim() == current);
     if (!isKnown) {
       final ok = await showDialog<bool>(
         context: context,
@@ -483,7 +617,16 @@ class _McuCodePanelState extends State<McuCodePanel> {
         child: Column(
           children: [
             _header(sel),
-            const Divider(height: 1, thickness: 1, color: kWbBorder),
+            SizedBox(
+              height: 2,
+              child: _busy == _Busy.none
+                  ? const ColoredBox(color: kWbBorder)
+                  : const LinearProgressIndicator(
+                      minHeight: 2,
+                      color: kWbAccent,
+                      backgroundColor: kWbBorder,
+                    ),
+            ),
             if (sel == null)
               const Expanded(child: _EmptyState())
             else ...[
@@ -503,6 +646,11 @@ class _McuCodePanelState extends State<McuCodePanel> {
     final mcus = session.mcus;
     final pending = sel != null && session.isPending(sel);
     final hasErrors = _diags.any((d) => d.isError);
+    return LayoutBuilder(builder: (context, box) {
+    // The panel can be dragged down to ~360 px: drop labels before the row
+    // would overflow.
+    final compact = box.maxWidth < 600;
+    final tight = box.maxWidth < 440;
     return Container(
       height: 38,
       color: kWbPanel,
@@ -531,11 +679,13 @@ class _McuCodePanelState extends State<McuCodePanel> {
               sel?.label ?? 'Code',
               style: const TextStyle(color: kWbText, fontSize: 12.5, fontWeight: FontWeight.w700),
             ),
-          const SizedBox(width: 6),
-          Text(
-            'sketch.ino',
-            style: const TextStyle(color: kWbDim, fontSize: 12),
-          ),
+          if (!compact) ...[
+            const SizedBox(width: 6),
+            Text(
+              _ctl.asm ? 'program.asm' : 'sketch.ino',
+              style: const TextStyle(color: kWbDim, fontSize: 12),
+            ),
+          ],
           if (pending)
             const Padding(
               padding: EdgeInsets.only(left: 6),
@@ -548,22 +698,23 @@ class _McuCodePanelState extends State<McuCodePanel> {
           if (sel != null) ...[
             _HeaderButton(
               icon: Icons.check_rounded,
-              label: 'Verify',
+              label: _busy == _Busy.verifying ? 'Verifying…' : 'Verify',
               tooltip: 'Check the code for errors',
-              onTap: () {
-                _runCheck();
-                setState(() => _tab = _BottomTab.problems);
-              },
+              busy: _busy == _Busy.verifying,
+              compact: compact,
+              onTap: _busy == _Busy.none ? _verify : null,
             ),
             const SizedBox(width: 4),
             _HeaderButton(
               icon: Icons.upload_rounded,
-              label: 'Upload',
+              label: _busy == _Busy.uploading ? 'Uploading…' : 'Upload',
               tooltip: hasErrors
                   ? 'Fix the errors first (Ctrl+U)'
                   : 'Put this code on the MCU and restart it (Ctrl+U)',
               accent: true,
-              onTap: widget.onUpload,
+              busy: _busy == _Busy.uploading,
+              compact: compact,
+              onTap: _busy == _Busy.none ? _upload : null,
             ),
             const SizedBox(width: 4),
             PopupMenuButton<McuExample>(
@@ -571,7 +722,7 @@ class _McuCodePanelState extends State<McuCodePanel> {
               color: kWbPanel,
               onSelected: _loadExample,
               itemBuilder: (c) => [
-                for (final ex in kMcuExamples)
+                for (final ex in _examples)
                   PopupMenuItem(
                     value: ex,
                     height: 40,
@@ -585,14 +736,16 @@ class _McuCodePanelState extends State<McuCodePanel> {
                     ),
                   ),
               ],
-              child: const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(Icons.lightbulb_outline, size: 16, color: kWbDim),
-                    SizedBox(width: 4),
-                    Text('Examples', style: TextStyle(color: kWbDim, fontSize: 12)),
+                    const Icon(Icons.lightbulb_outline, size: 16, color: kWbDim),
+                    if (!tight) ...[
+                      const SizedBox(width: 4),
+                      const Text('Examples', style: TextStyle(color: kWbDim, fontSize: 12)),
+                    ],
                   ],
                 ),
               ),
@@ -609,6 +762,7 @@ class _McuCodePanelState extends State<McuCodePanel> {
         ],
       ),
     );
+    });
   }
 
   Widget _editor() {
@@ -713,7 +867,23 @@ class _McuCodePanelState extends State<McuCodePanel> {
       padding: const EdgeInsets.symmetric(horizontal: 10),
       child: Row(
         children: [
-          const Text('C++ (Arduino subset)', style: TextStyle(color: kWbDim, fontSize: 11)),
+          Flexible(
+            child: Text(
+              switch (_busy) {
+                _Busy.verifying => 'Verifying…',
+                _Busy.uploading => 'Uploading…',
+                _Busy.none => _note ?? (_ctl.asm ? 'VS8 assembly' : 'C++ (Arduino subset)'),
+              },
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: _busy != _Busy.none || _note != null ? kWbAccent : kWbDim,
+                fontSize: 11,
+                fontWeight: _busy != _Busy.none || _note != null
+                    ? FontWeight.w700
+                    : FontWeight.w400,
+              ),
+            ),
+          ),
           const Spacer(),
           Text('Ln $line, Col $col', style: const TextStyle(color: kWbDim, fontSize: 11)),
         ],
@@ -928,13 +1098,23 @@ class _HeaderButton extends StatelessWidget {
     required this.tooltip,
     required this.onTap,
     this.accent = false,
+    this.busy = false,
+    this.compact = false,
   });
 
   final IconData icon;
   final String label;
   final String tooltip;
-  final VoidCallback onTap;
+
+  /// Null while another action is running: the button is shown disabled.
+  final VoidCallback? onTap;
   final bool accent;
+
+  /// Shows a small spinner in place of the icon.
+  final bool busy;
+
+  /// Icon only (the tooltip still carries the name); used in narrow panels.
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
@@ -944,7 +1124,7 @@ class _HeaderButton extends StatelessWidget {
         borderRadius: BorderRadius.circular(4),
         onTap: onTap,
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+          padding: EdgeInsets.symmetric(horizontal: compact ? 7 : 9, vertical: 5),
           decoration: BoxDecoration(
             color: accent ? kWbAccent : Colors.transparent,
             borderRadius: BorderRadius.circular(4),
@@ -953,16 +1133,28 @@ class _HeaderButton extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(icon, size: 15, color: accent ? kWbBg : kWbText),
-              const SizedBox(width: 5),
-              Text(
-                label,
-                style: TextStyle(
-                  color: accent ? kWbBg : kWbText,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
+              if (busy)
+                SizedBox(
+                  width: 15,
+                  height: 15,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: accent ? kWbBg : kWbAccent,
+                  ),
+                )
+              else
+                Icon(icon, size: 15, color: accent ? kWbBg : kWbText),
+              if (!compact) ...[
+                const SizedBox(width: 5),
+                Text(
+                  label,
+                  style: TextStyle(
+                    color: accent ? kWbBg : kWbText,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
-              ),
+              ],
             ],
           ),
         ),

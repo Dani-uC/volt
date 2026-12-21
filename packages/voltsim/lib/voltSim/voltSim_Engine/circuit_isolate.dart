@@ -244,6 +244,10 @@ class SimulationSnapshot implements EngineEvent {
   final Map<String, double> componentCurrents;
   final Map<String, ComponentCurrent> terminalCurrents;
 
+  /// Time-averaged current of every element over the frame (empty when no
+  /// step ran). PWM-driven parts should be displayed from this.
+  final Map<String, double> averageCurrents;
+
   /// Real rotor speed (rad/s, signed) of every DC motor, keyed by label.
   /// Positive = rotating in the direction of positive pin0 -> pin1 voltage.
   final Map<String, double> motorSpeeds;
@@ -273,6 +277,7 @@ class SimulationSnapshot implements EngineEvent {
     this.nodeVoltages,
     this.componentCurrents, {
     this.terminalCurrents = const {},
+    this.averageCurrents = const {},
     this.motorSpeeds = const {},
     this.samples = const [],
     this.sampleLabels = const [],
@@ -347,6 +352,12 @@ class _EngineState {
 
   /// Labels/elements in a stable order for sample extraction.
   List<String> labelOrder = const [];
+
+  /// Running sum of every element's current over the steps since the last
+  /// snapshot: the true time average (used for LED glow and other displays
+  /// that must not flicker with PWM).
+  List<double> avgSum = <double>[];
+  int avgCount = 0;
   List<Element> elementOrder = const [];
 
   // ---- Achieved-speed measurement window ----
@@ -1646,6 +1657,8 @@ void _applySetValue(Element e, double value) {
   if (e is! Resistor &&
       e is! VoltageSource &&
       e is! CurrentSource &&
+      e is! Capacitor &&
+      e is! Inductor &&
       e is! VCVS &&
       e is! VCCS &&
       e is! CCCS &&
@@ -1664,8 +1677,15 @@ void _applySetValue(Element e, double value) {
   }
 
   // Apply the update only after validation succeeds.
+  if ((e is Capacitor || e is Inductor) && value <= 0) {
+    throw ArgumentError('Capacitance and inductance must be positive.');
+  }
   if (e is Resistor) {
     e.resistance = value;
+  } else if (e is Capacitor) {
+    e.capacitance = value;
+  } else if (e is Inductor) {
+    e.inductance = value;
   } else if (e is VoltageSource) {
     e.voltage = value;
   } else if (e is CurrentSource) {
@@ -1964,11 +1984,21 @@ void _engineMain(SendPort mainSendPort) {
       terminalCurrents[label] = result;
     });
 
+    final averages = <String, double>{};
+    if (state.avgCount > 0 && state.avgSum.length == state.labelOrder.length) {
+      for (var i = 0; i < state.labelOrder.length; i++) {
+        averages[state.labelOrder[i]] = state.avgSum[i] / state.avgCount;
+      }
+    }
+    state.avgSum = <double>[];
+    state.avgCount = 0;
+
     return SimulationSnapshot(
       state.simTime,
       List<double>.from(s.nodeVoltages),
       currents,
       terminalCurrents: terminalCurrents,
+      averageCurrents: averages,
       motorSpeeds: motorSpeeds,
       samples: samples,
       sampleLabels: samples.isEmpty ? const [] : state.labelOrder,
@@ -2126,6 +2156,14 @@ void _engineMain(SendPort mainSendPort) {
                 last,
               ).current;
             }
+            if (state.avgSum.length != currents.length) {
+              state.avgSum = List<double>.filled(currents.length, 0.0);
+              state.avgCount = 0;
+            }
+            for (var i = 0; i < currents.length; i++) {
+              state.avgSum[i] += currents[i];
+            }
+            state.avgCount++;
             bucket.add(
               ScopeSample(
                 state.simTime,

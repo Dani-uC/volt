@@ -41,6 +41,15 @@ abstract class SimView extends ChangeNotifier {
   double? currentThroughComponent(PlacedComponent component);
   double? voltageAcrossComponent(PlacedComponent component);
 
+  /// Current for visuals (LED glow): averaged over time so PWM-driven parts
+  /// glow steadily instead of flickering. Defaults to the live current.
+  double? displayCurrentThroughComponent(PlacedComponent component) =>
+      currentThroughComponent(component);
+
+  /// Power absorbed by a component in watts (positive = dissipated or stored,
+  /// negative = delivered, e.g. a source). Null when not available.
+  double? powerOfComponent(PlacedComponent component) => null;
+
   /// Real simulated rotor speed in rad/s (signed) of a DC motor, or null when
   /// unavailable. Sign only encodes the direction of rotation.
   double? motorSpeedRadPerSec(PlacedComponent component) => null;
@@ -64,6 +73,9 @@ abstract class SimView extends ChangeNotifier {
   /// properties panel shows a logic state instead of volts/amps.
   bool get isDigital => false;
 
+  /// True in the Mixed (analog + logic + microcontroller) editor tab.
+  bool get isMixed => false;
+
   /// True when the board has logic parts whose levels should be drawn
   /// (always true for the digital simulator; true for a mixed circuit that
   /// contains logic parts).
@@ -78,6 +90,10 @@ abstract class SimView extends ChangeNotifier {
   /// Logic level of every pin of [component] for drawing its symbol:
   /// 0, 1, 2 (unknown), 3 (floating), -1 (unconnected). Null in analog mode.
   List<int>? pinLevelsFor(PlacedComponent component) => null;
+
+  /// Smoothed fraction of time a logic pin is high (PWM), or null when the
+  /// pin is steady. Used so PWM-driven LEDs glow instead of flicker.
+  double? digitalDutyAtPin(PinRef pin) => null;
 
   /// Human-readable state of [component] for the properties panel
   /// (e.g. "Q = 1"), or null when there is nothing to show.

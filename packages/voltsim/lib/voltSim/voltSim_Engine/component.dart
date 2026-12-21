@@ -608,7 +608,7 @@ class Capacitor implements Element, TransientElement {
   double get current => _current;
   double get initialVoltage => _prevVoltage;
   final int nodeA, nodeB;
-  final double capacitance; // farads
+  double capacitance; // farads (live-adjustable)
   double _prevVoltage;
   Capacitor(
     this.nodeA,
@@ -676,7 +676,7 @@ class Capacitor implements Element, TransientElement {
 /// At dt == 0, short circuit (correct DC steady state for an inductor).
 class Inductor implements Element, TransientElement {
   final int nodeA, nodeB;
-  final double inductance; // henries
+  double inductance; // henries (live-adjustable)
   double _prevCurrent;
   double _prevVoltage = 0.0;
   double _lastDt = 0.0;

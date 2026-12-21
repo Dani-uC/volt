@@ -236,6 +236,7 @@ class VoltSimAiService {
   /// [imageToCircuit] the model is told to convert the image into a circuit.
   static Future<AiAssistantReply> ask({
     required bool digital,
+    bool mixed = false,
     required String prompt,
     String? sessionId,
     String? circuitId,
@@ -257,7 +258,7 @@ class VoltSimAiService {
     }
 
     final body = <String, dynamic>{
-      'simulator': digital ? 'digital' : 'analog',
+      'simulator': mixed ? 'mixed' : (digital ? 'digital' : 'analog'),
       // The server validates this against its own allow-list.
       'language': VoltSimHost.instance.languageCode,
       'intent': proposedCircuit != null
@@ -267,7 +268,7 @@ class VoltSimAiService {
       'messages': [AiChatTurn('user', prompt).toJson()],
       if (sessionId != null) 'session_id': sessionId,
       if (circuitId != null) 'circuit_id': circuitId,
-      'catalogue': buildAssistantCatalogue(digital: digital),
+      'catalogue': buildAssistantCatalogue(digital: digital, mixed: mixed),
       'circuit': circuit,
       'sim_state': simState,
       'images': [
@@ -384,6 +385,7 @@ class VoltSimAiService {
     List<String> simProblems = const [],
     String? model,
     required bool digital,
+    bool mixed = false,
   }) async {
     final uid = VoltSimHost.instance.client.auth.currentUser?.id;
     if (uid == null || VoltSimHost.instance.aiBlockedReason?.call() != null) return;
@@ -400,7 +402,7 @@ class VoltSimAiService {
         'circuit': circuit,
         'sim_problems': simProblems,
         'model': model,
-        'simulator': digital ? 'digital' : 'analog',
+        'simulator': mixed ? 'mixed' : (digital ? 'digital' : 'analog'),
       });
     } catch (_) {}
   }

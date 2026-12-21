@@ -10,7 +10,7 @@ export const CIRCUIT_FORMAT = "voltsim-circuit";
 export const CIRCUIT_VERSION = 1;
 export const GRID_EXTENT = 200; // CircuitBoard.gridExtent (4000px / 20px)
 
-export type Simulator = "analog" | "digital";
+export type Simulator = "analog" | "digital" | "mixed";
 
 export interface CatalogueEntry {
   type: string;
@@ -54,6 +54,9 @@ export function validateCircuit(
   const fileSim = (circuit.simulator as string | undefined) ?? "analog";
   if (simulator === "digital" && circuit.simulator !== "digital") {
     fail(`This is the digital simulator: set "simulator": "digital".`);
+  }
+  if (simulator === "mixed" && circuit.simulator !== "circuit") {
+    fail(`This is the Mixed simulator: set "simulator": "circuit".`);
   }
   if (simulator === "analog" && fileSim !== "analog") {
     fail(`This is the analog simulator: omit "simulator" (or use "analog").`);
@@ -203,7 +206,7 @@ export function validateCircuit(
 
   // ---- semantic warnings (never block loading) ----
   if (errors.length === 0) {
-    if (simulator === "analog") {
+    if (simulator === "analog" || simulator === "mixed") {
       const grounds = [...byId.entries()].filter(([, v]) => v.def.ground);
       if (grounds.length === 0) {
         warnings.push("The circuit has no Ground symbol; the simulator needs a 0 V reference.");

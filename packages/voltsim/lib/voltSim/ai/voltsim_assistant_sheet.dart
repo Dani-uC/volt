@@ -209,6 +209,7 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
   List<Uint8List> _pendingImages = const [];
 
   bool get _digital => widget.sim.isDigital;
+  bool get _mixed => widget.sim.isMixed;
 
   /// The Volt mascot is a phone-app touch; the desktop app has none.
   bool get _showMascot => !VoltSimHost.instance.features.workbenchChrome;
@@ -256,6 +257,7 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
           circuitJson: reply.circuit!,
           board: widget.board,
           digital: _digital,
+          mixed: _mixed,
           action: reply.action,
           description: _describeFor(reply),
         );
@@ -641,10 +643,11 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
     try {
       final reply = await VoltSimAiService.ask(
         digital: _digital,
+        mixed: _mixed,
         prompt: text,
         sessionId: _sessionId,
         circuitId: widget.circuitId,
-        circuit: circuitContext(widget.board, digital: _digital),
+        circuit: circuitContext(widget.board, digital: _digital, mixed: _mixed),
         simState: buildSimulationState(widget.board, widget.sim),
         images: images,
         imageToCircuit: convert,
@@ -792,13 +795,14 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
     try {
       final fixed = await VoltSimAiService.ask(
         digital: _digital,
+        mixed: _mixed,
         prompt: '(Automatic simulator check) The simulator test-ran your '
             'circuit and found:\n'
             '${first.problems.map((p) => '- $p').join('\n')}\n'
             'Fix these problems and return the complete corrected circuit.',
         sessionId: _sessionId,
         circuitId: widget.circuitId,
-        circuit: circuitContext(widget.board, digital: _digital),
+        circuit: circuitContext(widget.board, digital: _digital, mixed: _mixed),
         simState: buildSimulationState(widget.board, widget.sim),
         proposedCircuit: msg.reply?.circuit,
         onProgress: log?.add,
@@ -845,6 +849,7 @@ class _VoltSimAssistantSheetState extends State<VoltSimAssistantSheet> {
       simProblems: m.simProblems,
       model: m.reply?.model,
       digital: _digital,
+      mixed: _mixed,
     ));
     _showSnack(value > 0 ? VoltSimLocalizations.of(context).aiThanksGood : VoltSimLocalizations.of(context).aiThanksBad);
   }

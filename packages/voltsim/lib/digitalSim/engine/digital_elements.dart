@@ -1,5 +1,6 @@
 import 'digital_circuit.dart';
 import 'digital_parts_info.dart';
+import '../../mcu/cpu_element.dart';
 import '../../mcu/mcu_element.dart';
 import 'logic.dart';
 
@@ -767,6 +768,10 @@ DigitalElement? buildDigitalElement(
   switch (engineType) {
     case 'dgMcu':
       return McuElement(label, pins, params);
+    case 'dgCpu':
+      return CpuElement(label, pins, params);
+    case 'dgRam256x8':
+      return Ram256x8Element(label, pins, params);
     case 'dgToggle':
       return ToggleElement(label, pins, params);
     case 'dgInput4':
@@ -842,6 +847,14 @@ DigitalElement? buildDigitalElement(
       return Register4Element(label, pins, params);
     case 'dgShift4':
       return Shift4Element(label, pins, params);
+    case 'dgLatch8':
+      return Latch8Element(label, pins, params);
+    case 'dgRegister8':
+      return Register8Element(label, pins, params);
+    case 'dgShift595':
+      return Shift595Element(label, pins, params);
+    case 'dgCounter8':
+      return Counter8Element(label, pins, params);
     case 'dgCounter4':
       return Counter4Element(label, pins, params);
     case 'dgRom16x4':
@@ -850,4 +863,145 @@ DigitalElement? buildDigitalElement(
       return Ram16x4Element(label, pins, params);
   }
   return null;
+}
+
+
+const List<int> _in8 = [0, 1, 2, 3, 4, 5, 6, 7];
+const List<int> _out8 = [10, 11, 12, 13, 14, 15, 16, 17];
+
+/// 74HC573-style transparent latch: Q follows D while LE is high and holds
+/// when LE falls. OE is active low (unconnected = enabled).
+class Latch8Element extends PinnedElement {
+  Latch8Element(String label, List<int> pins, Map<String, dynamic> params)
+    : super(label, pins, params, 10);
+
+  int _state = 0; // -1 = unknown
+
+  @override
+  void evaluate() {
+    final le = readOr(8, Logic.zero);
+    if (le == Logic.one) {
+      _state = readBus(_in8);
+    } else if (!le.isKnown) {
+      _state = -1;
+    }
+    _output(readOr(9, Logic.zero), _state);
+  }
+
+  void _output(Logic oe, int state) {
+    final outs = [for (var i = 10; i < 18; i++) i];
+    if (oe == Logic.one) {
+      for (final p in outs) {
+        drive(p, Logic.z);
+      }
+    } else if (!oe.isKnown || state < 0) {
+      driveBusUnknown(outs);
+    } else {
+      driveBus(outs, state);
+    }
+  }
+}
+
+/// 74HC574-style octal register: captures D on the rising CLK edge. OE is
+/// active low (unconnected = enabled).
+class Register8Element extends PinnedElement with ClockEdge {
+  Register8Element(String label, List<int> pins, Map<String, dynamic> params)
+    : super(label, pins, params, 10);
+
+  int _state = 0;
+
+  @override
+  void evaluate() {
+    if (risingEdge(8)) _state = readBus(_in8);
+    final oe = readOr(9, Logic.zero);
+    final outs = [for (var i = 10; i < 18; i++) i];
+    if (oe == Logic.one) {
+      for (final p in outs) {
+        drive(p, Logic.z);
+      }
+    } else if (!oe.isKnown || _state < 0) {
+      driveBusUnknown(outs);
+    } else {
+      driveBus(outs, _state);
+    }
+  }
+}
+
+/// 74HC595: serial in, shift register on SRCLK, storage register on RCLK.
+/// Pins: SER(0) SRCLK(1) RCLK(2) SRCLR(3, active low) OE(4, active low),
+/// Q0-Q7 (5-12), Q7S (13, the serial output of the shift stage).
+class Shift595Element extends PinnedElement {
+  Shift595Element(String label, List<int> pins, Map<String, dynamic> params)
+    : super(label, pins, params, 5);
+
+  Logic _prevSr = Logic.x;
+  Logic _prevR = Logic.x;
+  final List<Logic> _shift = List.filled(8, Logic.zero);
+  final List<Logic> _store = List.filled(8, Logic.zero);
+
+  @override
+  void evaluate() {
+    final sr = readIn(1);
+    final r = readIn(2);
+    final clr = readOr(3, Logic.one);
+    final srEdge = _prevSr == Logic.zero && sr == Logic.one;
+    final rEdge = _prevR == Logic.zero && r == Logic.one;
+    _prevSr = sr;
+    _prevR = r;
+
+    if (clr == Logic.zero) {
+      _shift.fillRange(0, 8, Logic.zero);
+    } else if (srEdge) {
+      for (var i = 7; i > 0; i--) {
+        _shift[i] = _shift[i - 1];
+      }
+      _shift[0] = readIn(0);
+    }
+    if (rEdge) {
+      for (var i = 0; i < 8; i++) {
+        _store[i] = _shift[i];
+      }
+    }
+
+    final oe = readOr(4, Logic.zero);
+    for (var i = 0; i < 8; i++) {
+      if (oe == Logic.one) {
+        drive(5 + i, Logic.z);
+      } else if (!oe.isKnown) {
+        drive(5 + i, Logic.x);
+      } else {
+        drive(5 + i, _store[i]);
+      }
+    }
+    drive(13, _shift[7]);
+  }
+}
+
+/// 8-bit binary counter: CLK(0) EN(1) CLR(2), Q0-Q7 (3-10), CO (11).
+class Counter8Element extends PinnedElement with ClockEdge {
+  Counter8Element(String label, List<int> pins, Map<String, dynamic> params)
+    : super(label, pins, params, 3);
+
+  int _count = 0;
+
+  @override
+  void evaluate() {
+    final clr = readOr(2, Logic.zero);
+    final en = readOr(1, Logic.one);
+    final edge = risingEdge(0);
+    if (clr == Logic.one) {
+      _count = 0;
+    } else if (!clr.isKnown) {
+      _count = -1;
+    } else if (edge && en != Logic.zero) {
+      _count = (en != Logic.one || _count < 0) ? -1 : (_count + 1) & 0xFF;
+    }
+    final bits = [for (var i = 3; i < 11; i++) i];
+    if (_count < 0) {
+      driveBusUnknown([...bits, 11]);
+    } else {
+      driveBus(bits, _count);
+      drive(11, logicOf(_count == 255));
+    }
+  }
 }

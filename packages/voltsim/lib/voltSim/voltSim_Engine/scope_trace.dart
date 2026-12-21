@@ -22,13 +22,21 @@ const int kMaxScopeTraces = 5;
 /// therefore never gets a hole at the left edge of the scope: older data just
 /// becomes coarser.
 class TraceBuffer {
-  TraceBuffer({this.capacity = 24000}) : assert(capacity > 3);
+  TraceBuffer({this.capacity = 80000}) : assert(capacity > 3);
 
   final int capacity;
   final List<double> _t = <double>[];
   final List<double> _v = <double>[];
 
   int get length => _t.length;
+
+  /// How many samples at the front of the buffer are min/max summaries
+  /// (thinned) instead of raw samples. Summary points are only the extremes
+  /// of a time bin, so a renderer must NOT join them with straight lines when
+  /// they are denser than one per pixel: it should draw them as a vertical
+  /// min..max bar per pixel column.
+  int get thinnedCount => _thinned;
+  int _thinned = 0;
   bool get isEmpty => _t.isEmpty;
 
   double timeAt(int index) => _t[index];
@@ -72,11 +80,13 @@ class TraceBuffer {
     }
     _t.removeRange(write, oldCount);
     _v.removeRange(write, oldCount);
+    _thinned = write;
   }
 
   void clear() {
     _t.clear();
     _v.clear();
+    _thinned = 0;
   }
 
   /// First index whose time is >= [t] (== length when none).
@@ -188,7 +198,7 @@ class ScopeTrace {
     required this.isWire,
     required this.quantity,
     required this.colorSlot,
-    int capacity = 24000,
+    int capacity = 80000,
   }) : buffer = TraceBuffer(capacity: capacity);
 
   final int id;

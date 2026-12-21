@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import '../voltsim_screen.dart' show SimulatorMode;
@@ -129,6 +131,68 @@ class WorkbenchLayout extends ChangeNotifier {
     chatWidth = w.clamp(300.0, 700.0).toDouble();
     notifyListeners();
   }
+}
+
+/// Smallest workbench size laid out normally. A smaller window gets scroll
+/// bars instead of RenderFlex overflow stripes.
+const double kWbMinWidth = 640;
+const double kWbMinHeight = 420;
+
+/// The canvas always keeps at least this much width.
+const double _kMinCanvasWidth = 320;
+
+/// Panel widths actually used for the current window width. The values in
+/// [WorkbenchLayout] are what the person dragged them to; they are kept
+/// untouched, so widening the window again restores them.
+class _PanelFit {
+  const _PanelFit(this.sidebar, this.code, this.chat);
+  final double sidebar;
+  final double code;
+  final double chat;
+}
+
+_PanelFit _fitPanels(double available, WorkbenchLayout layout, {required bool codeShown}) {
+  final wantSide = layout.sidebarOpen ? layout.sidebarWidth : 0.0;
+  final wantCode = codeShown ? layout.codeWidth : 0.0;
+  final wantChat = layout.chatOpen ? layout.chatWidth : 0.0;
+
+  // Activity bar (48) + one divider/splitter (5) per visible panel.
+  final chrome = 48.0 +
+      (layout.sidebarOpen ? 5.0 : 1.0) +
+      (codeShown ? 5.0 : 0.0) +
+      (layout.chatOpen ? 5.0 : 0.0);
+  final budget = available - chrome - _kMinCanvasWidth;
+
+  var side = wantSide;
+  var code = wantCode;
+  var chat = wantChat;
+  var over = side + code + chat - budget;
+  if (over <= 0) return _PanelFit(side, code, chat);
+
+  double shrink(double value, double floor) {
+    final cut = math.min(math.max(0.0, value - floor), over);
+    over -= cut;
+    return value - cut;
+  }
+
+  // Least important first: chat, then the code editor, then the side bar.
+  chat = shrink(chat, 260);
+  code = shrink(code, 300);
+  side = shrink(side, 200);
+
+  // Still too wide: collapse panels completely, same order.
+  if (over > 0 && chat > 0) {
+    over -= chat;
+    chat = 0;
+  }
+  if (over > 0 && code > 0) {
+    over -= code;
+    code = 0;
+  }
+  if (over > 0 && side > 0) {
+    side = 0;
+  }
+  return _PanelFit(side, code, chat);
 }
 
 class WbMenuItem {
@@ -355,6 +419,23 @@ class Workbench extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, box) {
+        final w = math.max(box.maxWidth, kWbMinWidth);
+        final h = math.max(box.maxHeight, kWbMinHeight);
+        if (w == box.maxWidth && h == box.maxHeight) return _buildBody(context);
+        // Window smaller than the minimum: scroll instead of overflowing.
+        return SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: SingleChildScrollView(
+            child: SizedBox(width: w, height: h, child: _buildBody(context)),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildBody(BuildContext context) {
     final layout = WorkbenchLayout.instance;
     return ColoredBox(
       color: kWbBg,
@@ -372,12 +453,23 @@ class Workbench extends StatelessWidget {
               ),
               const Divider(height: 1, thickness: 1, color: kWbBorder),
               Expanded(
-                child: Row(
+                child: LayoutBuilder(
+                  builder: (context, box) {
+                    final codeShown = codeView != null && layout.codeOpen;
+                    final fit = _fitPanels(
+                      box.maxWidth,
+                      layout,
+                      codeShown: codeShown,
+                    );
+                    final showSide = layout.sidebarOpen && fit.sidebar > 0;
+                    final showCode = codeShown && fit.code > 0;
+                    final showChat = layout.chatOpen && fit.chat > 0;
+                    return Row(
                   children: [
                     _ActivityBar(layout: layout, hasCode: codeView != null),
-                    if (layout.sidebarOpen) ...[
+                    if (showSide) ...[
                       SizedBox(
-                        width: layout.sidebarWidth,
+                        width: fit.sidebar,
                         child: _SideBar(
                           layout: layout,
                           partsView: partsView,
@@ -389,7 +481,7 @@ class Workbench extends StatelessWidget {
                       _Splitter(
                         axis: Axis.horizontal,
                         onDrag: (d) =>
-                            layout.setSidebarWidth(layout.sidebarWidth + d),
+                            layout.setSidebarWidth(fit.sidebar + d),
                       ),
                     ] else
                       const VerticalDivider(
@@ -398,30 +490,28 @@ class Workbench extends StatelessWidget {
                         color: kWbBorder,
                       ),
                     Expanded(child: _EditorColumn(wb: this, layout: layout)),
-                    if (codeView != null && layout.codeOpen) ...[
+                    if (showCode) ...[
                       _Splitter(
                         axis: Axis.horizontal,
-                        onDrag: (d) =>
-                            layout.setCodeWidth(layout.codeWidth - d),
+                        onDrag: (d) => layout.setCodeWidth(fit.code - d),
                       ),
                       SizedBox(
-                        width: layout.codeWidth,
+                        width: fit.code,
                         child: ClipRect(child: codeView!),
                       ),
                     ],
-                    if (layout.chatOpen) ...[
+                    if (showChat) ...[
                       _Splitter(
                         axis: Axis.horizontal,
-                        onDrag: (d) =>
-                            layout.setChatWidth(layout.chatWidth - d),
+                        onDrag: (d) => layout.setChatWidth(fit.chat - d),
                       ),
                     ],
                     if (layout.chatEverOpened)
                       Offstage(
                         key: const ValueKey('wb-chat'),
-                        offstage: !layout.chatOpen,
+                        offstage: !showChat,
                         child: SizedBox(
-                          width: layout.chatWidth,
+                          width: showChat ? fit.chat : layout.chatWidth,
                           child: Material(
                             color: kWbPanel,
                             child: chatBuilder(),
@@ -429,6 +519,8 @@ class Workbench extends StatelessWidget {
                         ),
                       ),
                   ],
+                    );
+                  },
                 ),
               ),
               _StatusBar(
@@ -1069,7 +1161,7 @@ class _Toolbar extends StatelessWidget {
             children: [
               _btn(
                 running ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                running ? 'Pause (F5)' : 'Run (F5)',
+                wbKeys(running ? 'Pause (Ctrl+Enter)' : 'Run (Ctrl+Enter)'),
                 wb.onRun,
                 color: running ? kWbGreen : kWbText,
               ),
@@ -1293,6 +1385,10 @@ class _StatusBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    return LayoutBuilder(builder: (context, box) {
+    // Below this width the right-hand readouts are dropped so the row can
+    // never overflow (they are also shown elsewhere / on hover).
+    final narrow = box.maxWidth < 900;
     return Container(
       height: 24,
       color: kWbStatus,
@@ -1313,13 +1409,15 @@ class _StatusBar extends StatelessWidget {
             onTap: onSwitch,
             tip: merged ? null : 'Switch simulator',
           ),
-          ListenableBuilder(
+          Flexible(
+            child: ListenableBuilder(
             listenable: sim,
             builder: (context, _) {
               final problems =
                   sim.errors.length + (sim.engineError == null ? 0 : 1);
               final t = sim.snapshot?.simTime ?? 0.0;
               return Row(
+                mainAxisSize: MainAxisSize.min,
                 children: [
                   _item(
                     Row(
@@ -1359,10 +1457,20 @@ class _StatusBar extends StatelessWidget {
                     tip: 'Show problems',
                   ),
                   if (sim.statusLine.isNotEmpty)
-                    _item(Text(sim.statusLine, style: _style)),
+                    Flexible(
+                      child: _item(
+                        Text(
+                          sim.statusLine,
+                          style: _style,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ),
                 ],
               );
             },
+          ),
           ),
           const Spacer(),
           ListenableBuilder(
@@ -1370,10 +1478,11 @@ class _StatusBar extends StatelessWidget {
             builder: (context, _) {
               final h = info.hover;
               return Row(
+                mainAxisSize: MainAxisSize.min,
                 children: [
                   if (info.selection > 0)
                     _item(Text('${info.selection} selected', style: _style)),
-                  if (h != null)
+                  if (h != null && !narrow)
                     _item(
                       Text(
                         'x ${h.dx.floor()}, y ${h.dy.floor()}',
@@ -1384,7 +1493,7 @@ class _StatusBar extends StatelessWidget {
                     Text('${(info.zoom * 100).round()}%', style: _style),
                     tip: 'Zoom',
                   ),
-                  _item(const Text('Grid: snap', style: _style)),
+                  if (!narrow) _item(const Text('Grid: snap', style: _style)),
                 ],
               );
             },
@@ -1392,6 +1501,7 @@ class _StatusBar extends StatelessWidget {
         ],
       ),
     );
+    });
   }
 }
 

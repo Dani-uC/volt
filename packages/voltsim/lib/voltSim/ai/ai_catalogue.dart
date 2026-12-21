@@ -1,4 +1,6 @@
+import '../../ic/custom_ic.dart';
 import '../circuit_model.dart';
+import '../circuit_serializer.dart' show serializedTypeName;
 import '../component_palette.dart';
 import '../../digitalSim/digital_palette.dart';
 import '../../digitalSim/engine/digital_parts_info.dart';
@@ -153,7 +155,39 @@ Map<String, dynamic> _entry(
 /// The parts the assistant may use, with exact type names, pin roles and
 /// parameter keys/defaults. Generated from the live palettes, so it cannot
 /// drift from what [decodeCircuit] accepts.
-List<Map<String, dynamic>> buildAssistantCatalogue({required bool digital}) {
+List<Map<String, dynamic>> buildAssistantCatalogue({
+  required bool digital,
+  bool mixed = false,
+}) {
+  if (mixed) {
+    return [
+      ...buildAssistantCatalogue(digital: false),
+      for (final def in kDigitalPalette)
+        if (!def.isLabel)
+          {
+            ..._entry(
+              def,
+              pins: kDigitalPartByEngineType[def.engineType]?.pinNames ??
+                  _genericRoles(def.pins.length),
+              note: _mixedNote(def.engineType),
+            ),
+            'type': serializedTypeName(def, mixed: true),
+          },
+      _entry(
+        kIcPortDef,
+        pins: const ['pin'],
+        note: 'port of a custom IC; only used inside IC definitions',
+      ),
+      for (final ic in CustomIcLibrary.instance.all)
+        _entry(
+          ic.def,
+          pins: ic.def.pinNames.isNotEmpty
+              ? ic.def.pinNames
+              : _genericRoles(ic.def.pins.length),
+          note: 'user-made custom IC',
+        ),
+    ];
+  }
   if (digital) {
     return [
       for (final def in kDigitalPalette)
@@ -180,3 +214,14 @@ List<Map<String, dynamic>> buildAssistantCatalogue({required bool digital}) {
       ),
   ];
 }
+
+String? _mixedNote(String? engineType) => switch (engineType) {
+  'dgMcu' =>
+    'Arduino-style microcontroller; the "code" param is an Arduino C++ sketch '
+        '(setup/loop, pinMode, digitalWrite, analogWrite PWM, analogRead, '
+        'Serial). Pins D0-D13, A0-A5, 5V, GND. Give it 5V and GND.',
+  'dgCpu' =>
+    'VS8 8-bit microprocessor; the "code" param is VS8 assembly. Wire its '
+        'A bus and D bus to RAM 256x8 and I/O parts.',
+  _ => null,
+};

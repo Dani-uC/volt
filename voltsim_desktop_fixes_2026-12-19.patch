@@ -1,0 +1,1086 @@
+diff --git a/packages/voltsim/lib/digitalSim/digital_palette.dart b/packages/voltsim/lib/digitalSim/digital_palette.dart
+index 41672f2..0ad8f96 100644
+--- a/packages/voltsim/lib/digitalSim/digital_palette.dart
++++ b/packages/voltsim/lib/digitalSim/digital_palette.dart
+@@ -44,11 +44,14 @@ ComponentDef digitalDefFor(DigitalPartInfo info) {
+       pins = const [Offset(6, 2)];
+     case 'dgMcu':
+       // Board: 11 pins down the left (D0-D10), 11 down the right
+-      // (D11-D13, A0-A5, 5V, GND).
+-      size = const Size(10, 24);
++      // (D11-D13, A0-A5, 5V, GND). One grid cell between pins keeps the
++      // footprint small (8 x 14 cells). The height is even so the part still
++      // rotates onto the grid; pin hit areas shrink to fit (see
++      // _pinHitRadiusFor in circuit_canvas.dart).
++      size = const Size(8, 14);
+       pins = [
+-        for (var i = 0; i < 11; i++) Offset(0, 2.0 + 2.0 * i),
+-        for (var i = 0; i < 11; i++) Offset(10, 2.0 + 2.0 * i),
++        for (var i = 0; i < 11; i++) Offset(0, 2.0 + i),
++        for (var i = 0; i < 11; i++) Offset(8, 2.0 + i),
+       ];
+     case 'dgConst0':
+     case 'dgConst1':
+diff --git a/packages/voltsim/lib/digitalSim/digital_symbols.dart b/packages/voltsim/lib/digitalSim/digital_symbols.dart
+index da83c82..ab86c11 100644
+--- a/packages/voltsim/lib/digitalSim/digital_symbols.dart
++++ b/packages/voltsim/lib/digitalSim/digital_symbols.dart
+@@ -475,9 +475,9 @@ class _DigitalPen {
+     canvas.drawRRect(body, fill(const Color(0x22000000)));
+     canvas.drawRRect(body, _line);
+ 
+-    text('MCU', w / 2, 2.2, cells: 1.0, bold: true);
+-    text('Arduino-style', w / 2, 3.8, cells: 0.4);
+-    text('</>', w / 2, h / 2 + 1.0, cells: 1.6, bold: true, color: kLogicHigh);
++    text('MCU', w / 2, 3.4, cells: 0.9, bold: true);
++    text('Arduino', w / 2, 4.8, cells: 0.4);
++    text('</>', w / 2, h / 2 + 1.0, cells: 1.3, bold: true, color: kLogicHigh);
+ 
+     final names = info?.pinNames ?? const <String>[];
+     for (var i = 0; i < def.pins.length; i++) {
+diff --git a/packages/voltsim/lib/mcu/mcu_code_panel.dart b/packages/voltsim/lib/mcu/mcu_code_panel.dart
+index f5e99a1..d794277 100644
+--- a/packages/voltsim/lib/mcu/mcu_code_panel.dart
++++ b/packages/voltsim/lib/mcu/mcu_code_panel.dart
+@@ -204,12 +204,16 @@ class _AutoIndent extends TextInputFormatter {
+ 
+ enum _BottomTab { problems, serial }
+ 
++/// What the Verify / Upload buttons are doing right now.
++enum _Busy { none, verifying, uploading }
++
+ class McuCodePanel extends StatefulWidget {
+   const McuCodePanel({
+     super.key,
+     required this.session,
+     required this.sim,
+     required this.onUpload,
++    required this.onToggleRun,
+     required this.onClose,
+   });
+ 
+@@ -218,6 +222,9 @@ class McuCodePanel extends StatefulWidget {
+ 
+   /// Upload (Ctrl+U): the screen commits the drafts and restarts the sketch.
+   final VoidCallback onUpload;
++
++  /// Run / pause (Ctrl+Enter), same as everywhere else in the workbench.
++  final VoidCallback onToggleRun;
+   final VoidCallback onClose;
+ 
+   @override
+@@ -280,6 +287,7 @@ class _McuCodePanelState extends State<McuCodePanel> {
+ 
+   @override
+   void dispose() {
++    _noteTimer?.cancel();
+     _checkTimer?.cancel();
+     widget.session.removeListener(_onSession);
+     widget.sim.mcuConsole?.removeListener(_onConsole);
+@@ -365,6 +373,71 @@ class _McuCodePanelState extends State<McuCodePanel> {
+     setState(() => _diags = r.diagnostics);
+   }
+ 
++  _Busy _busy = _Busy.none;
++  String? _note;
++  Timer? _noteTimer;
++
++  // Checking a sketch takes a few milliseconds, which is too short to see.
++  // The busy state is held for a minimum time so the person can tell that
++  // something happened and what the result was.
++  static const Duration _minVerifyTime = Duration(milliseconds: 450);
++  static const Duration _minUploadTime = Duration(milliseconds: 750);
++
++  void _flash(String text) {
++    _noteTimer?.cancel();
++    setState(() => _note = text);
++    _noteTimer = Timer(const Duration(seconds: 4), () {
++      if (mounted) setState(() => _note = null);
++    });
++  }
++
++  String _errorCountText() {
++    final n = _diags.where((d) => d.isError).length;
++    return n == 1 ? '1 error' : '$n errors';
++  }
++
++  Future<void> _verify() async {
++    if (_busy != _Busy.none) return;
++    setState(() {
++      _busy = _Busy.verifying;
++      _note = null;
++      _tab = _BottomTab.problems;
++    });
++    final started = DateTime.now();
++    await Future<void>.delayed(const Duration(milliseconds: 40)); // paint first
++    if (!mounted) return;
++    _runCheck();
++    final left = _minVerifyTime - DateTime.now().difference(started);
++    if (left > Duration.zero) await Future<void>.delayed(left);
++    if (!mounted) return;
++    setState(() => _busy = _Busy.none);
++    final hasErrors = _diags.any((d) => d.isError);
++    _flash(hasErrors ? 'Verify failed: ${_errorCountText()}' : 'Verified: no errors');
++  }
++
++  Future<void> _upload() async {
++    if (_busy != _Busy.none) return;
++    setState(() {
++      _busy = _Busy.uploading;
++      _note = null;
++    });
++    final started = DateTime.now();
++    await Future<void>.delayed(const Duration(milliseconds: 40)); // paint first
++    if (!mounted) return;
++    _runCheck();
++    final blocked = _diags.any((d) => d.isError);
++    if (blocked) {
++      setState(() => _tab = _BottomTab.problems);
++    } else {
++      widget.onUpload();
++    }
++    final left = _minUploadTime - DateTime.now().difference(started);
++    if (left > Duration.zero) await Future<void>.delayed(left);
++    if (!mounted) return;
++    setState(() => _busy = _Busy.none);
++    _flash(blocked ? 'Upload blocked: ${_errorCountText()}' : 'Uploaded');
++  }
++
+   // ---- actions ----------------------------------------------------------------
+ 
+   void _insertAtSelection(String s) {
+@@ -424,7 +497,14 @@ class _McuCodePanelState extends State<McuCodePanel> {
+       return KeyEventResult.handled;
+     }
+     if (ctrl && key == LogicalKeyboardKey.keyU) {
+-      widget.onUpload();
++      if (e is KeyDownEvent) _upload();
++      return KeyEventResult.handled;
++    }
++    if (ctrl &&
++        (key == LogicalKeyboardKey.enter ||
++            key == LogicalKeyboardKey.numpadEnter)) {
++      // Run / pause. Handled here so Ctrl+Enter never inserts a new line.
++      if (e is KeyDownEvent) widget.onToggleRun();
+       return KeyEventResult.handled;
+     }
+     return KeyEventResult.ignored;
+@@ -483,7 +563,16 @@ class _McuCodePanelState extends State<McuCodePanel> {
+         child: Column(
+           children: [
+             _header(sel),
+-            const Divider(height: 1, thickness: 1, color: kWbBorder),
++            SizedBox(
++              height: 2,
++              child: _busy == _Busy.none
++                  ? const ColoredBox(color: kWbBorder)
++                  : const LinearProgressIndicator(
++                      minHeight: 2,
++                      color: kWbAccent,
++                      backgroundColor: kWbBorder,
++                    ),
++            ),
+             if (sel == null)
+               const Expanded(child: _EmptyState())
+             else ...[
+@@ -503,6 +592,11 @@ class _McuCodePanelState extends State<McuCodePanel> {
+     final mcus = session.mcus;
+     final pending = sel != null && session.isPending(sel);
+     final hasErrors = _diags.any((d) => d.isError);
++    return LayoutBuilder(builder: (context, box) {
++    // The panel can be dragged down to ~360 px: drop labels before the row
++    // would overflow.
++    final compact = box.maxWidth < 600;
++    final tight = box.maxWidth < 440;
+     return Container(
+       height: 38,
+       color: kWbPanel,
+@@ -531,11 +625,13 @@ class _McuCodePanelState extends State<McuCodePanel> {
+               sel?.label ?? 'Code',
+               style: const TextStyle(color: kWbText, fontSize: 12.5, fontWeight: FontWeight.w700),
+             ),
+-          const SizedBox(width: 6),
+-          Text(
+-            'sketch.ino',
+-            style: const TextStyle(color: kWbDim, fontSize: 12),
+-          ),
++          if (!compact) ...[
++            const SizedBox(width: 6),
++            const Text(
++              'sketch.ino',
++              style: TextStyle(color: kWbDim, fontSize: 12),
++            ),
++          ],
+           if (pending)
+             const Padding(
+               padding: EdgeInsets.only(left: 6),
+@@ -548,22 +644,23 @@ class _McuCodePanelState extends State<McuCodePanel> {
+           if (sel != null) ...[
+             _HeaderButton(
+               icon: Icons.check_rounded,
+-              label: 'Verify',
++              label: _busy == _Busy.verifying ? 'Verifying…' : 'Verify',
+               tooltip: 'Check the code for errors',
+-              onTap: () {
+-                _runCheck();
+-                setState(() => _tab = _BottomTab.problems);
+-              },
++              busy: _busy == _Busy.verifying,
++              compact: compact,
++              onTap: _busy == _Busy.none ? _verify : null,
+             ),
+             const SizedBox(width: 4),
+             _HeaderButton(
+               icon: Icons.upload_rounded,
+-              label: 'Upload',
++              label: _busy == _Busy.uploading ? 'Uploading…' : 'Upload',
+               tooltip: hasErrors
+                   ? 'Fix the errors first (Ctrl+U)'
+                   : 'Put this code on the MCU and restart it (Ctrl+U)',
+               accent: true,
+-              onTap: widget.onUpload,
++              busy: _busy == _Busy.uploading,
++              compact: compact,
++              onTap: _busy == _Busy.none ? _upload : null,
+             ),
+             const SizedBox(width: 4),
+             PopupMenuButton<McuExample>(
+@@ -585,14 +682,16 @@ class _McuCodePanelState extends State<McuCodePanel> {
+                     ),
+                   ),
+               ],
+-              child: const Padding(
+-                padding: EdgeInsets.symmetric(horizontal: 6, vertical: 6),
++              child: Padding(
++                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+                 child: Row(
+                   mainAxisSize: MainAxisSize.min,
+                   children: [
+-                    Icon(Icons.lightbulb_outline, size: 16, color: kWbDim),
+-                    SizedBox(width: 4),
+-                    Text('Examples', style: TextStyle(color: kWbDim, fontSize: 12)),
++                    const Icon(Icons.lightbulb_outline, size: 16, color: kWbDim),
++                    if (!tight) ...[
++                      const SizedBox(width: 4),
++                      const Text('Examples', style: TextStyle(color: kWbDim, fontSize: 12)),
++                    ],
+                   ],
+                 ),
+               ),
+@@ -609,6 +708,7 @@ class _McuCodePanelState extends State<McuCodePanel> {
+         ],
+       ),
+     );
++    });
+   }
+ 
+   Widget _editor() {
+@@ -713,7 +813,23 @@ class _McuCodePanelState extends State<McuCodePanel> {
+       padding: const EdgeInsets.symmetric(horizontal: 10),
+       child: Row(
+         children: [
+-          const Text('C++ (Arduino subset)', style: TextStyle(color: kWbDim, fontSize: 11)),
++          Flexible(
++            child: Text(
++              switch (_busy) {
++                _Busy.verifying => 'Verifying…',
++                _Busy.uploading => 'Uploading…',
++                _Busy.none => _note ?? 'C++ (Arduino subset)',
++              },
++              overflow: TextOverflow.ellipsis,
++              style: TextStyle(
++                color: _busy != _Busy.none || _note != null ? kWbAccent : kWbDim,
++                fontSize: 11,
++                fontWeight: _busy != _Busy.none || _note != null
++                    ? FontWeight.w700
++                    : FontWeight.w400,
++              ),
++            ),
++          ),
+           const Spacer(),
+           Text('Ln $line, Col $col', style: const TextStyle(color: kWbDim, fontSize: 11)),
+         ],
+@@ -928,14 +1044,24 @@ class _HeaderButton extends StatelessWidget {
+     required this.tooltip,
+     required this.onTap,
+     this.accent = false,
++    this.busy = false,
++    this.compact = false,
+   });
+ 
+   final IconData icon;
+   final String label;
+   final String tooltip;
+-  final VoidCallback onTap;
++
++  /// Null while another action is running: the button is shown disabled.
++  final VoidCallback? onTap;
+   final bool accent;
+ 
++  /// Shows a small spinner in place of the icon.
++  final bool busy;
++
++  /// Icon only (the tooltip still carries the name); used in narrow panels.
++  final bool compact;
++
+   @override
+   Widget build(BuildContext context) {
+     return Tooltip(
+@@ -944,7 +1070,7 @@ class _HeaderButton extends StatelessWidget {
+         borderRadius: BorderRadius.circular(4),
+         onTap: onTap,
+         child: Container(
+-          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
++          padding: EdgeInsets.symmetric(horizontal: compact ? 7 : 9, vertical: 5),
+           decoration: BoxDecoration(
+             color: accent ? kWbAccent : Colors.transparent,
+             borderRadius: BorderRadius.circular(4),
+@@ -953,16 +1079,28 @@ class _HeaderButton extends StatelessWidget {
+           child: Row(
+             mainAxisSize: MainAxisSize.min,
+             children: [
+-              Icon(icon, size: 15, color: accent ? kWbBg : kWbText),
+-              const SizedBox(width: 5),
+-              Text(
+-                label,
+-                style: TextStyle(
+-                  color: accent ? kWbBg : kWbText,
+-                  fontSize: 12,
+-                  fontWeight: FontWeight.w700,
++              if (busy)
++                SizedBox(
++                  width: 15,
++                  height: 15,
++                  child: CircularProgressIndicator(
++                    strokeWidth: 2,
++                    color: accent ? kWbBg : kWbAccent,
++                  ),
++                )
++              else
++                Icon(icon, size: 15, color: accent ? kWbBg : kWbText),
++              if (!compact) ...[
++                const SizedBox(width: 5),
++                Text(
++                  label,
++                  style: TextStyle(
++                    color: accent ? kWbBg : kWbText,
++                    fontSize: 12,
++                    fontWeight: FontWeight.w700,
++                  ),
+                 ),
+-              ),
++              ],
+             ],
+           ),
+         ),
+diff --git a/packages/voltsim/lib/voltSim/circuit_canvas.dart b/packages/voltsim/lib/voltSim/circuit_canvas.dart
+index 9385186..fdc2d2f 100644
+--- a/packages/voltsim/lib/voltSim/circuit_canvas.dart
++++ b/packages/voltsim/lib/voltSim/circuit_canvas.dart
+@@ -101,6 +101,26 @@ class CircuitCanvas extends StatefulWidget {
+   State<CircuitCanvas> createState() => CircuitCanvasState();
+ }
+ 
++final Map<ComponentDef, double> _pinHitRadiusCache = <ComponentDef, double>{};
++
++/// Radius of a pin's tap area: 16 px (a 32 x 32 target) unless another pin of
++/// the same part is closer than that allows, in which case half the distance
++/// to the nearest pin (never below 8 px).
++double _pinHitRadiusFor(ComponentDef def) {
++  return _pinHitRadiusCache.putIfAbsent(def, () {
++    var nearest = double.infinity;
++    final pins = def.pins;
++    for (var i = 0; i < pins.length; i++) {
++      for (var j = i + 1; j < pins.length; j++) {
++        final d = (pins[i] - pins[j]).distance;
++        if (d > 0 && d < nearest) nearest = d;
++      }
++    }
++    if (!nearest.isFinite) return 16.0;
++    return (nearest * CircuitBoard.cellSize / 2).clamp(8.0, 16.0).toDouble();
++  });
++}
++
+ class CircuitCanvasState extends State<CircuitCanvas> {
+   // Must match CircuitGrid's gridSize.
+   static const double cellSize = CircuitBoard.cellSize;
+@@ -2119,8 +2139,9 @@ class _PlacedComponentWidget extends StatelessWidget {
+     final left = component.gridPosition.dx * cellSize;
+     final top = component.gridPosition.dy * cellSize;
+ 
+-    // Independent pin hit areas: 32 x 32.
+-    const pinHitRadius = 16.0;
++    // Independent pin hit areas: 32 x 32, or smaller for dense parts whose
++    // pins are only one cell apart (so neighbouring hit areas never overlap).
++    final pinHitRadius = _pinHitRadiusFor(def);
+ 
+     // Square hit area accommodates all component rotations.
+     final baseWidth = max(width, height);
+diff --git a/packages/voltsim/lib/voltSim/desktop/workbench.dart b/packages/voltsim/lib/voltSim/desktop/workbench.dart
+index f645f35..078d2dc 100644
+--- a/packages/voltsim/lib/voltSim/desktop/workbench.dart
++++ b/packages/voltsim/lib/voltSim/desktop/workbench.dart
+@@ -1,3 +1,5 @@
++import 'dart:math' as math;
++
+ import 'package:flutter/foundation.dart';
+ import 'package:flutter/services.dart' show LogicalKeyboardKey;
+ import '../voltsim_screen.dart' show SimulatorMode;
+@@ -131,6 +133,68 @@ class WorkbenchLayout extends ChangeNotifier {
+   }
+ }
+ 
++/// Smallest workbench size laid out normally. A smaller window gets scroll
++/// bars instead of RenderFlex overflow stripes.
++const double kWbMinWidth = 640;
++const double kWbMinHeight = 420;
++
++/// The canvas always keeps at least this much width.
++const double _kMinCanvasWidth = 320;
++
++/// Panel widths actually used for the current window width. The values in
++/// [WorkbenchLayout] are what the person dragged them to; they are kept
++/// untouched, so widening the window again restores them.
++class _PanelFit {
++  const _PanelFit(this.sidebar, this.code, this.chat);
++  final double sidebar;
++  final double code;
++  final double chat;
++}
++
++_PanelFit _fitPanels(double available, WorkbenchLayout layout, {required bool codeShown}) {
++  final wantSide = layout.sidebarOpen ? layout.sidebarWidth : 0.0;
++  final wantCode = codeShown ? layout.codeWidth : 0.0;
++  final wantChat = layout.chatOpen ? layout.chatWidth : 0.0;
++
++  // Activity bar (48) + one divider/splitter (5) per visible panel.
++  final chrome = 48.0 +
++      (layout.sidebarOpen ? 5.0 : 1.0) +
++      (codeShown ? 5.0 : 0.0) +
++      (layout.chatOpen ? 5.0 : 0.0);
++  final budget = available - chrome - _kMinCanvasWidth;
++
++  var side = wantSide;
++  var code = wantCode;
++  var chat = wantChat;
++  var over = side + code + chat - budget;
++  if (over <= 0) return _PanelFit(side, code, chat);
++
++  double shrink(double value, double floor) {
++    final cut = math.min(math.max(0.0, value - floor), over);
++    over -= cut;
++    return value - cut;
++  }
++
++  // Least important first: chat, then the code editor, then the side bar.
++  chat = shrink(chat, 260);
++  code = shrink(code, 300);
++  side = shrink(side, 200);
++
++  // Still too wide: collapse panels completely, same order.
++  if (over > 0 && chat > 0) {
++    over -= chat;
++    chat = 0;
++  }
++  if (over > 0 && code > 0) {
++    over -= code;
++    code = 0;
++  }
++  if (over > 0 && side > 0) {
++    side = 0;
++  }
++  return _PanelFit(side, code, chat);
++}
++
+ class WbMenuItem {
+   const WbMenuItem(this.label, {this.onTap, this.shortcut, this.checked});
+   const WbMenuItem.divider()
+@@ -355,6 +419,23 @@ class Workbench extends StatelessWidget {
+ 
+   @override
+   Widget build(BuildContext context) {
++    return LayoutBuilder(
++      builder: (context, box) {
++        final w = math.max(box.maxWidth, kWbMinWidth);
++        final h = math.max(box.maxHeight, kWbMinHeight);
++        if (w == box.maxWidth && h == box.maxHeight) return _buildBody(context);
++        // Window smaller than the minimum: scroll instead of overflowing.
++        return SingleChildScrollView(
++          scrollDirection: Axis.horizontal,
++          child: SingleChildScrollView(
++            child: SizedBox(width: w, height: h, child: _buildBody(context)),
++          ),
++        );
++      },
++    );
++  }
++
++  Widget _buildBody(BuildContext context) {
+     final layout = WorkbenchLayout.instance;
+     return ColoredBox(
+       color: kWbBg,
+@@ -372,12 +453,23 @@ class Workbench extends StatelessWidget {
+               ),
+               const Divider(height: 1, thickness: 1, color: kWbBorder),
+               Expanded(
+-                child: Row(
++                child: LayoutBuilder(
++                  builder: (context, box) {
++                    final codeShown = codeView != null && layout.codeOpen;
++                    final fit = _fitPanels(
++                      box.maxWidth,
++                      layout,
++                      codeShown: codeShown,
++                    );
++                    final showSide = layout.sidebarOpen && fit.sidebar > 0;
++                    final showCode = codeShown && fit.code > 0;
++                    final showChat = layout.chatOpen && fit.chat > 0;
++                    return Row(
+                   children: [
+                     _ActivityBar(layout: layout, hasCode: codeView != null),
+-                    if (layout.sidebarOpen) ...[
++                    if (showSide) ...[
+                       SizedBox(
+-                        width: layout.sidebarWidth,
++                        width: fit.sidebar,
+                         child: _SideBar(
+                           layout: layout,
+                           partsView: partsView,
+@@ -389,7 +481,7 @@ class Workbench extends StatelessWidget {
+                       _Splitter(
+                         axis: Axis.horizontal,
+                         onDrag: (d) =>
+-                            layout.setSidebarWidth(layout.sidebarWidth + d),
++                            layout.setSidebarWidth(fit.sidebar + d),
+                       ),
+                     ] else
+                       const VerticalDivider(
+@@ -398,30 +490,28 @@ class Workbench extends StatelessWidget {
+                         color: kWbBorder,
+                       ),
+                     Expanded(child: _EditorColumn(wb: this, layout: layout)),
+-                    if (codeView != null && layout.codeOpen) ...[
++                    if (showCode) ...[
+                       _Splitter(
+                         axis: Axis.horizontal,
+-                        onDrag: (d) =>
+-                            layout.setCodeWidth(layout.codeWidth - d),
++                        onDrag: (d) => layout.setCodeWidth(fit.code - d),
+                       ),
+                       SizedBox(
+-                        width: layout.codeWidth,
++                        width: fit.code,
+                         child: ClipRect(child: codeView!),
+                       ),
+                     ],
+-                    if (layout.chatOpen) ...[
++                    if (showChat) ...[
+                       _Splitter(
+                         axis: Axis.horizontal,
+-                        onDrag: (d) =>
+-                            layout.setChatWidth(layout.chatWidth - d),
++                        onDrag: (d) => layout.setChatWidth(fit.chat - d),
+                       ),
+                     ],
+                     if (layout.chatEverOpened)
+                       Offstage(
+                         key: const ValueKey('wb-chat'),
+-                        offstage: !layout.chatOpen,
++                        offstage: !showChat,
+                         child: SizedBox(
+-                          width: layout.chatWidth,
++                          width: showChat ? fit.chat : layout.chatWidth,
+                           child: Material(
+                             color: kWbPanel,
+                             child: chatBuilder(),
+@@ -429,6 +519,8 @@ class Workbench extends StatelessWidget {
+                         ),
+                       ),
+                   ],
++                    );
++                  },
+                 ),
+               ),
+               _StatusBar(
+@@ -1069,7 +1161,7 @@ class _Toolbar extends StatelessWidget {
+             children: [
+               _btn(
+                 running ? Icons.pause_rounded : Icons.play_arrow_rounded,
+-                running ? 'Pause (F5)' : 'Run (F5)',
++                wbKeys(running ? 'Pause (Ctrl+Enter)' : 'Run (Ctrl+Enter)'),
+                 wb.onRun,
+                 color: running ? kWbGreen : kWbText,
+               ),
+@@ -1293,6 +1385,10 @@ class _StatusBar extends StatelessWidget {
+ 
+   @override
+   Widget build(BuildContext context) {
++    return LayoutBuilder(builder: (context, box) {
++    // Below this width the right-hand readouts are dropped so the row can
++    // never overflow (they are also shown elsewhere / on hover).
++    final narrow = box.maxWidth < 900;
+     return Container(
+       height: 24,
+       color: kWbStatus,
+@@ -1313,13 +1409,15 @@ class _StatusBar extends StatelessWidget {
+             onTap: onSwitch,
+             tip: merged ? null : 'Switch simulator',
+           ),
+-          ListenableBuilder(
++          Flexible(
++            child: ListenableBuilder(
+             listenable: sim,
+             builder: (context, _) {
+               final problems =
+                   sim.errors.length + (sim.engineError == null ? 0 : 1);
+               final t = sim.snapshot?.simTime ?? 0.0;
+               return Row(
++                mainAxisSize: MainAxisSize.min,
+                 children: [
+                   _item(
+                     Row(
+@@ -1359,21 +1457,32 @@ class _StatusBar extends StatelessWidget {
+                     tip: 'Show problems',
+                   ),
+                   if (sim.statusLine.isNotEmpty)
+-                    _item(Text(sim.statusLine, style: _style)),
++                    Flexible(
++                      child: _item(
++                        Text(
++                          sim.statusLine,
++                          style: _style,
++                          maxLines: 1,
++                          overflow: TextOverflow.ellipsis,
++                        ),
++                      ),
++                    ),
+                 ],
+               );
+             },
+           ),
++          ),
+           const Spacer(),
+           ListenableBuilder(
+             listenable: info,
+             builder: (context, _) {
+               final h = info.hover;
+               return Row(
++                mainAxisSize: MainAxisSize.min,
+                 children: [
+                   if (info.selection > 0)
+                     _item(Text('${info.selection} selected', style: _style)),
+-                  if (h != null)
++                  if (h != null && !narrow)
+                     _item(
+                       Text(
+                         'x ${h.dx.floor()}, y ${h.dy.floor()}',
+@@ -1384,7 +1493,7 @@ class _StatusBar extends StatelessWidget {
+                     Text('${(info.zoom * 100).round()}%', style: _style),
+                     tip: 'Zoom',
+                   ),
+-                  _item(const Text('Grid: snap', style: _style)),
++                  if (!narrow) _item(const Text('Grid: snap', style: _style)),
+                 ],
+               );
+             },
+@@ -1392,6 +1501,7 @@ class _StatusBar extends StatelessWidget {
+         ],
+       ),
+     );
++    });
+   }
+ }
+ 
+diff --git a/packages/voltsim/lib/voltSim/voltSim_Engine/scope_trace.dart b/packages/voltsim/lib/voltSim/voltSim_Engine/scope_trace.dart
+index 3cb37ee..1b0a9f9 100644
+--- a/packages/voltsim/lib/voltSim/voltSim_Engine/scope_trace.dart
++++ b/packages/voltsim/lib/voltSim/voltSim_Engine/scope_trace.dart
+@@ -10,79 +10,184 @@
+ // Keeping this free of Flutter imports lets it be unit-tested directly.
+ 
+ import 'dart:math' as math;
++import 'dart:typed_data';
+ 
+ /// Maximum number of simultaneously displayed scope channels.
+ const int kMaxScopeTraces = 5;
+ 
++/// Default point budget of one scope channel (raw + summarised points).
++const int kScopeTraceCapacity = 120000;
++
+ /// Bounded history of (time, value) samples for a single channel.
+ ///
+-/// Times must be added in non-decreasing order. When the buffer is full the
+-/// OLDEST half is thinned (keeping each block's minimum and maximum, so
+-/// peaks survive) instead of being discarded. The recorded timeline
+-/// therefore never gets a hole at the left edge of the scope: older data just
+-/// becomes coarser.
++/// Times must be added in non-decreasing order. The newest samples are kept
++/// exactly as recorded. When the buffer is full, the oldest half of the raw
++/// samples is converted into a *summary*: fixed-width time buckets, each kept
++/// as its minimum and maximum (in time order). A bucket's min/max never
++/// disappear, so peaks and the envelope of a decaying wave stay correct at any
++/// age. Only the time resolution of old data gets coarser.
++///
++/// Why not repeated 4-to-2 thinning (the previous scheme)? Thinning the same
++/// oldest region again and again compounds: after a few passes neighbouring
++/// kept points were several oscillation periods apart and the scope joined
++/// them with straight lines, so the oldest (largest) part of a damped wave
++/// turned into nonsense. Here the summary has one *known* bucket width that
++/// only ever doubles (so older buckets nest exactly into newer, wider ones)
++/// and the summary is kept below 3/8 of the capacity, so the age of the data
++/// no longer decides how badly it is degraded.
+ class TraceBuffer {
+-  TraceBuffer({this.capacity = 24000}) : assert(capacity > 3);
++  TraceBuffer({this.capacity = kScopeTraceCapacity}) : assert(capacity >= 32);
+ 
+   final int capacity;
+-  final List<double> _t = <double>[];
+-  final List<double> _v = <double>[];
+ 
+-  int get length => _t.length;
+-  bool get isEmpty => _t.isEmpty;
++  Float64List _t = Float64List(256);
++  Float64List _v = Float64List(256);
++  int _len = 0;
++
++  /// Points [0, _summaryEnd) are min/max summary points; the rest is raw.
++  int _summaryEnd = 0;
++
++  /// Time of the first sample: anchor of the bucket grid.
++  double _origin = 0.0;
++
++  /// Width in seconds of one summary bucket (0 until the first summary).
++  double _bucket = 0.0;
++
++  int get length => _len;
++  bool get isEmpty => _len == 0;
++
++  /// Width of one summary bucket in seconds, or 0 when nothing has been
++  /// summarised yet (every stored sample is raw).
++  double get summaryBucketWidth => _summaryEnd == 0 ? 0.0 : _bucket;
++
++  /// Time before which stored points are summary points (null if none).
++  double? get summaryEndTime => _summaryEnd == 0 ? null : _t[_summaryEnd - 1];
+ 
+   double timeAt(int index) => _t[index];
+   double valueAt(int index) => _v[index];
+ 
+-  double? get lastTime => _t.isEmpty ? null : _t.last;
+-  double? get lastValue => _v.isEmpty ? null : _v.last;
+-  double? get firstTime => _t.isEmpty ? null : _t.first;
++  double? get lastTime => _len == 0 ? null : _t[_len - 1];
++  double? get lastValue => _len == 0 ? null : _v[_len - 1];
++  double? get firstTime => _len == 0 ? null : _t[0];
+ 
+   void add(double t, double v) {
+     if (!t.isFinite || !v.isFinite) return;
+-    if (_t.isNotEmpty && t < _t.last) return; // out-of-order: ignore
+-    _t.add(t);
+-    _v.add(v);
+-    if (_t.length > capacity) _thinOldestHalf();
++    if (_len > 0 && t < _t[_len - 1]) return; // out-of-order: ignore
++    if (_len == 0) _origin = t;
++    if (_len == _t.length) _grow();
++    _t[_len] = t;
++    _v[_len] = v;
++    _len++;
++    if (_len > capacity) _summarise();
++  }
++
++  void _grow() {
++    final size = math.min(capacity + 2, _t.length * 2);
++    final nt = Float64List(size)..setRange(0, _len, _t);
++    final nv = Float64List(size)..setRange(0, _len, _v);
++    _t = nt;
++    _v = nv;
++  }
++
++  /// Converts the oldest half of the raw samples into summary buckets.
++  void _summarise() {
++    final maxBuckets = math.max(4, (capacity * 3) ~/ 16);
++    final rawCount = _len - _summaryEnd;
++    final cut = rawCount >= 8 ? _summaryEnd + (rawCount >> 1) : _summaryEnd;
++
++    var widened = false;
++    if (cut > _summaryEnd) {
++      final span = _t[cut - 1] - _origin;
++      if (_bucket <= 0.0) _bucket = span > 0 ? span / maxBuckets : 1.0;
++      // Widen by powers of two so existing buckets nest into the new ones.
++      while (span / _bucket > maxBuckets) {
++        _bucket *= 2.0;
++        widened = true;
++      }
++    } else {
++      // Almost no raw data left: coarsen the existing summary instead.
++      _bucket = _bucket <= 0.0 ? 1.0 : _bucket * 2.0;
++      widened = true;
++    }
++
++    final end = _rebucket(widened ? 0 : _summaryEnd, cut);
++
++    // Close the gap between the summary and the untouched raw tail.
++    final tail = _len - cut;
++    if (end != cut && tail > 0) {
++      _t.setRange(end, end + tail, _t, cut);
++      _v.setRange(end, end + tail, _v, cut);
++    }
++    _len = end + tail;
++    _summaryEnd = end;
++
++    // Safety net (should be unreachable): never exceed the capacity.
++    if (_len > capacity) _dropOldest(_len - (capacity * 3) ~/ 4);
+   }
+ 
+-  /// Replaces the oldest half of the samples by a min/max summary with half
+-  /// as many points (each block of four samples becomes its min and max, in
+-  /// time order). Newer samples are untouched.
+-  void _thinOldestHalf() {
+-    final oldCount = (_t.length ~/ 2) & ~3; // whole blocks of four
+-    if (oldCount < 4) return;
+-    var write = 0;
+-    for (var i = 0; i < oldCount; i += 4) {
+-      var lo = i, hi = i;
+-      for (var k = i + 1; k < i + 4; k++) {
+-        if (_v[k] < _v[lo]) lo = k;
+-        if (_v[k] > _v[hi]) hi = k;
++  /// Re-summarises points [from, to) into per-bucket min/max pairs, in place,
++  /// and returns the end index of what was written. Writing never overtakes
++  /// reading: a bucket of n points yields at most n points (the very first
++  /// sample is always kept, so the timeline never loses its left edge).
++  int _rebucket(int from, int to) {
++    final w = _bucket;
++    var write = from;
++    var i = from;
++    while (i < to) {
++      final id = ((_t[i] - _origin) / w).floor();
++      var lo = i;
++      var hi = i;
++      var j = i + 1;
++      while (j < to && ((_t[j] - _origin) / w).floor() == id) {
++        if (_v[j] < _v[lo]) lo = j;
++        if (_v[j] > _v[hi]) hi = j;
++        j++;
++      }
++      final keepFirst = i == 0 && lo != 0 && hi != 0;
++      final a = lo < hi ? lo : hi;
++      final b = lo < hi ? hi : lo;
++      // Read everything first: the writes below may overwrite these slots.
++      final t0 = _t[0], v0 = _v[0];
++      final ta = _t[a], va = _v[a];
++      final tb = _t[b], vb = _v[b];
++      if (keepFirst) {
++        _t[write] = t0;
++        _v[write] = v0;
++        write++;
+       }
+-      final first = lo < hi ? lo : hi;
+-      final second = lo < hi ? hi : lo;
+-      _t[write] = _t[first];
+-      _v[write] = _v[first];
++      _t[write] = ta;
++      _v[write] = va;
+       write++;
+-      if (second != first) {
+-        _t[write] = _t[second];
+-        _v[write] = _v[second];
++      if (b != a) {
++        _t[write] = tb;
++        _v[write] = vb;
+         write++;
+       }
++      i = j;
+     }
+-    _t.removeRange(write, oldCount);
+-    _v.removeRange(write, oldCount);
++    return write;
++  }
++
++  void _dropOldest(int n) {
++    if (n <= 0 || n >= _len) return;
++    _t.setRange(0, _len - n, _t, n);
++    _v.setRange(0, _len - n, _v, n);
++    _len -= n;
++    _summaryEnd = math.max(0, _summaryEnd - n);
++    _origin = _t[0];
+   }
+ 
+   void clear() {
+-    _t.clear();
+-    _v.clear();
++    _len = 0;
++    _summaryEnd = 0;
++    _origin = 0.0;
++    _bucket = 0.0;
+   }
+ 
+   /// First index whose time is >= [t] (== length when none).
+   int lowerBound(double t) {
+     var lo = 0;
+-    var hi = _t.length;
++    var hi = _len;
+     while (lo < hi) {
+       final mid = (lo + hi) >> 1;
+       if (_t[mid] < t) {
+@@ -97,9 +202,9 @@ class TraceBuffer {
+   /// Linearly interpolated value at time [t], or null when [t] lies outside
+   /// the recorded span.
+   double? valueAtTime(double t) {
+-    if (_t.isEmpty || t < _t.first || t > _t.last) return null;
++    if (_len == 0 || t < _t[0] || t > _t[_len - 1]) return null;
+     final i = lowerBound(t);
+-    if (i >= _t.length) return _v.last;
++    if (i >= _len) return _v[_len - 1];
+     if (i == 0 || _t[i] == t) return _v[i];
+     final t0 = _t[i - 1];
+     final t1 = _t[i];
+@@ -188,7 +293,7 @@ class ScopeTrace {
+     required this.isWire,
+     required this.quantity,
+     required this.colorSlot,
+-    int capacity = 24000,
++    int capacity = kScopeTraceCapacity,
+   }) : buffer = TraceBuffer(capacity: capacity);
+ 
+   final int id;
+diff --git a/packages/voltsim/lib/voltSim/voltsim_screen.dart b/packages/voltsim/lib/voltSim/voltsim_screen.dart
+index fa599a4..40abb5d 100644
+--- a/packages/voltsim/lib/voltSim/voltsim_screen.dart
++++ b/packages/voltsim/lib/voltSim/voltsim_screen.dart
+@@ -289,6 +289,15 @@ class _VoltSimScreenState extends State<VoltSimScreen>
+     WorkbenchLayout.instance.openCode();
+   }
+ 
++  /// Ctrl+Enter (anywhere in the workbench, including the code editor).
++  void _toggleRun() {
++    if (sim.running) {
++      sim.stop();
++    } else {
++      _run();
++    }
++  }
++
+   /// Ctrl+U in the code editor: put the edited code on the MCUs and run.
+   void _uploadCode() {
+     final bad = _codeSession.mcus
+@@ -807,7 +816,7 @@ class _VoltSimScreenState extends State<VoltSimScreen>
+   void _showShortcuts() {
+     final mod = defaultTargetPlatform == TargetPlatform.macOS ? 'Cmd' : 'Ctrl';
+     final rows = <(String, String)>[
+-      ('Run / pause', 'F5'),
++      ('Run / pause', '$mod+Enter'),
+       ('Undo / redo', '$mod+Z, $mod+Shift+Z'),
+       ('Select all', '$mod+A'),
+       ('Copy / cut / paste', '$mod+C, $mod+X, $mod+V'),
+@@ -977,7 +986,7 @@ class _VoltSimScreenState extends State<VoltSimScreen>
+       WbMenu('Simulate', [
+         WbMenuItem(
+           sim.running ? 'Pause' : 'Run',
+-          shortcut: 'F5',
++          shortcut: '${mod}Enter',
+           onTap: sim.running ? sim.stop : _run,
+         ),
+         WbMenuItem('Reset', onTap: () => sim.reset(board)),
+@@ -1108,6 +1117,7 @@ class _VoltSimScreenState extends State<VoltSimScreen>
+                 session: _codeSession,
+                 sim: s,
+                 onUpload: _uploadCode,
++                onToggleRun: _toggleRun,
+                 onClose: WorkbenchLayout.instance.toggleCode,
+               )
+             : null,
+@@ -1205,6 +1215,7 @@ class _VoltSimScreenState extends State<VoltSimScreen>
+   }
+ 
+   /// Desktop keys. Ctrl on Windows/Linux, Cmd on macOS.
++  ///   Ctrl+Enter                      run / pause
+   ///   Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y  undo, redo
+   ///   Ctrl+A / C / X / V / D          select all, copy, cut, paste, duplicate
+   ///   Delete / Backspace              delete selection
+@@ -1248,8 +1259,11 @@ class _VoltSimScreenState extends State<VoltSimScreen>
+         layout.toggleCode();
+         return KeyEventResult.handled;
+       }
+-      if (!ctrl && k == LogicalKeyboardKey.f5) {
+-        sim.running ? sim.stop() : _run();
++      if (ctrl &&
++          (k == LogicalKeyboardKey.enter ||
++              k == LogicalKeyboardKey.numpadEnter)) {
++        // Hold-to-repeat must not flip run/pause back and forth.
++        if (e is KeyDownEvent) _toggleRun();
+         return KeyEventResult.handled;
+       }
+     }
+diff --git a/packages/voltsim/test/scope_trace_test.dart b/packages/voltsim/test/scope_trace_test.dart
+index 1aa1bae..230e71b 100644
+--- a/packages/voltsim/test/scope_trace_test.dart
++++ b/packages/voltsim/test/scope_trace_test.dart
+@@ -1,3 +1,5 @@
++import 'dart:math' as math;
++
+ import 'package:flutter_test/flutter_test.dart';
+ 
+ import 'package:voltsim/voltSim/voltSim_Engine/scope_trace.dart';
+@@ -53,6 +55,63 @@ void main() {
+       expect(peak, 50.0);
+     });
+ 
++    test('a damped LC wave keeps its envelope at every age', () {
++      // Regression: the old 4-to-2 thinning was applied again and again to
++      // the oldest samples, so the largest (oldest) part of a decaying wave
++      // ended up as far-apart points joined by straight lines.
++      const f = 1.0; // Hz, so one cycle is one second
++      const tau = 800.0; // decay time constant, seconds
++      const perCycle = 16;
++      const cycles = 3000;
++      final buffer = TraceBuffer(capacity: 2000);
++      for (var n = 0; n < cycles * perCycle; n++) {
++        final t = n / (f * perCycle);
++        buffer.add(t, 5 * math.exp(-t / tau) * math.cos(2 * math.pi * f * t));
++      }
++      expect(buffer.length, lessThanOrEqualTo(2000));
++      expect(buffer.firstTime, 0.0);
++      expect(buffer.summaryBucketWidth, greaterThan(0.0));
++
++      for (final t0 in <double>[0, 60, 300, 900, 1800, 2700]) {
++        final t1 = t0 + 100; // wider than a summary bucket
++        var hi = -double.infinity;
++        var lo = double.infinity;
++        for (var i = buffer.lowerBound(t0); i < buffer.length; i++) {
++          if (buffer.timeAt(i) >= t1) break;
++          hi = math.max(hi, buffer.valueAt(i));
++          lo = math.min(lo, buffer.valueAt(i));
++        }
++        final envStart = 5 * math.exp(-t0 / tau);
++        final envEnd = 5 * math.exp(-t1 / tau);
++        expect(hi, greaterThan(0.95 * envEnd), reason: 'max near t=$t0');
++        expect(hi, lessThanOrEqualTo(envStart * 1.001), reason: 'max near t=$t0');
++        expect(lo, lessThan(-0.95 * envEnd), reason: 'min near t=$t0');
++      }
++
++      // No hole bigger than a couple of summary buckets in the old region.
++      final end = buffer.summaryEndTime!;
++      final limit = 4 * buffer.summaryBucketWidth;
++      for (var i = 1; i < buffer.length; i++) {
++        if (buffer.timeAt(i) > end) break;
++        expect(buffer.timeAt(i) - buffer.timeAt(i - 1), lessThanOrEqualTo(limit));
++      }
++    });
++
++    test('clear() resets the summary state', () {
++      final buffer = TraceBuffer(capacity: 64);
++      for (var i = 0; i < 1000; i++) {
++        buffer.add(i.toDouble(), (i % 7).toDouble());
++      }
++      expect(buffer.summaryBucketWidth, greaterThan(0.0));
++      buffer.clear();
++      expect(buffer.isEmpty, isTrue);
++      expect(buffer.summaryBucketWidth, 0.0);
++      buffer.add(5.0, 1.0);
++      buffer.add(6.0, 2.0);
++      expect(buffer.length, 2);
++      expect(buffer.firstTime, 5.0);
++    });
++
+     test('ignores non-finite and out-of-order samples', () {
+       final buffer = TraceBuffer();
+       buffer.add(1.0, 1.0);

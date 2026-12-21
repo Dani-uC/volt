@@ -11,6 +11,8 @@ import 'dart:io' show File;
 import 'desktop/workbench.dart';
 import 'desktop/workspace.dart';
 import '../mcu/mcu_code_panel.dart';
+import '../ic/custom_ic.dart';
+import 'desktop/ic_files.dart';
 import '../mcu/mcu_edit_request.dart';
 import '../mcu/mcu_lang.dart' show compileSketch;
 import 'desktop/side_panels.dart';
@@ -168,7 +170,7 @@ class _VoltSimScreenState extends State<VoltSimScreen>
 
   late final SimView sim = _mode == SimulatorMode.digital
       ? DigitalSimController()
-      : SimController();
+      : (SimController()..mixed = _mode == SimulatorMode.circuit);
   final board = CircuitBoard();
   late final McuCodeSession _codeSession = McuCodeSession(board);
 
@@ -226,7 +228,15 @@ class _VoltSimScreenState extends State<VoltSimScreen>
 
   /// Parts the drawer adds below the analog categories (merged tab only).
   List<MapEntry<String, List<ComponentDef>>> get _extraCategories =>
-      _merged ? kLogicCategoriesForMixed : const [];
+      _merged
+      ? [
+          MapEntry('Mixed: Custom ICs', [
+            kIcPortDef,
+            for (final ic in CustomIcLibrary.instance.all) ic.def,
+          ]),
+          ...kLogicCategoriesForMixed,
+        ]
+      : const [];
 
   /// The logic analyzer's data source: the digital simulator itself, or the
   /// analog engine's logic parts in the merged tab.
@@ -409,6 +419,7 @@ class _VoltSimScreenState extends State<VoltSimScreen>
     board.addListener(_onBoardEdited);
     _codeSession.onPendingChanged = _onBoardEdited;
     kMcuEditRequests.addListener(_onEditRequest);
+    CustomIcLibrary.instance.addListener(_onIcLibrary);
     _path = widget.initialPath;
     _loadInitialCircuit();
     // The circuit as it was opened counts as saved.
@@ -617,6 +628,7 @@ class _VoltSimScreenState extends State<VoltSimScreen>
     board.removeListener(_soundOnBoardChange);
     board.removeListener(_onBoardEdited);
     kMcuEditRequests.removeListener(_onEditRequest);
+    CustomIcLibrary.instance.removeListener(_onIcLibrary);
     _codeSession.dispose();
     _dirtyTimer?.cancel();
     sim.dispose(); // kills the isolate
@@ -777,6 +789,154 @@ class _VoltSimScreenState extends State<VoltSimScreen>
     sim.start();
   }
 
+  void _onIcLibrary() {
+    if (mounted) setState(() {});
+  }
+
+  Future<CustomIc?> _pickIc(String title) async {
+    final list = CustomIcLibrary.instance.all;
+    if (list.isEmpty) {
+      _toast('You have no custom ICs yet. Use File > Save as IC.');
+      return null;
+    }
+    return showDialog<CustomIc>(
+      context: context,
+      builder: (d) => SimpleDialog(
+        title: Text(title),
+        children: [
+          for (final ic in list)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(d, ic),
+              child: Text(
+                '${ic.name}  (${ic.pinNames.length} pins)',
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// File > Save as IC: turns this circuit into one reusable part.
+  Future<void> _saveAsIc() async {
+    final name = TextEditingController(text: _name);
+    final desc = TextEditingController();
+    String? error;
+    final ic = await showDialog<CustomIc>(
+      context: context,
+      builder: (d) => StatefulBuilder(
+        builder: (d, setLocal) => AlertDialog(
+          title: const Text('Save circuit as an IC'),
+          content: SizedBox(
+            width: 380,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Place "IC pin" parts where the IC should connect to the '
+                  'outside and name each one (its label). They become the '
+                  "IC's pins.",
+                  style: TextStyle(fontSize: 12),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: name,
+                  decoration: const InputDecoration(labelText: 'IC name'),
+                ),
+                TextField(
+                  controller: desc,
+                  decoration: const InputDecoration(
+                    labelText: 'Description (optional)',
+                  ),
+                ),
+                if (error != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text(
+                      error!,
+                      style: const TextStyle(color: Color(0xFFFF6B6B)),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(d),
+              child: const Text('Cancel'),
+            ),
+            TextButton(
+              onPressed: () {
+                try {
+                  _codeSession.commit();
+                  Navigator.pop(
+                    d,
+                    CustomIc.fromBoard(name.text, desc.text, board),
+                  );
+                } on CustomIcException catch (e) {
+                  setLocal(() => error = e.message);
+                }
+              },
+              child: const Text('Save IC'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (ic == null || !mounted) return;
+    try {
+      await IcStore.save(ic);
+      _toast('IC "${ic.name}" saved. Find it under Custom ICs in the parts.');
+    } catch (e) {
+      _toast('Could not save the IC: $e');
+    }
+  }
+
+  Future<void> _importIc() async {
+    try {
+      final ic = await IcStore.importFile();
+      if (ic != null) _toast('IC "${ic.name}" added.');
+    } on CustomIcException catch (e) {
+      _toast(e.message);
+    } catch (e) {
+      _toast('Could not import the IC: $e');
+    }
+  }
+
+  Future<void> _exportIc() async {
+    final ic = await _pickIc('Export which IC?');
+    if (ic == null) return;
+    try {
+      final path = await IcStore.export(ic);
+      if (path != null) _toast('Exported to $path');
+    } catch (e) {
+      _toast('Could not export the IC: $e');
+    }
+  }
+
+  Future<void> _editIc() async {
+    final ic = await _pickIc('Edit which IC?');
+    if (ic == null) return;
+    try {
+      final path = await IcStore.writeSource(ic);
+      widget.docs?.onOpenPath?.call(path);
+      _toast('Edit it, then File > Save as IC with the same name.');
+    } catch (e) {
+      _toast('Could not open the IC: $e');
+    }
+  }
+
+  Future<void> _deleteIc() async {
+    final ic = await _pickIc('Delete which IC?');
+    if (ic == null) return;
+    try {
+      await IcStore.delete(ic);
+      _toast('IC "${ic.name}" deleted.');
+    } catch (e) {
+      _toast('Could not delete the IC: $e');
+    }
+  }
+
   Future<void> _confirmClear() async {
     if (board.components.isEmpty && board.wires.isEmpty) return;
     final ok = await showDialog<bool>(
@@ -807,7 +967,7 @@ class _VoltSimScreenState extends State<VoltSimScreen>
   void _showShortcuts() {
     final mod = defaultTargetPlatform == TargetPlatform.macOS ? 'Cmd' : 'Ctrl';
     final rows = <(String, String)>[
-      ('Run / pause', 'F5'),
+      ('Run / pause', '$mod+Enter'),
       ('Undo / redo', '$mod+Z, $mod+Shift+Z'),
       ('Select all', '$mod+A'),
       ('Copy / cut / paste', '$mod+C, $mod+X, $mod+V'),
@@ -889,6 +1049,14 @@ class _VoltSimScreenState extends State<VoltSimScreen>
         const WbMenuItem.divider(),
         WbMenuItem('Save', shortcut: '${mod}S', onTap: _save),
         WbMenuItem('Save as...', shortcut: '${mod}Shift+S', onTap: _saveAs),
+        if (_merged) ...[
+          const WbMenuItem.divider(),
+          WbMenuItem('Save as IC...', onTap: _saveAsIc),
+          WbMenuItem('Edit IC...', onTap: _editIc),
+          WbMenuItem('Import IC...', onTap: _importIc),
+          WbMenuItem('Export IC...', onTap: _exportIc),
+          WbMenuItem('Delete IC...', onTap: _deleteIc),
+        ],
         const WbMenuItem.divider(),
         WbMenuItem(
           'Close circuit',
@@ -977,7 +1145,7 @@ class _VoltSimScreenState extends State<VoltSimScreen>
       WbMenu('Simulate', [
         WbMenuItem(
           sim.running ? 'Pause' : 'Run',
-          shortcut: 'F5',
+          shortcut: '${mod}Enter',
           onTap: sim.running ? sim.stop : _run,
         ),
         WbMenuItem('Reset', onTap: () => sim.reset(board)),
@@ -1108,6 +1276,7 @@ class _VoltSimScreenState extends State<VoltSimScreen>
                 session: _codeSession,
                 sim: s,
                 onUpload: _uploadCode,
+                onToggleRun: () => sim.running ? sim.stop() : _run(),
                 onClose: WorkbenchLayout.instance.toggleCode,
               )
             : null,
@@ -1248,7 +1417,11 @@ class _VoltSimScreenState extends State<VoltSimScreen>
         layout.toggleCode();
         return KeyEventResult.handled;
       }
-      if (!ctrl && k == LogicalKeyboardKey.f5) {
+      if (e is KeyDownEvent &&
+          ctrl &&
+          !shift &&
+          (k == LogicalKeyboardKey.enter ||
+              k == LogicalKeyboardKey.numpadEnter)) {
         sim.running ? sim.stop() : _run();
         return KeyEventResult.handled;
       }

@@ -133,7 +133,11 @@ async function handle(req: Request, emit?: Emit): Promise<Response> {
     return errorJson(400, "bad_request", "Invalid JSON body.");
   }
 
-  const simulator = body?.simulator === "digital" ? "digital" : "analog";
+  const simulator: "analog" | "digital" | "mixed" = body?.simulator === "digital"
+    ? "digital"
+    : body?.simulator === "mixed"
+    ? "mixed"
+    : "analog";
   const intent = body?.intent === "image_to_circuit" || body?.intent === "sim_repair"
     ? body.intent as string
     : "auto";
@@ -434,7 +438,7 @@ async function handle(req: Request, emit?: Emit): Promise<Response> {
           try {
             const circuit = JSON.parse(circuitJson);
             const v = validateCircuit(circuit, catalogue, simulator);
-            const designProblems = v.errors.length === 0 && simulator === "analog"
+            const designProblems = v.errors.length === 0 && (simulator === "analog" || simulator === "mixed")
               ? checkElectrical(circuit, catalogue)
               : [];
             const problems = [...v.errors, ...designProblems];

@@ -426,6 +426,12 @@ class _DisplayOptionSwitches extends StatelessWidget {
             o.floatingSpeed,
             o.setFloatingSpeed,
           ),
+          _row(
+            'Component limits',
+            'Parts burn out when over their ratings. Turn off to never destroy parts',
+            o.partLimits,
+            o.setPartLimits,
+          ),
         ],
       ),
     );

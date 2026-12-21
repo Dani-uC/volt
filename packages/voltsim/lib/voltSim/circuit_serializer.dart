@@ -5,6 +5,8 @@ import 'package:material_ui/material_ui.dart';
 import 'circuit_model.dart';
 import '../digitalSim/digital_palette.dart' show isDigitalDef, kDigitalPalette;
 import 'component_palette.dart';
+import '../ic/custom_ic.dart'
+    show CustomIcLibrary, kIcPortDef, kIcPortType;
 
 /// Marker and version written into every saved circuit.
 const String kCircuitFormat = 'voltsim-circuit';
@@ -235,6 +237,12 @@ CircuitDocument decodeCircuit(
     }
   }
   defs[kJunctionComponent.type] = kJunctionComponent;
+  if (simulator == kSimulatorMixed) {
+    defs[kIcPortType] = kIcPortDef;
+    for (final ic in CustomIcLibrary.instance.all) {
+      defs[ic.type] = ic.def;
+    }
+  }
 
   final rawComponents = root['components'];
   final rawWires = root['wires'] ?? const [];

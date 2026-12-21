@@ -616,6 +616,51 @@ class WirePainter extends CustomPainter {
       if (a != b) parent[a] = b;
     }
 
+    // Areas a voltage tag must keep clear of: every part's body and the
+    // name/value text that hangs below it, plus tags already placed.
+    final blocked = <Rect>[];
+    for (final c in board.components.values) {
+      if (c.def.isJunction) continue;
+      final w = c.def.size.width * cellSize;
+      final h = c.def.size.height * cellSize;
+      final turns = ((c.rotationQuarterTurns % 4) + 4) % 4;
+      final cx = (c.gridPosition.dx + c.def.size.width / 2) * cellSize;
+      final cy = (c.gridPosition.dy + c.def.size.height / 2) * cellSize;
+      final ex = turns.isOdd ? h : w;
+      final ey = turns.isOdd ? w : h;
+      blocked.add(Rect.fromCenter(center: Offset(cx, cy), width: ex, height: ey));
+      // Name and value hang below the symbol in the part's own frame.
+      final local = Offset(0, h / 2 + 15);
+      final off = switch (turns) {
+        1 => Offset(-local.dy, local.dx),
+        2 => Offset(-local.dx, -local.dy),
+        3 => Offset(local.dy, -local.dx),
+        _ => local,
+      };
+      final textW = math.max(c.label.length * 5.8 + 14, 44.0);
+      blocked.add(
+        Rect.fromCenter(
+          center: Offset(cx, cy) + off,
+          width: textW,
+          height: 34,
+        ),
+      );
+    }
+
+    for (final n in board.notes.values) {
+      final fs = CircuitNote.fontFor(n.size);
+      final lines = n.text.isEmpty ? const ['Tap to edit'] : n.text.split('\n');
+      final longest = lines.fold<int>(0, (m, l) => math.max(m, l.length));
+      blocked.add(
+        Rect.fromLTWH(
+          n.position.dx * cellSize,
+          n.position.dy * cellSize,
+          math.min(longest * fs * 0.58 + 16, 420),
+          lines.length * fs * 1.25 + 8,
+        ),
+      );
+    }
+
     final done = <PinRef>{};
     for (final pin in parent.keys.toList()) {
       final root = find(pin);
@@ -634,15 +679,32 @@ class WirePainter extends CustomPainter {
         ),
         textDirection: TextDirection.ltr,
       )..layout();
-      final rect = RRect.fromRectAndRadius(
-        Rect.fromLTWH(
-          pos.dx - tp.width / 2 - 4,
-          pos.dy - tp.height - 12,
-          tp.width + 8,
-          tp.height + 4,
-        ),
-        const Radius.circular(4),
-      );
+      final bw = tp.width + 8;
+      final bh = tp.height + 4;
+      final candidates = <Rect>[
+        for (final d in const [12.0, 22.0, 34.0]) ...[
+          Rect.fromLTWH(pos.dx - bw / 2, pos.dy - bh - d, bw, bh), // above
+          Rect.fromLTWH(pos.dx - bw / 2, pos.dy + d, bw, bh), // below
+          Rect.fromLTWH(pos.dx + d, pos.dy - bh / 2, bw, bh), // right
+          Rect.fromLTWH(pos.dx - bw - d, pos.dy - bh / 2, bw, bh), // left
+        ],
+      ];
+      var chosen = candidates.first;
+      var bestHits = 1 << 30;
+      for (final cand in candidates) {
+        final hits = blocked.where((r) => r.overlaps(cand.inflate(1))).length;
+        if (hits == 0) {
+          chosen = cand;
+          bestHits = 0;
+          break;
+        }
+        if (hits < bestHits) {
+          bestHits = hits;
+          chosen = cand;
+        }
+      }
+      blocked.add(chosen);
+      final rect = RRect.fromRectAndRadius(chosen, const Radius.circular(4));
       canvas.drawRRect(rect, Paint()..color = const Color(0xFFFFD84D));
       tp.paint(canvas, Offset(rect.left + 4, rect.top + 2));
     }

@@ -240,6 +240,16 @@ class _ComponentPropertiesPanelState extends State<ComponentPropertiesPanel> {
     return '${(value * 1e6).toStringAsFixed(3)} µA';
   }
 
+  String _formatPower(double? value) {
+    if (value == null) return '—';
+    final m = value.abs();
+    if (m < 1e-12) return '0 W';
+    if (m >= 1.0) return '${value.toStringAsFixed(3)} W';
+    if (m >= 1e-3) return '${(value * 1e3).toStringAsFixed(3)} mW';
+    if (m >= 1e-6) return '${(value * 1e6).toStringAsFixed(3)} µW';
+    return '${(value * 1e9).toStringAsFixed(3)} nW';
+  }
+
   String _unitForParameter(String key) {
     switch (key) {
       case 'maxCurrent':
@@ -717,9 +727,16 @@ class _ComponentPropertiesPanelState extends State<ComponentPropertiesPanel> {
                       widget.sim?.currentThroughComponent(component),
                     ),
                   ),
+                  _MeasurementLine(
+                    label: 'Power',
+                    value: _formatPower(
+                      widget.sim?.powerOfComponent(component),
+                    ),
+                  ),
                 ],
 
-                if (component.def.engineType == 'dgMcu') ...[
+                if (component.def.engineType == 'dgMcu' ||
+                    component.def.engineType == 'dgCpu') ...[
                   const SizedBox(height: 10),
                   SizedBox(
                     width: double.infinity,

@@ -17,6 +17,7 @@ class ComponentDef {
     this.defaultRotationQuarterTurns = 2,
     this.isLabel = false,
     this.isJunction = false,
+    this.pinNames = const [],
   }) : assert(
          pins.every(
            (p) => p.dx == p.dx.roundToDouble() && p.dy == p.dy.roundToDouble(),
@@ -79,6 +80,9 @@ class ComponentDef {
   /// middle of another wire. It has no body, takes no room, is never
   /// simulated and is created by the canvas, not placed from the drawer.
   final bool isJunction;
+
+  /// Optional name of each pin (custom ICs show them on the package).
+  final List<String> pinNames;
 }
 
 /// Free text placed on the canvas to describe a circuit. It has no pins, is
@@ -533,8 +537,11 @@ class CircuitBoard extends ChangeNotifier {
     if (engineType != null && engineType.startsWith('dg')) {
       return digitalReferencePrefix(engineType);
     }
+    if (def.type.startsWith('IC: ')) return 'U';
     final type = def.type.trim().toUpperCase().replaceAll(RegExp(r'\s+'), '_');
     switch (type) {
+      case 'IC_PIN':
+        return 'P';
       case 'RESISTOR':
       case 'VARIABLE_RESISTOR_(RHEOSTAT)':
       case 'THERMISTOR_(NTC)':

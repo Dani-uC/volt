@@ -1,3 +1,5 @@
+import '../../mcu/cpu_element.dart' show cpuOutputNames;
+import '../../mcu/cpu_examples.dart' show kCpuHello;
 import '../../mcu/mcu_element.dart' show mcuPinNames;
 import '../../mcu/mcu_examples.dart' show kMcuStarterSketch;
 
@@ -325,12 +327,52 @@ List<DigitalPartInfo> _buildParts() {
 
     // ---- memory ----------------------------------------------------
     DigitalPartInfo(
+      'Octal D latch (74HC573)',
+      'dgLatch8',
+      kCatRegs,
+      [..._bits('D', 8), 'LE', 'OE'],
+      _bits('Q', 8),
+      params: const {'delayNs': 1},
+    ),
+    DigitalPartInfo(
+      'Octal register (74HC574)',
+      'dgRegister8',
+      kCatRegs,
+      [..._bits('D', 8), 'CLK', 'OE'],
+      _bits('Q', 8),
+      params: const {'delayNs': 1},
+    ),
+    DigitalPartInfo(
+      '8-bit shift register (74HC595)',
+      'dgShift595',
+      kCatRegs,
+      const ['SER', 'SRCLK', 'RCLK', 'SRCLR', 'OE'],
+      [..._bits('Q', 8), 'Q7S'],
+      params: const {'delayNs': 1},
+    ),
+    DigitalPartInfo(
+      '8-bit counter',
+      'dgCounter8',
+      kCatRegs,
+      const ['CLK', 'EN', 'CLR'],
+      [..._bits('Q', 8), 'CO'],
+      params: const {'delayNs': 1},
+    ),
+    DigitalPartInfo(
       'ROM 16x4',
       'dgRom16x4',
       kCatMem,
       _bits('A', 4),
       _bits('Y', 4),
       params: {'delayNs': 1, for (var i = 0; i < 16; i++) 'w$i': 0},
+    ),
+    DigitalPartInfo(
+      'RAM 256x8 (bus)',
+      'dgRam256x8',
+      kCatMem,
+      [..._bits('A', 8), 'WE', 'RD'],
+      _bits('D', 8),
+      params: const {},
     ),
     DigitalPartInfo(
       'RAM 16x4',
@@ -349,6 +391,15 @@ List<DigitalPartInfo> _buildParts() {
       const [],
       mcuPinNames(),
       params: {'code': kMcuStarterSketch},
+    ),
+
+    DigitalPartInfo(
+      'VS8 microprocessor',
+      'dgCpu',
+      kCatMcu,
+      const ['RST'],
+      cpuOutputNames(),
+      params: {'code': kCpuHello, 'clockHz': 10000.0},
     ),
 
     // ---- timing & misc ---------------------------------------------
@@ -409,7 +460,12 @@ String digitalReferencePrefix(String engineType) {
       return 'FF';
     case 'dgRegister4':
     case 'dgShift4':
+    case 'dgLatch8':
+    case 'dgRegister8':
+    case 'dgShift595':
       return 'REG';
+    case 'dgCounter8':
+      return 'CNT';
     case 'dgCounter4':
       return 'CNT';
     case 'dgRom16x4':
@@ -417,6 +473,10 @@ String digitalReferencePrefix(String engineType) {
       return 'MEM';
     case 'dgMcu':
       return 'MCU';
+    case 'dgCpu':
+      return 'CPU';
+    case 'dgRam256x8':
+      return 'MEM';
   }
   final info = kDigitalPartByEngineType[engineType];
   if (info != null && info.category == kCatGates) return 'G';

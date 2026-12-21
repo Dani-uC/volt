@@ -1,3 +1,5 @@
+import '../ic/custom_ic.dart' show kIcTypePrefix, kIcPortType;
+import '../ic/ic_symbol.dart';
 import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 import 'circuit_model.dart';
@@ -72,6 +74,28 @@ class CircuitSymbolPainter extends CustomPainter {
         strokeWidth: strokeWidth,
         levels: pinLevels,
         rotationQuarterTurns: rotationQuarterTurns,
+      );
+      return;
+    }
+
+    if (def.type.startsWith(kIcTypePrefix)) {
+      paintIcSymbol(
+        canvas: canvas,
+        size: size,
+        def: def,
+        stroke: strokeColor,
+        strokeWidth: strokeWidth,
+        rotationQuarterTurns: rotationQuarterTurns,
+      );
+      return;
+    }
+    if (def.type == kIcPortType) {
+      paintIcPort(
+        canvas: canvas,
+        size: size,
+        def: def,
+        stroke: strokeColor,
+        strokeWidth: strokeWidth,
       );
       return;
     }

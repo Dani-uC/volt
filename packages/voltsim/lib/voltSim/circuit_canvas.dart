@@ -101,6 +101,29 @@ class CircuitCanvas extends StatefulWidget {
   State<CircuitCanvas> createState() => CircuitCanvasState();
 }
 
+final Map<ComponentDef, double> _pinHitRadiusCache = <ComponentDef, double>{};
+
+/// Radius of a pin's tap area: 16 px (a 32 x 32 target) unless another pin of
+/// the same part is closer than that allows, in which case half the distance
+/// to the nearest pin (never below 8 px).
+double _pinHitRadiusFor(ComponentDef def) {
+  return _pinHitRadiusCache.putIfAbsent(def, () {
+    var nearest = double.infinity;
+    final pins = def.pins;
+    for (var i = 0; i < pins.length; i++) {
+      for (var j = i + 1; j < pins.length; j++) {
+        final d = (pins[i] - pins[j]).distance;
+        if (d > 0 && d < nearest) nearest = d;
+      }
+    }
+    if (!nearest.isFinite) return 16.0;
+    // Big boards (many pins, e.g. the MCU) get a small tap area so a click
+    // near a pin does not start a wire by accident.
+    final cap = pins.length > 10 ? 9.0 : 16.0;
+    return (nearest * CircuitBoard.cellSize / 2).clamp(7.0, cap).toDouble();
+  });
+}
+
 class CircuitCanvasState extends State<CircuitCanvas> {
   // Must match CircuitGrid's gridSize.
   static const double cellSize = CircuitBoard.cellSize;
@@ -268,6 +291,8 @@ class CircuitCanvasState extends State<CircuitCanvas> {
     'resistor': 'ohms',
     'voltageSource': 'volts',
     'currentSource': 'amps',
+    'capacitor': 'farads',
+    'inductor': 'henries',
   };
 
   final Map<String, Map<String, Object?>> _lastParams = {};
@@ -352,8 +377,21 @@ class CircuitCanvasState extends State<CircuitCanvas> {
       }
     }
 
-    if (needsRebuild) widget.sim.rebuild(board);
+    if (needsRebuild) {
+      if (_dial != null) {
+        // Turning the dial fires many changes a second; reloading the
+        // engine for each one freezes the simulation. Coalesce them.
+        _dialRebuildTimer ??= Timer(const Duration(milliseconds: 250), () {
+          _dialRebuildTimer = null;
+          if (mounted) widget.sim.rebuild(widget.board);
+        });
+      } else {
+        widget.sim.rebuild(board);
+      }
+    }
   }
+
+  Timer? _dialRebuildTimer;
 
   // ------------------------------------------------------------
   // BOARD LISTENER
@@ -397,6 +435,7 @@ class CircuitCanvasState extends State<CircuitCanvas> {
 
   @override
   void dispose() {
+    _dialRebuildTimer?.cancel();
     widget.board.removeListener(_onBoardChanged);
     _transformationController.removeListener(_reportZoom);
     _marquee.dispose();
@@ -585,6 +624,7 @@ class CircuitCanvasState extends State<CircuitCanvas> {
   /// The parameter being turned with the on-canvas dial, if any.
   ({String id, String key, String unit, double start})? _dial;
   bool _dialUndoRecorded = false;
+  bool _dialLocked = false; // locked dial stays open while selecting others
   Offset _dialShift = Offset.zero; // drag offset of the floating dial
 
   void _openDial(String key, String unit) {
@@ -597,13 +637,24 @@ class CircuitCanvasState extends State<CircuitCanvas> {
       _dial = (id: c.id, key: key, unit: unit, start: v.toDouble());
       _dialUndoRecorded = false;
       _dialShift = Offset.zero;
+      _dialLocked = false;
     });
   }
 
-  void _closeDial() => setState(() => _dial = null);
+  void _closeDial() {
+    if (_dialRebuildTimer != null) {
+      _dialRebuildTimer!.cancel();
+      _dialRebuildTimer = null;
+      widget.sim.rebuild(widget.board);
+    }
+    setState(() {
+      _dial = null;
+      _dialLocked = false;
+    });
+  }
 
   void _selectComponent(String id) {
-    if (_dial != null && _dial!.id != id) _dial = null;
+    if (_dial != null && _dial!.id != id && !_dialLocked) _dial = null;
     if (_holdFired) {
       _holdFired = false;
       return;
@@ -621,7 +672,7 @@ class CircuitCanvasState extends State<CircuitCanvas> {
 
   void _deselectComponent() {
     setState(() {
-      _dial = null;
+      if (!_dialLocked) _dial = null;
       _panelFor = null;
       _selectedComponentId = null;
     });
@@ -665,7 +716,7 @@ class CircuitCanvasState extends State<CircuitCanvas> {
       _multi.clear();
       _multiNotes.clear();
       widget.onSelectionChanged?.call(null);
-      _dial = null;
+      if (!_dialLocked) _dial = null;
       _panelFor = null;
       _selectedComponentId = null;
       _selectedWireId = null;
@@ -957,6 +1008,11 @@ class CircuitCanvasState extends State<CircuitCanvas> {
           : r.inflate(0.8).contains(g);
       if (hit) return false;
     }
+    // A note (text box) is not empty space: dragging it must move the note,
+    // not start a box selection or pan the view.
+    for (final n in widget.board.notes.values) {
+      if (noteRectFor(n, cellSize).inflate(4).contains(scene)) return false;
+    }
     return wirePainterForTaps?.hitTestWire(scene) == null;
   }
 
@@ -1070,7 +1126,7 @@ class CircuitCanvasState extends State<CircuitCanvas> {
       _selectedWireId = null;
       _selectedWirePin = null;
       _panelFor = null;
-      _dial = null;
+      if (!_dialLocked) _dial = null;
     });
     widget.onSelectionChanged?.call(null);
   }
@@ -1090,7 +1146,7 @@ class CircuitCanvasState extends State<CircuitCanvas> {
       _multi.clear();
       _multiNotes.clear();
       _selectMode = false;
-      _dial = null;
+      if (!_dialLocked) _dial = null;
       _panelFor = null;
       _selectedComponentId = null;
       _selectedWireId = null;
@@ -1390,7 +1446,12 @@ class CircuitCanvasState extends State<CircuitCanvas> {
         : widget.board.components[dial.id];
     if (dial != null && dialComponent == null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) setState(() => _dial = null);
+        if (mounted) {
+          setState(() {
+            _dial = null;
+            _dialLocked = false;
+          });
+        }
       });
     }
 
@@ -1757,15 +1818,22 @@ class CircuitCanvasState extends State<CircuitCanvas> {
         // Circular slider for live value changes (panel hidden meanwhile).
         if (dial != null && dialComponent != null)
           Positioned(
-            left: 0,
-            right: 0,
-            bottom: 16,
+            // Moved by really repositioning the box (not Transform), so the
+            // lock, check and knob stay tappable wherever the dial is put.
+            left: _dialShift.dx,
+            right: -_dialShift.dx,
+            bottom: max(0.0, 16 - _dialShift.dy),
             child: Center(
-              child: Transform.translate(
-                offset: _dialShift,
+              child: Padding(
+                padding: EdgeInsets.zero,
                 child: ParamDial(
                 key: ValueKey('dial:${dial.id}:${dial.key}'),
-                onMove: (d) => setState(() => _dialShift += d),
+                onMove: (d) => setState(() {
+                  final n = _dialShift + d;
+                  _dialShift = Offset(n.dx, min(n.dy, 16.0));
+                }),
+                initialLocked: _dialLocked,
+                onLockChanged: (v) => setState(() => _dialLocked = v),
                 title: dialComponent.label,
                 paramName: dial.key,
                 unit: dial.unit,
@@ -1860,10 +1928,13 @@ class _AnimatedComponentSymbolState extends State<_AnimatedComponentSymbol>
   /// milliamp, then brightness rises in step with the current up to the usual
   /// 20 mA rating.
   static const double kLedLightThreshold = 5e-4;
-  static const double kLedFullBrightness = 0.020;
+  static const double kLedFullBrightness = 0.008;
 
-  double get _forwardLedCurrent =>
-      _current > kLedLightThreshold ? _current : 0.0;
+  double get _forwardLedCurrent {
+    final c =
+        widget.sim.displayCurrentThroughComponent(widget.component) ?? 0.0;
+    return c > kLedLightThreshold ? c : 0.0;
+  }
 
   /// +1 / -1: direction of the rotor animation (sign of the real speed).
   double _spinDir = 1.0;
@@ -2000,11 +2071,14 @@ class _AnimatedComponentSymbolState extends State<_AnimatedComponentSymbol>
         (widget.component.params['colorIndex'] as num?)?.toInt() ?? 0;
     final ledColor =
         _ledColors[colorIndex.clamp(0, _ledColors.length - 1).toInt()];
+    // Perceived brightness is roughly a square root of the current, so even
+    // a few milliamps give a clearly lit LED; full glow from 8 mA.
     final baseLedIntensity = def.engineType == 'led'
-        ? ((_forwardLedCurrent - kLedLightThreshold) /
-                  (kLedFullBrightness - kLedLightThreshold))
-              .clamp(0.0, 1.0)
-              .toDouble()
+        ? sqrt(
+            ((_forwardLedCurrent - kLedLightThreshold) /
+                    (kLedFullBrightness - kLedLightThreshold))
+                .clamp(0.0, 1.0),
+          )
         : 0.0;
     final pulse = _ledPulse;
     final pulseFactor = pulse == null ? 1.0 : 0.82 + pulse.value * 0.18;
@@ -2119,8 +2193,9 @@ class _PlacedComponentWidget extends StatelessWidget {
     final left = component.gridPosition.dx * cellSize;
     final top = component.gridPosition.dy * cellSize;
 
-    // Independent pin hit areas: 32 x 32.
-    const pinHitRadius = 16.0;
+    // Independent pin hit areas: 32 x 32, or smaller for dense parts whose
+    // pins are only one cell apart (so neighbouring hit areas never overlap).
+    final pinHitRadius = _pinHitRadiusFor(def);
 
     // Square hit area accommodates all component rotations.
     final baseWidth = max(width, height);
@@ -2323,7 +2398,7 @@ class _PlacedComponentWidget extends StatelessWidget {
                   return sqrt(dx * dx + dy * dy);
                 }
 
-                const pinNeed = pinHitRadius + buttonRadius + 4;
+                final pinNeed = pinHitRadius + buttonRadius + 4;
                 const labelNeed = buttonRadius + 6;
 
                 var chosen = candidates.first;
@@ -3583,4 +3658,22 @@ class _SelectionBar extends StatelessWidget {
       ),
     );
   }
+}
+
+
+/// Where a note's text box sits on the canvas, in pixels.
+Rect noteRectFor(CircuitNote n, double cellSize) {
+  final painter = TextPainter(
+    text: TextSpan(
+      text: n.text.isEmpty ? 'Tap to edit' : n.text,
+      style: TextStyle(fontSize: CircuitNote.fontFor(n.size), height: 1.25),
+    ),
+    textDirection: TextDirection.ltr,
+  )..layout(maxWidth: 404);
+  return Rect.fromLTWH(
+    n.position.dx * cellSize,
+    n.position.dy * cellSize,
+    painter.width + 16,
+    painter.height + 8,
+  );
 }

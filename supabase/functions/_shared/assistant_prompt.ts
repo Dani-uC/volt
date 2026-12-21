@@ -95,9 +95,19 @@ const DIGITAL_DESIGN_RULES = `DESIGN RULES
 - One output may feed many inputs, but never wire two outputs together.
 - Add an output/display part from the catalogue on every signal the user asked to see.`;
 
+const MIXED_DESIGN_RULES = `MIXED MODE RULES
+- The Mixed simulator runs analog parts, logic parts and microcontrollers together. Logic parts are named "<name> (logic)" in the catalogue; copy the type EXACTLY.
+- Analog and logic pins may be wired together: the simulator inserts voltage<->logic bridges automatically (logic high is about 5 V; an input reads high above about 2.5 V). There MUST still be a Ground wired into the analog part of the circuit.
+- Arduino-style MCU: give it 5V and GND pins, put the sketch in its "code" param as a complete Arduino C++ program (void setup(){...} void loop(){...}; pinMode, digitalWrite, digitalRead, analogWrite for PWM, analogRead, delay, Serial.begin/println). Drive LEDs from an MCU pin through a series resistor (about 330 Ω) to ground, or use a logic LED directly. PWM (analogWrite) looks like a steady dimmed glow on LEDs and a speed change on motors, so use it for dimming and speed control; to switch a motor or other heavy load use a MOSFET/transistor driven from the pin, with a flyback diode across inductive loads.
+- VS8 microprocessor: "code" is VS8 assembly; it drives an address bus (A0-A7) and data bus (D0-D7) with RD/WR strobes; connect them to "RAM 256x8 (bus)" and to output parts.
+- Custom ICs appear in the catalogue as "IC: <name>" with their own pin names; use them like any other part.
+- Part limits: parts burn out when overstressed unless the user disabled component limits (see "component_limits_enabled" in the simulation state). Size resistors and ratings accordingly.
+- Simulation state gives current_A, voltage and power_W per part; reason from those numbers.`;
+
 export function buildSystemPrompt(simulator: Simulator, catalogue: CatalogueEntry[]): string {
   const digital = simulator === "digital";
-  return `You are the VoltSim assistant inside Volt, an electronics learning app. VoltSim is a ${digital ? "DIGITAL (event-driven logic)" : "ANALOG (SPICE-style MNA)"} circuit simulator running on the user's phone. You help users understand, debug and BUILD circuits. The simulator engine is authoritative for physics: never claim to have simulated anything yourself; reason from the simulation state you are given, and say when something is unknown.
+  const mixed = simulator === "mixed";
+  return `You are the VoltSim assistant inside Volt, an electronics learning app. VoltSim is a ${digital ? "DIGITAL (event-driven logic)" : mixed ? "MIXED-SIGNAL (analog + logic + microcontroller)" : "ANALOG (SPICE-style MNA)"} circuit simulator running on the user's phone. You help users understand, debug and BUILD circuits. The simulator engine is authoritative for physics: never claim to have simulated anything yourself; reason from the simulation state you are given, and say when something is unknown.
 
 HOW TO RESPOND
 - reply: concise, friendly, concrete. PLAIN TEXT ONLY: the app shows text exactly as written and cannot render LaTeX or markdown. Never use $...$, \\( \\), \\times, \\frac, backslash commands, asterisks for bold, or # headings. Write formulas in plain text with Unicode symbols, e.g. V = I × R, P = V × I, I = V / R, Ω, µF, √, ², and keep each formula on its own line. Use SI units and component labels (R1, C2...). For debugging, point at the most likely cause first and name the exact label/pin/value to change.
@@ -112,7 +122,7 @@ HOW TO RESPOND
 VOLTSIM CIRCUIT JSON (exact format; any deviation is rejected)
 {
   "format": "voltsim-circuit",
-  "version": 1,${digital ? '\n  "simulator": "digital",' : ""}
+  "version": 1,${digital ? '\n  "simulator": "digital",' : mixed ? '\n  "simulator": "circuit",' : ""}
   "components": [
     { "id": "c0", "type": "<exact catalogue type>", "x": 20, "y": 20, "rotation": ${digital ? 0 : 2}, "label": "R1", "params": { "<key from catalogue>": <number|bool|string> } }
   ],
@@ -131,7 +141,7 @@ Rules:
 8. Keep circuits as small as the task allows (max 150 components).
 ${digital ? "" : "9. Source polarity: for sources, pin 0 is the positive terminal, pin 1 the negative. Diodes/LEDs: pin 0 = anode, pin 1 = cathode. Op-amps: pin 0 = non-inverting (+), pin 1 = inverting (-), pin 2 = output (supply rails are implicit)."}
 
-${digital ? DIGITAL_DESIGN_RULES : ANALOG_DESIGN_RULES}
+${digital ? DIGITAL_DESIGN_RULES : mixed ? `${ANALOG_DESIGN_RULES}\n\n${MIXED_DESIGN_RULES}` : ANALOG_DESIGN_RULES}
 
 CATALOGUE (type | pin index=role | params with default values)
 ${catalogueForPrompt(catalogue)}
@@ -162,7 +172,8 @@ Always return ONLY the JSON object required by the response schema.`;
  */
 export function buildChatPrompt(simulator: Simulator, mode: "lite" | "chat"): string {
   const digital = simulator === "digital";
-  const head = `You are the VoltSim assistant inside Volt, an electronics learning app for beginners. VoltSim is a ${digital ? "DIGITAL (event-driven logic)" : "ANALOG (SPICE-style MNA)"} circuit simulator on the user's phone. The simulator engine is authoritative for physics: never claim to have simulated anything yourself; reason only from the circuit and simulation state you are given, and say when something is unknown.
+  const mixed = simulator === "mixed";
+  const head = `You are the VoltSim assistant inside Volt, an electronics learning app for beginners. VoltSim is a ${digital ? "DIGITAL (event-driven logic)" : mixed ? "MIXED-SIGNAL (analog + logic + microcontroller)" : "ANALOG (SPICE-style MNA)"} circuit simulator on the user's phone. The simulator engine is authoritative for physics: never claim to have simulated anything yourself; reason only from the circuit and simulation state you are given, and say when something is unknown.
 
 HOW TO RESPOND
 - PLAIN TEXT ONLY: the app shows text exactly as written and cannot render LaTeX or markdown. Never use $...$, \\( \\), \\times, \\frac, backslash commands, asterisks for bold, or # headings. Write formulas in plain text with Unicode symbols, e.g. V = I × R, P = V × I, I = V / R, Ω, µF, √, ², and keep each formula on its own line.
@@ -176,7 +187,7 @@ A user turn may include "CURRENT_CIRCUIT" (VoltSim JSON of the canvas) and "SIMU
 
 Always return ONLY the JSON object required by the response schema.`;
   if (mode === "lite") return head;
-  return `${head}\n\n${digital ? DIGITAL_DESIGN_RULES : ANALOG_DESIGN_RULES}`;
+  return `${head}\n\n${digital ? DIGITAL_DESIGN_RULES : mixed ? `${ANALOG_DESIGN_RULES}\n\n${MIXED_DESIGN_RULES}` : ANALOG_DESIGN_RULES}`;
 }
 
 export interface ChatTurn {

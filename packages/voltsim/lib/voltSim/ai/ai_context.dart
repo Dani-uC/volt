@@ -2,6 +2,7 @@ import 'dart:async';
 
 import '../circuit_model.dart';
 import '../circuit_serializer.dart';
+import '../sim_display_options.dart';
 import '../sim_view.dart';
 
 /// Rounds to 4 significant digits and drops NaN / infinity, so the summary
@@ -14,10 +15,16 @@ double? _r(double? v) {
 
 /// The active circuit as VoltSim JSON, for the assistant. Uses the app's own
 /// serializer, so what the model sees is exactly what the loader accepts.
-Map<String, dynamic> circuitContext(CircuitBoard board, {required bool digital}) =>
+Map<String, dynamic> circuitContext(
+  CircuitBoard board, {
+  required bool digital,
+  bool mixed = false,
+}) =>
     circuitToJson(
       board,
-      simulator: digital ? kSimulatorDigital : kSimulatorAnalog,
+      simulator: mixed
+          ? kSimulatorMixed
+          : (digital ? kSimulatorDigital : kSimulatorAnalog),
       includeNotes: false,
     );
 
@@ -47,13 +54,16 @@ Map<String, dynamic> buildSimulationState(CircuitBoard board, SimView sim) {
       final v = _r(sim.voltageAcrossComponent(c));
       if (i == null && v == null) continue;
       if (i != null) entry['current_A'] = i;
+      final w = _r(sim.powerOfComponent(c));
+      if (w != null) entry['power_W'] = w;
       if (v != null) entry['voltage_pin0_minus_pin1_V'] = v;
     }
     components.add(entry);
   }
 
   return <String, dynamic>{
-    'simulator': sim.isDigital ? 'digital' : 'analog',
+    'simulator': sim.isMixed ? 'mixed' : (sim.isDigital ? 'digital' : 'analog'),
+    'component_limits_enabled': SimDisplayOptions.instance.partLimits,
     'running': sim.running,
     'sim_time_s': _r(sim.snapshot?.simTime),
     if (sim.errors.isNotEmpty) 'netlist_errors': sim.errors.take(10).toList(),

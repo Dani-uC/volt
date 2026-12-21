@@ -3,7 +3,7 @@ import 'circuit_model.dart';
 import 'component_palette.dart';
 import 'circuit_symbols.dart';
 
-class PartsDrawer extends StatelessWidget {
+class PartsDrawer extends StatefulWidget {
   const PartsDrawer({
     super.key,
     required this.onSelect,
@@ -30,88 +30,23 @@ class PartsDrawer extends StatelessWidget {
   static const _phosphor = Color(0xFF46F0A0);
 
   @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: _panel,
+  State<PartsDrawer> createState() => _PartsDrawerState();
 
-      child: SafeArea(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // --------------------------------------------------
-            // HEADER
-            // --------------------------------------------------
-            const Padding(
-              padding: EdgeInsets.fromLTRB(20, 20, 20, 6),
-
-              child: Text(
-                'Parts',
-                style: TextStyle(
-                  fontSize: 21,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: -0.3,
-                  color: _text,
-                ),
-              ),
-            ),
-
-            const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 20),
-
-              child: Text(
-                'Choose a component to place on the canvas.',
-                style: TextStyle(
-                  fontSize: 12.5,
-                  height: 1.4,
-                  color: _secondaryText,
-                ),
-              ),
-            ),
-
-            const SizedBox(height: 18),
-
-            // --------------------------------------------------
-            // COLLAPSIBLE COMPONENT CATEGORIES
-            // --------------------------------------------------
-            Expanded(
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(12, 0, 12, 24),
-                children: categories != null
-                    ? [
-                        for (var i = 0; i < categories!.length; i++)
-                          _buildCategory(
-                            categories![i].key,
-                            categories![i].value,
-                            initiallyExpanded: i == 0,
-                          ),
-                      ]
-                    : [
-                  _buildCategory(
-                    'Passive Components',
-                    _passiveParts,
-                    initiallyExpanded: true,
-                  ),
-                  _buildCategory('Independent Sources', _sourceParts),
-                  _buildCategory('Diodes & Semiconductors', _diodeParts),
-                  _buildCategory('Transistors', _transistorParts),
-                  _buildCategory('Controlled Sources', _controlledSourceParts),
-                  _buildCategory('Op-amps & Comparators', _opAmpParts),
-                  _buildCategory(
-                    'Electromechanical & Magnetic',
-                    _electromechanicalParts,
-                  ),
-                  _buildCategory('Specialized Analog', _specializedParts),
-                  _buildCategory('Advanced Analog', _advancedParts),
-                  _buildCategory('Connections', _connectionParts),
-                  for (final e in extraCategories)
-                    _buildCategory(e.key, e.value),
-                      ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
+  List<MapEntry<String, List<ComponentDef>>> _allCategories() {
+    if (categories != null) return categories!;
+    return [
+      MapEntry('Passive Components', _passiveParts),
+      MapEntry('Independent Sources', _sourceParts),
+      MapEntry('Diodes & Semiconductors', _diodeParts),
+      MapEntry('Transistors', _transistorParts),
+      MapEntry('Controlled Sources', _controlledSourceParts),
+      MapEntry('Op-amps & Comparators', _opAmpParts),
+      MapEntry('Electromechanical & Magnetic', _electromechanicalParts),
+      MapEntry('Specialized Analog', _specializedParts),
+      MapEntry('Advanced Analog', _advancedParts),
+      MapEntry('Connections', _connectionParts),
+      ...extraCategories,
+    ];
   }
 
   List<ComponentDef> _partsIn(Set<String> names) =>
@@ -435,6 +370,131 @@ class _PartTile extends StatelessWidget {
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+
+class _PartsDrawerState extends State<PartsDrawer> {
+  final TextEditingController _search = TextEditingController();
+  String _query = '';
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  List<MapEntry<String, List<ComponentDef>>> _visible() {
+    final all = widget._allCategories();
+    final q = _query.trim().toLowerCase();
+    if (q.isEmpty) return all;
+    final words = q.split(RegExp(r'\s+'));
+    final out = <MapEntry<String, List<ComponentDef>>>[];
+    for (final cat in all) {
+      final catName = cat.key.toLowerCase();
+      final hits = cat.value.where((d) {
+        final hay = '${d.type.toLowerCase()} $catName';
+        return words.every(hay.contains);
+      }).toList();
+      if (hits.isNotEmpty) out.add(MapEntry(cat.key, hits));
+    }
+    return out;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    const text = PartsDrawer._text;
+    const secondary = PartsDrawer._secondaryText;
+    final cats = _visible();
+    final searching = _query.trim().isNotEmpty;
+    return Material(
+      color: PartsDrawer._panel,
+      child: SafeArea(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(20, 20, 20, 10),
+              child: Text(
+                'Parts',
+                style: TextStyle(
+                  fontSize: 21,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: -0.3,
+                  color: text,
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
+              child: TextField(
+                controller: _search,
+                onChanged: (v) => setState(() => _query = v),
+                style: const TextStyle(color: text, fontSize: 14),
+                cursorColor: PartsDrawer._phosphor,
+                decoration: InputDecoration(
+                  hintText: 'Search parts (e.g. mosfet, 555, led)',
+                  hintStyle: const TextStyle(color: secondary, fontSize: 13),
+                  prefixIcon: const Icon(
+                    Icons.search_rounded,
+                    size: 18,
+                    color: secondary,
+                  ),
+                  suffixIcon: _query.isEmpty
+                      ? null
+                      : IconButton(
+                          icon: const Icon(
+                            Icons.close_rounded,
+                            size: 18,
+                            color: secondary,
+                          ),
+                          onPressed: () {
+                            _search.clear();
+                            setState(() => _query = '');
+                          },
+                        ),
+                  isDense: true,
+                  filled: true,
+                  fillColor: PartsDrawer._tile,
+                  contentPadding: const EdgeInsets.symmetric(vertical: 10),
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: const BorderSide(color: PartsDrawer._tileBorder),
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: const BorderSide(color: PartsDrawer._phosphor),
+                  ),
+                ),
+              ),
+            ),
+            Expanded(
+              child: cats.isEmpty
+                  ? const Center(
+                      child: Text(
+                        'No parts match.',
+                        style: TextStyle(color: secondary, fontSize: 13),
+                      ),
+                    )
+                  : ListView(
+                      padding: const EdgeInsets.fromLTRB(12, 0, 12, 24),
+                      children: [
+                        for (var i = 0; i < cats.length; i++)
+                          KeyedSubtree(
+                            key: ValueKey('${cats[i].key}|$searching'),
+                            child: widget._buildCategory(
+                              cats[i].key,
+                              cats[i].value,
+                              initiallyExpanded: searching || i == 0,
+                            ),
+                          ),
+                      ],
+                    ),
+            ),
+          ],
         ),
       ),
     );
