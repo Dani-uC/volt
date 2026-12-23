@@ -137,11 +137,23 @@ class _DigitalPen {
       tp.paint(canvas, anchor + Offset(dx, -tp.height / 2));
       return;
     }
-    // Keep text upright inside a rotated component.
     canvas.save();
     canvas.translate(anchor.dx, anchor.dy);
-    canvas.rotate(-q * math.pi / 2);
-    tp.paint(canvas, Offset(dx, -tp.height / 2));
+    if (align == 0 && cells >= 0.9) {
+      // Big centred readouts (hex digit, constant) always stay upright.
+      canvas.rotate(-q * math.pi / 2);
+      tp.paint(canvas, Offset(dx, -tp.height / 2));
+    } else if (q == 2) {
+      // Upside-down part: turn the text back up and mirror its alignment so
+      // it still runs inward from the pin, into the body.
+      canvas.rotate(math.pi);
+      final mdx = align == 0 ? -tp.width / 2 : (align < 0 ? -tp.width : 0.0);
+      tp.paint(canvas, Offset(mdx, -tp.height / 2));
+    } else {
+      // Quarter turns: titles and pin names turn with the body and read
+      // along its edges, like a printed chip, instead of sticking out.
+      tp.paint(canvas, Offset(dx, -tp.height / 2));
+    }
     canvas.restore();
   }
 
@@ -187,6 +199,10 @@ class _DigitalPen {
         _mcu();
       case 'dgCpu':
         _cpu();
+      case 'dgKeypad':
+        _keypad();
+      case 'dgLcd16x4':
+        _lcd();
       default:
         _block();
     }
@@ -543,6 +559,117 @@ class _DigitalPen {
       } else {
         lead(i, w - 1, py, w, py);
         text(label, w - 1.3, py, cells: 0.5, align: 1);
+      }
+    }
+  }
+
+  /// 4x4 keypad. Held keys arrive as one extra entry after the pin levels.
+  void _keypad() {
+    final w = def.size.width;
+    final h = def.size.height;
+    final info = _info();
+    final lv = levels;
+    final mask = (lv != null && lv.length > def.pins.length) ? lv.last : 0;
+    final body = RRect.fromRectAndRadius(
+      Rect.fromLTRB(
+        p(1, 0.5).dx,
+        p(1, 0.5).dy,
+        p(w - 1, h - 0.5).dx,
+        p(w - 1, h - 0.5).dy,
+      ),
+      Radius.circular(0.3 * sx),
+    );
+    canvas.drawRRect(body, fill(const Color(0x22000000)));
+    canvas.drawRRect(body, _line);
+    const keys = '123A456B789C*0#D';
+    for (var r = 0; r < 4; r++) {
+      for (var c = 0; c < 4; c++) {
+        final x = 1.55 + c * 2.35;
+        final y = 1.2 + r * 2.4;
+        final down = (mask >> (r * 4 + c)) & 1 == 1;
+        final rect = RRect.fromRectAndRadius(
+          Rect.fromPoints(p(x, y), p(x + 2.1, y + 2.1)),
+          Radius.circular(0.3 * sx),
+        );
+        canvas.drawRRect(
+          rect,
+          fill(down ? kLogicHigh : const Color(0x33FFFFFF)),
+        );
+        canvas.drawRRect(rect, _line);
+        text(
+          keys[r * 4 + c],
+          x + 1.05,
+          y + 1.05,
+          cells: 1.0,
+          bold: true,
+          color: down ? const Color(0xFF10151C) : null,
+        );
+      }
+    }
+    final names = info?.pinNames ?? const <String>[];
+    for (var i = 0; i < def.pins.length; i++) {
+      final left = i < 4;
+      final py = def.pins[i].dy;
+      if (left) {
+        lead(i, 0, py, 1, py);
+      } else {
+        lead(i, w - 1, py, w, py);
+      }
+      if (i < names.length) {
+        text(names[i], left ? 0.6 : w - 0.6, py - 0.95, cells: 0.4);
+      }
+    }
+  }
+
+  /// 16x4 character LCD. The screen text arrives as extra entries (one
+  /// character code each) after the pin levels.
+  void _lcd() {
+    final w = def.size.width;
+    final h = def.size.height;
+    final info = _info();
+    final body = RRect.fromRectAndRadius(
+      Rect.fromLTRB(
+        p(1, 0.5).dx,
+        p(1, 0.5).dy,
+        p(w - 1, h - 0.5).dx,
+        p(w - 1, h - 0.5).dy,
+      ),
+      Radius.circular(0.4 * sx),
+    );
+    canvas.drawRRect(body, fill(const Color(0xFF16351F)));
+    canvas.drawRRect(body, _line);
+    final screen = Rect.fromPoints(p(4.2, 1.6), p(w - 1.6, h - 1.6));
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(screen, Radius.circular(0.2 * sx)),
+      fill(const Color(0xFF9CC46A)),
+    );
+    final lv = levels;
+    final base = def.pins.length;
+    const ink = Color(0xFF1B2A12);
+    final cellW = (w - 1.6 - 4.2) / 16;
+    final rowH = (h - 3.2) / 4;
+    for (var r = 0; r < 4; r++) {
+      for (var c = 0; c < 16; c++) {
+        final idx = base + r * 16 + c;
+        if (lv == null || idx >= lv.length) continue;
+        final code = lv[idx];
+        if (code <= 32 || code > 126) continue;
+        text(
+          String.fromCharCode(code),
+          4.2 + (c + 0.5) * cellW,
+          1.6 + (r + 0.5) * rowH,
+          cells: 1.5,
+          bold: true,
+          color: ink,
+        );
+      }
+    }
+    final names = info?.pinNames ?? const <String>[];
+    for (var i = 0; i < def.pins.length; i++) {
+      final py = def.pins[i].dy;
+      lead(i, 0, py, 1, py);
+      if (i < names.length) {
+        text(names[i], 1.3, py, cells: 0.42, align: -1, color: const Color(0xFFB8D8A8));
       }
     }
   }

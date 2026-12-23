@@ -394,6 +394,21 @@ List<DigitalPartInfo> _buildParts() {
     ),
 
     DigitalPartInfo(
+      'Keypad 4x4',
+      'dgKeypad',
+      kCatMcu,
+      const ['C1', 'C2', 'C3', 'C4'],
+      const ['R1', 'R2', 'R3', 'R4'],
+      params: const {'value': 0},
+    ),
+    DigitalPartInfo(
+      'LCD 16x4',
+      'dgLcd16x4',
+      kCatMcu,
+      ['RS', 'E', ..._bits('D', 8)],
+      const [],
+    ),
+    DigitalPartInfo(
       'VS8 microprocessor',
       'dgCpu',
       kCatMcu,
@@ -477,6 +492,10 @@ String digitalReferencePrefix(String engineType) {
       return 'CPU';
     case 'dgRam256x8':
       return 'MEM';
+    case 'dgKeypad':
+      return 'KP';
+    case 'dgLcd16x4':
+      return 'LCD';
   }
   final info = kDigitalPartByEngineType[engineType];
   if (info != null && info.category == kCatGates) return 'G';

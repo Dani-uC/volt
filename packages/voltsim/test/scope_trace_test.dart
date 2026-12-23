@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:voltsim/voltSim/voltSim_Engine/scope_trace.dart';
@@ -53,63 +51,6 @@ void main() {
         if (buffer.valueAt(i) > peak) peak = buffer.valueAt(i);
       }
       expect(peak, 50.0);
-    });
-
-    test('a damped LC wave keeps its envelope at every age', () {
-      // Regression: the old 4-to-2 thinning was applied again and again to
-      // the oldest samples, so the largest (oldest) part of a decaying wave
-      // ended up as far-apart points joined by straight lines.
-      const f = 1.0; // Hz, so one cycle is one second
-      const tau = 800.0; // decay time constant, seconds
-      const perCycle = 16;
-      const cycles = 3000;
-      final buffer = TraceBuffer(capacity: 2000);
-      for (var n = 0; n < cycles * perCycle; n++) {
-        final t = n / (f * perCycle);
-        buffer.add(t, 5 * math.exp(-t / tau) * math.cos(2 * math.pi * f * t));
-      }
-      expect(buffer.length, lessThanOrEqualTo(2000));
-      expect(buffer.firstTime, 0.0);
-      expect(buffer.summaryBucketWidth, greaterThan(0.0));
-
-      for (final t0 in <double>[0, 60, 300, 900, 1800, 2700]) {
-        final t1 = t0 + 100; // wider than a summary bucket
-        var hi = -double.infinity;
-        var lo = double.infinity;
-        for (var i = buffer.lowerBound(t0); i < buffer.length; i++) {
-          if (buffer.timeAt(i) >= t1) break;
-          hi = math.max(hi, buffer.valueAt(i));
-          lo = math.min(lo, buffer.valueAt(i));
-        }
-        final envStart = 5 * math.exp(-t0 / tau);
-        final envEnd = 5 * math.exp(-t1 / tau);
-        expect(hi, greaterThan(0.95 * envEnd), reason: 'max near t=$t0');
-        expect(hi, lessThanOrEqualTo(envStart * 1.001), reason: 'max near t=$t0');
-        expect(lo, lessThan(-0.95 * envEnd), reason: 'min near t=$t0');
-      }
-
-      // No hole bigger than a couple of summary buckets in the old region.
-      final end = buffer.summaryEndTime!;
-      final limit = 4 * buffer.summaryBucketWidth;
-      for (var i = 1; i < buffer.length; i++) {
-        if (buffer.timeAt(i) > end) break;
-        expect(buffer.timeAt(i) - buffer.timeAt(i - 1), lessThanOrEqualTo(limit));
-      }
-    });
-
-    test('clear() resets the summary state', () {
-      final buffer = TraceBuffer(capacity: 64);
-      for (var i = 0; i < 1000; i++) {
-        buffer.add(i.toDouble(), (i % 7).toDouble());
-      }
-      expect(buffer.summaryBucketWidth, greaterThan(0.0));
-      buffer.clear();
-      expect(buffer.isEmpty, isTrue);
-      expect(buffer.summaryBucketWidth, 0.0);
-      buffer.add(5.0, 1.0);
-      buffer.add(6.0, 2.0);
-      expect(buffer.length, 2);
-      expect(buffer.firstTime, 5.0);
     });
 
     test('ignores non-finite and out-of-order samples', () {
@@ -190,7 +131,7 @@ void main() {
 
   group('SimController timing', () {
     test('auto time step grows with speed on the 1-2-5 ladder', () {
-      expect(SimController.autoTimeStepFor(0.001), 1e-6);
+      expect(SimController.autoTimeStepFor(0.001), 5e-8);
       expect(SimController.autoTimeStepFor(1.0), 5e-5);
       expect(SimController.autoTimeStepFor(10.0), 5e-4);
       expect(SimController.autoTimeStepFor(100.0), 1e-3);

@@ -116,6 +116,19 @@ class MixedSignalHost {
     return out;
   }
 
+  /// Screens (character LCDs) that changed since the last call: label ->
+  /// rows*cols characters.
+  Map<String, String> drainDisplays() {
+    Map<String, String>? out;
+    for (final e in digital.elements) {
+      if (e is! McuDisplayDevice) continue;
+      final dev = e as McuDisplayDevice;
+      final frame = dev.takeFrame();
+      if (frame != null) (out ??= {})[dev.label] = frame;
+    }
+    return out ?? const {};
+  }
+
   /// Types [text] into the serial input of the MCU called [label].
   void sendSerial(String label, String text) {
     for (final e in digital.elements) {

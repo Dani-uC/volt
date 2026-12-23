@@ -91,14 +91,26 @@ class SimController extends SimView implements LogicSource {
   //                  more steps per second than the CPU can usually supply.
   //                  Changing the step reloads the circuit (state kept).
   // ------------------------------------------------------------------
-  static const double minTimeScale = 0.001;
+  static const double minTimeScale = 1e-8;
   static const double maxTimeScale = 100.0;
   static const double kAutoStepsPerSecond = 20000.0;
-  static const double minTimeStep = 1e-6;
+  static const double minTimeStep = 1e-10;
   static const double maxTimeStep = 1e-3;
 
   /// 1-2-5 ladder of selectable integration steps (seconds).
   static const List<double> timeStepLadder = <double>[
+    1e-10,
+    2e-10,
+    5e-10,
+    1e-9,
+    2e-9,
+    5e-9,
+    1e-8,
+    2e-8,
+    5e-8,
+    1e-7,
+    2e-7,
+    5e-7,
     1e-6,
     2e-6,
     5e-6,
@@ -308,10 +320,50 @@ class SimController extends SimView implements LogicSource {
   void sendSerial(String label, String text) =>
       _engine.sendSerial(label, text);
 
+  // ---- LCD screens and keypads ---------------------------------------
+
+  final Map<String, String> _screens = {}; // part label -> 64 characters
+  final Map<String, int> _keypadMask = {}; // part label -> held keys
+  final Map<String, Set<String>> _padHeld = {};
+
+  @override
+  bool handleKeypadKey(String key, bool down) {
+    const layout = '123A456B789C*0#D';
+    final idx = layout.indexOf(key);
+    final b = _board;
+    if (idx < 0 || b == null || !_circuitLoaded) return false;
+    var handled = false;
+    for (final c in b.components.values) {
+      if (c.def.engineType != 'dgKeypad') continue;
+      handled = true;
+      final held = _padHeld.putIfAbsent(c.label, () => <String>{});
+      final changed = down ? held.add(key) : held.remove(key);
+      if (!changed) continue;
+      var mask = 0;
+      for (final k in held) {
+        mask |= 1 << layout.indexOf(k);
+      }
+      _keypadMask[c.label] = mask;
+      _engine.setValue(c.label, mask.toDouble());
+      _notifyOnNextFrame();
+    }
+    return handled;
+  }
+
+  void _ingestDisplays(SimulationSnapshot e) {
+    if (e.displays.isEmpty) return;
+    _screens.addAll(e.displays);
+  }
+
   void _ingestMcu(SimulationSnapshot e) {
     for (final o in e.mcuOutput) {
       if (o.text.isNotEmpty) _mcuConsole.add(o.label, o.text);
-      if (o.error != null) _mcuConsole.setError(o.label, o.error!);
+      if (o.error != null) {
+        _mcuConsole.setError(o.label, o.error!);
+        // Also list it in the Problems tab, with the part's name.
+        final msg = '${o.label}: ${o.error!.replaceAll('\n', ' ')}';
+        engineError = engineError == null ? msg : '$engineError\n$msg';
+      }
     }
   }
 
@@ -434,6 +486,14 @@ class SimController extends SimView implements LogicSource {
         levels.add(10 + (d * 100).round());
       }
     }
+    if (component.def.engineType == 'dgKeypad') {
+      levels.add(_keypadMask[component.label] ?? 0);
+    } else if (component.def.engineType == 'dgLcd16x4') {
+      final text = _screens[component.label] ?? '';
+      for (var i = 0; i < 64; i++) {
+        levels.add(i < text.length ? text.codeUnitAt(i) : 32);
+      }
+    }
     return levels;
   }
 
@@ -516,6 +576,7 @@ class SimController extends SimView implements LogicSource {
       _ingestSamples(e);
       _ingestLogic(e);
       _ingestMcu(e);
+      _ingestDisplays(e);
       _checkLimits();
       // Data is stored immediately, but listeners are told at most once per
       // display frame so the UI rebuilds in step with vsync.
@@ -780,6 +841,9 @@ class SimController extends SimView implements LogicSource {
       _dutyLastNs.clear();
       _dutyFrameStartNs = 0;
       _mcuConsole.clear();
+      _screens.clear();
+      _keypadMask.clear();
+      _padHeld.clear();
 
       if (!preserveTransientState) {
         // Explicit reset: restart the scope's time axis and wipe history.

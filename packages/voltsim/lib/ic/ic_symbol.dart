@@ -52,8 +52,13 @@ void paintIcSymbol({
     )..layout(maxWidth: maxWidth);
     canvas.save();
     canvas.translate(center.dx, center.dy);
-    canvas.rotate(-turns * math.pi / 2);
-    final a = at ?? Alignment.center;
+    var a = at ?? Alignment.center;
+    if (turns == 2) {
+      // Upside-down part: turn the text back up, mirroring where it hangs.
+      canvas.rotate(math.pi);
+      a = Alignment(-a.x, -a.y);
+    }
+    // Quarter turns: the text turns with the body (reads along the chip).
     canvas.translate(
       -tp.width * (a.x + 1) / 2,
       -tp.height * (a.y + 1) / 2,

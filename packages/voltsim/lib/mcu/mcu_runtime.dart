@@ -768,8 +768,128 @@ class McuInterpreter {
     return '';
   }
 
+  // ---- LiquidCrystal (4-bit parallel LCD, bit-banged on real pins) ---------
+
+  final Map<String, List<int>> _lcdPins = {};
+  final Set<String> _lcdReady = {};
+  final Map<String, int> _lcdCols = {};
+
+  void _lcdNibble(List<int> pins, int n) {
+    // pins: rs, en, d4, d5, d6, d7
+    for (var i = 0; i < 4; i++) {
+      io.digitalWrite(pins[2 + i], (n >> i) & 1, _acc);
+    }
+    _acc += 1000;
+    io.digitalWrite(pins[1], 1, _acc);
+    _acc += 1000;
+    io.digitalWrite(pins[1], 0, _acc);
+    _acc += 50000;
+  }
+
+  void _lcdSend(List<int> pins, int value, bool data) {
+    io.digitalWrite(pins[0], data ? 1 : 0, _acc);
+    _lcdNibble(pins, (value >> 4) & 0xF);
+    _lcdNibble(pins, value & 0xF);
+    _acc += 40000;
+  }
+
+  List<int> _lcdSetup(String name, int line) {
+    final pins = _lcdPins.putIfAbsent(name, () {
+      final a = program.lcds[name]!;
+      // LiquidCrystal(rs, rw, en, d4..d7) has an extra rw pin: skip it.
+      final v = [for (final x in a) _pin(_eval(x), line)];
+      return v.length == 7 ? [v[0], v[2], v[3], v[4], v[5], v[6]] : v;
+    });
+    if (_lcdReady.add(name)) {
+      for (final p in pins) {
+        io.pinMode(p, 1, _acc);
+      }
+      _acc += 50000000; // the chip needs 50 ms after power-up
+      io.digitalWrite(pins[0], 0, _acc);
+      io.digitalWrite(pins[1], 0, _acc);
+      for (final n in const [3, 3, 3, 2]) {
+        _lcdNibble(pins, n);
+        _acc += 4500000;
+      }
+      _lcdSend(pins, 0x28, false); // 4-bit, 2 lines
+      _lcdSend(pins, 0x0C, false); // display on
+      _lcdSend(pins, 0x01, false); // clear
+      _acc += 2000000;
+      _lcdSend(pins, 0x06, false); // entry mode
+      _lcdCols.putIfAbsent(name, () => 16);
+    }
+    return pins;
+  }
+
+  dynamic _lcdMethod(String name, MethodE e) {
+    final line = e.line;
+    final pins = _lcdSetup(name, line);
+    final a = [for (final x in e.args) _eval(x)];
+    switch (e.name) {
+      case 'begin':
+        if (a.isNotEmpty) _lcdCols[name] = _int(a[0], line);
+        return 0;
+      case 'clear':
+        _lcdSend(pins, 0x01, false);
+        _acc += 2000000;
+        return 0;
+      case 'home':
+        _lcdSend(pins, 0x02, false);
+        _acc += 2000000;
+        return 0;
+      case 'setCursor':
+        final cols = _lcdCols[name] ?? 16;
+        final c = _int(a[0], line);
+        var r = _int(a[1], line);
+        if (r < 0) r = 0;
+        if (r > 3) r = 3;
+        final offsets = [0x00, 0x40, cols, 0x40 + cols];
+        _lcdSend(pins, 0x80 | ((c + offsets[r]) & 0x7F), false);
+        return 0;
+      case 'display':
+        _lcdSend(pins, 0x0C, false);
+        return 0;
+      case 'noDisplay':
+        _lcdSend(pins, 0x08, false);
+        return 0;
+      case 'cursor':
+      case 'blink':
+        _lcdSend(pins, 0x0F, false);
+        return 0;
+      case 'noCursor':
+      case 'noBlink':
+        _lcdSend(pins, 0x0C, false);
+        return 0;
+      case 'leftToRight':
+        _lcdSend(pins, 0x06, false);
+        return 0;
+      case 'rightToLeft':
+        _lcdSend(pins, 0x04, false);
+        return 0;
+      case 'print':
+      case 'println':
+        var text = '';
+        if (e.args.isNotEmpty) {
+          final extra = e.args.length > 1 ? a[1] : null;
+          text = _printText(e.args[0], a[0], extra, line);
+        }
+        for (final u in text.codeUnits) {
+          _lcdSend(pins, u & 0xFF, true);
+        }
+        return text.length;
+      case 'write':
+        _lcdSend(pins, _int(a[0], line) & 0xFF, true);
+        return 1;
+      default:
+        return 0; // scrolling and custom characters are accepted, ignored
+    }
+  }
+
   dynamic _method(MethodE e) {
     final line = e.line;
+    if (e.target is VarRef && program.lcds.containsKey((e.target as VarRef).name)) {
+      return _lcdMethod((e.target as VarRef).name, e);
+    }
     if (e.isSerial) {
       switch (e.name) {
         case 'begin':

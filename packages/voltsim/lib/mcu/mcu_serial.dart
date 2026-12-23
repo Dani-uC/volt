@@ -12,3 +12,13 @@ abstract interface class McuSerialDevice {
   /// Text typed into the serial monitor.
   void receive(String text);
 }
+
+/// A part that shows text (the character LCD). The engine reports its
+/// screen to the UI whenever it changes.
+abstract interface class McuDisplayDevice {
+  String get label;
+
+  /// The whole screen as rows*cols characters (row after row), or null when
+  /// nothing changed since the last call.
+  String? takeFrame();
+}

@@ -606,10 +606,22 @@ class FuncDef {
 }
 
 class McuProgram {
-  McuProgram(this.globals, this.functions);
+  McuProgram(this.globals, this.functions, {this.lcds = const {}});
   final List<DeclS> globals;
   final Map<String, FuncDef> functions;
+
+  /// `LiquidCrystal name(rs, en, d4, d5, d6, d7);` declarations: the pin
+  /// expressions of each character LCD.
+  final Map<String, List<Expr>> lcds;
 }
+
+/// Methods of a LiquidCrystal object that the simulated MCU understands.
+const Set<String> kLcdMethods = {
+  'begin', 'clear', 'home', 'setCursor', 'print', 'println', 'write',
+  'display', 'noDisplay', 'cursor', 'noCursor', 'blink', 'noBlink',
+  'leftToRight', 'rightToLeft', 'autoscroll', 'noAutoscroll',
+  'scrollDisplayLeft', 'scrollDisplayRight', 'createChar',
+};
 
 class McuCompileResult {
   const McuCompileResult(this.program, this.diagnostics);
@@ -749,7 +761,28 @@ class _Parser {
   McuProgram parseProgram() {
     final globals = <DeclS>[];
     final funcs = <String, FuncDef>{};
+    final lcds = <String, List<Expr>>{};
     while (cur.kind != McuTokKind.eof) {
+      if (isIdent('LiquidCrystal') &&
+          peekAt(1).kind == McuTokKind.ident &&
+          peekAt(2).kind == McuTokKind.op &&
+          peekAt(2).text == '(') {
+        p++;
+        final lcdName = expectIdent('a name');
+        expectOp('(');
+        final args = <Expr>[];
+        while (!isOp(')')) {
+          args.add(parseAssign());
+          if (!acceptOp(',')) break;
+        }
+        expectOp(')');
+        expectOp(';');
+        if (args.length != 6 && args.length != 7) {
+          fail('LiquidCrystal needs (rs, en, d4, d5, d6, d7)');
+        }
+        lcds[lcdName] = args;
+        continue;
+      }
       if (cur.kind == McuTokKind.ident && _unsupportedKeywords.contains(cur.text)) {
         fail("'${cur.text}' is not supported by the simulated MCU yet");
       }
@@ -798,7 +831,7 @@ class _Parser {
         globals.add(parseDeclRest(line, type));
       }
     }
-    return McuProgram(globals, funcs);
+    return McuProgram(globals, funcs, lcds: lcds);
   }
 
   DeclS parseDeclRest(int line, McuType type) {
@@ -1260,7 +1293,9 @@ class _Checker {
     for (final s in scopes) {
       if (s.contains(name)) return true;
     }
-    return kMcuConstants.containsKey(name) || name == 'Serial';
+    return kMcuConstants.containsKey(name) ||
+        name == 'Serial' ||
+        program.lcds.containsKey(name);
   }
 
   void run() {
@@ -1403,6 +1438,11 @@ class _Checker {
         if (e.isSerial) {
           if (!_serialMethods['Serial']!.contains(e.name)) {
             err(e.line, 'Serial.${e.name}() is not supported');
+          }
+        } else if (e.target is VarRef &&
+            program.lcds.containsKey((e.target as VarRef).name)) {
+          if (!kLcdMethods.contains(e.name)) {
+            err(e.line, 'lcd.${e.name}() is not supported');
           }
         } else {
           _expr(e.target);

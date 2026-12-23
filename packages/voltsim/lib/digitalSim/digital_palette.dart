@@ -57,6 +57,17 @@ ComponentDef digitalDefFor(DigitalPartInfo info) {
         for (var i = 0; i < 9; i++) Offset(0, 2.0 + 2.0 * i),
         for (var i = 0; i < 10; i++) Offset(10, 2.0 + 2.0 * i),
       ];
+    case 'dgKeypad':
+      // Left: columns C1-C4. Right: rows R1-R4.
+      size = const Size(12, 12);
+      pins = [
+        for (var i = 0; i < 4; i++) Offset(0, 2.0 + 2.0 * i),
+        for (var i = 0; i < 4; i++) Offset(12, 2.0 + 2.0 * i),
+      ];
+    case 'dgLcd16x4':
+      // Left: RS, E, D0-D7. The screen fills the rest.
+      size = const Size(26, 22);
+      pins = [for (var i = 0; i < 10; i++) Offset(0, 2.0 + 2.0 * i)];
     case 'dgConst0':
     case 'dgConst1':
     case 'dgPullUp':

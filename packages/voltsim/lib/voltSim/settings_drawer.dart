@@ -64,6 +64,10 @@ class SettingsDrawer extends StatelessWidget {
 
   /// Quick-pick speeds shown as chips.
   static const List<double> _speedPresets = <double>[
+    1e-6,
+    1e-5,
+    1e-4,
+    1e-3,
     0.01,
     0.1,
     1.0,
@@ -80,7 +84,8 @@ class SettingsDrawer extends StatelessWidget {
     if (s >= 10) return '${s.toStringAsFixed(1)}×';
     if (s >= 1) return '${s.toStringAsFixed(2)}×';
     if (s >= 0.1) return '${s.toStringAsFixed(2)}×';
-    return '${s.toStringAsFixed(3)}×';
+    if (s >= 0.001) return '${s.toStringAsFixed(3)}×';
+    return '${s.toStringAsExponential(1)}×';
   }
 
   @override

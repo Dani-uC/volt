@@ -1624,6 +1624,13 @@ class CircuitCanvasState extends State<CircuitCanvas> {
                     cellSize: cellSize,
                   ),
 
+                  // KEYPAD: click the keys with the mouse while running.
+                  _KeypadPads(
+                    board: widget.board,
+                    sim: widget.sim,
+                    cellSize: cellSize,
+                  ),
+
                   // TEXT LABELS: free notes describing the circuit
                   for (final note in widget.board.notes.values)
                     _NoteWidget(
@@ -3074,6 +3081,101 @@ class _InputSwitches extends StatelessWidget {
                 ),
               ),
             );
+          }
+        }
+        return Stack(clipBehavior: Clip.none, children: children);
+      },
+    );
+  }
+}
+
+/// Click targets over each running keypad's 16 keys. Pressing a key holds
+/// it down (the part's rows follow) and releasing lets go, like a real
+/// button; the computer keyboard still works too.
+class _KeypadPads extends StatefulWidget {
+  const _KeypadPads({
+    required this.board,
+    required this.sim,
+    required this.cellSize,
+  });
+
+  final CircuitBoard board;
+  final SimView sim;
+  final double cellSize;
+
+  @override
+  State<_KeypadPads> createState() => _KeypadPadsState();
+}
+
+class _KeypadPadsState extends State<_KeypadPads> {
+  static const String _keys = '123A456B789C*0#D';
+  final Set<String> _held = <String>{};
+
+  void _press(String k) {
+    if (_held.add(k)) widget.sim.handleKeypadKey(k, true);
+  }
+
+  void _release(String k) {
+    if (_held.remove(k)) widget.sim.handleKeypadKey(k, false);
+  }
+
+  @override
+  void dispose() {
+    for (final k in _held.toList()) {
+      widget.sim.handleKeypadKey(k, false);
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: Listenable.merge([widget.board, widget.sim]),
+      builder: (context, _) {
+        if (!widget.sim.running) {
+          // Stopped: release anything still held.
+          for (final k in _held.toList()) {
+            _held.remove(k);
+            widget.sim.handleKeypadKey(k, false);
+          }
+          return const SizedBox.shrink();
+        }
+        final cell = widget.cellSize;
+        final children = <Widget>[];
+        for (final c in widget.board.components.values) {
+          if (c.def.engineType != 'dgKeypad') continue;
+          final w = c.def.size.width;
+          final h = c.def.size.height;
+          for (var r = 0; r < 4; r++) {
+            for (var col = 0; col < 4; col++) {
+              final key = _keys[r * 4 + col];
+              // Key centre in the part's own cells (matches the symbol).
+              var local = Offset(1.55 + col * 2.35 + 1.05, 1.2 + r * 2.4 + 1.05);
+              if (c.flipped) local = Offset(w - local.dx, local.dy);
+              var p = local - Offset(w / 2, h / 2);
+              for (var i = 0; i < c.rotationQuarterTurns; i++) {
+                p = Offset(-p.dy, p.dx);
+              }
+              final centre = (c.gridPosition + Offset(w / 2, h / 2) + p) * cell;
+              final size = 2.1 * cell;
+              children.add(
+                Positioned(
+                  left: centre.dx - size / 2,
+                  top: centre.dy - size / 2,
+                  width: size,
+                  height: size,
+                  child: MouseRegion(
+                    cursor: SystemMouseCursors.click,
+                    child: Listener(
+                      behavior: HitTestBehavior.opaque,
+                      onPointerDown: (_) => _press(key),
+                      onPointerUp: (_) => _release(key),
+                      onPointerCancel: (_) => _release(key),
+                    ),
+                  ),
+                ),
+              );
+            }
           }
         }
         return Stack(clipBehavior: Clip.none, children: children);

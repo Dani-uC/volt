@@ -13,7 +13,17 @@ import 'desktop/workspace.dart';
 import '../mcu/mcu_code_panel.dart';
 import '../ic/custom_ic.dart';
 import 'desktop/ic_files.dart';
+import 'desktop/pcb_export.dart';
+import 'desktop/pcb_files.dart';
+import 'desktop/rail_actions.dart';
+import '../pcb/pcb_drc.dart';
+import '../pcb/pcb_editor_screen.dart';
+import '../pcb/pcb_gerber_files.dart';
+import '../pcb/pcb_layout.dart';
+import '../pcb/pcb_store.dart';
+import '../pcb/viewer3d/pcb_3d_screen.dart';
 import '../mcu/mcu_edit_request.dart';
+import '../mcu/cpu_asm.dart' show assembleCpu;
 import '../mcu/mcu_lang.dart' show compileSketch;
 import 'desktop/side_panels.dart';
 import 'circuit_file_io.dart' show kCircuitFileExtension, saveCircuitFileAs;
@@ -302,7 +312,13 @@ class _VoltSimScreenState extends State<VoltSimScreen>
   /// Ctrl+U in the code editor: put the edited code on the MCUs and run.
   void _uploadCode() {
     final bad = _codeSession.mcus
-        .where((c) => !compileSketch(_codeSession.codeOf(c)).ok)
+        .where((c) {
+          final code = _codeSession.codeOf(c);
+          // The VS8 CPU runs assembly; the others run Arduino-style C++.
+          return c.def.engineType == 'dgCpu'
+              ? !assembleCpu(code).ok
+              : !compileSketch(code).ok;
+        })
         .toList();
     if (bad.isNotEmpty) {
       _codeSession.select(bad.first.id);
@@ -619,6 +635,7 @@ class _VoltSimScreenState extends State<VoltSimScreen>
 
   @override
   void dispose() {
+    RailActions.instance.clearFor(this);
     HardwareKeyboard.instance.removeHandler(_handleKeyEvent);
     WidgetsBinding.instance.removeObserver(this);
     _stopSavingPrefs?.call();
@@ -903,6 +920,94 @@ class _VoltSimScreenState extends State<VoltSimScreen>
     }
   }
 
+  /// Opens the board editor: parts with real footprints, placed on a board.
+  void _openPcbEditor() {
+    if (board.components.isEmpty) {
+      _toast('Add some parts first.');
+      return;
+    }
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        fullscreenDialog: true,
+        builder: (_) => PcbEditorScreen(board: board, name: _name),
+      ),
+    );
+  }
+
+  /// Writes a KiCad netlist, a JLCPCB-style BOM and a SPICE netlist into a
+  /// folder the user chooses, so the circuit can be laid out as a PCB.
+  Future<void> _exportPcb() async {
+    if (board.components.isEmpty) {
+      _toast('Add some parts first.');
+      return;
+    }
+    try {
+      final result = await PcbFiles.exportAll(board, _name);
+      if (result != null) {
+        _toast('PCB files saved: $result');
+      }
+    } catch (e) {
+      _toast('Could not export: $e');
+    }
+  }
+
+  /// Opens the photo-like 3D view of the board saved by the PCB editor.
+  Future<void> _open3d() async {
+    if (board.components.isEmpty) {
+      _toast('Add some parts first.');
+      return;
+    }
+    try {
+      final saved = await PcbStore.load(_name);
+      if (saved == null) {
+        _toast('Open "PCB board" first: place the parts, route the tracks and save.');
+        return;
+      }
+      final layout = PcbLayout.fromDesign(PcbExport.build(board), saved: saved);
+      if (!mounted) return;
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          fullscreenDialog: true,
+          builder: (_) => Pcb3dScreen(layout: layout, name: _name),
+        ),
+      );
+    } catch (e) {
+      _toast('Could not open the 3D view: $e');
+    }
+  }
+
+  /// Writes Gerber and drill files from the board saved by the PCB editor.
+  Future<void> _exportGerber() async {
+    if (board.components.isEmpty) {
+      _toast('Add some parts first.');
+      return;
+    }
+    try {
+      final saved = await PcbStore.load(_name);
+      if (saved == null) {
+        _toast('Open "PCB board" first: place the parts, route the tracks and save.');
+        return;
+      }
+      final layout = PcbLayout.fromDesign(PcbExport.build(board), saved: saved);
+      if (layout.tracks.isEmpty) {
+        _toast('The board has no tracks yet. Route it in "PCB board" first.');
+        return;
+      }
+      final problems = PcbDrc.run(layout).length;
+      final result = await PcbGerberFiles.export(layout, _name);
+      if (result != null) {
+        _toast(
+          problems == 0
+              ? 'Gerber files saved: $result'
+              : 'Gerber files saved ($problems rule problems still open - '
+                    'check them in "PCB board"): $result',
+        );
+      }
+    } catch (e) {
+      _toast('Could not export Gerber files: $e');
+    }
+  }
+
   Future<void> _exportIc() async {
     final ic = await _pickIc('Export which IC?');
     if (ic == null) return;
@@ -1049,6 +1154,10 @@ class _VoltSimScreenState extends State<VoltSimScreen>
         const WbMenuItem.divider(),
         WbMenuItem('Save', shortcut: '${mod}S', onTap: _save),
         WbMenuItem('Save as...', shortcut: '${mod}Shift+S', onTap: _saveAs),
+        WbMenuItem('PCB board...', onTap: _openPcbEditor),
+        WbMenuItem('3D view of the board...', onTap: _open3d),
+        WbMenuItem('Gerber files for fabrication...', onTap: _exportGerber),
+        WbMenuItem('Export for PCB (KiCad, JLCPCB)...', onTap: _exportPcb),
         if (_merged) ...[
           const WbMenuItem.divider(),
           WbMenuItem('Save as IC...', onTap: _saveAsIc),
@@ -1241,6 +1350,28 @@ class _VoltSimScreenState extends State<VoltSimScreen>
     final kind = _merged
         ? 'Mixed'
         : (s is DigitalSimController ? 'Digital' : 'Analog');
+    RailActions.instance.setFor(this, [
+      RailAction(
+        Icons.developer_board_outlined,
+        'PCB board: place parts and route tracks',
+        _openPcbEditor,
+      ),
+      RailAction(
+        Icons.view_in_ar_outlined,
+        '3D view of the board',
+        _open3d,
+      ),
+      RailAction(
+        Icons.folder_zip_outlined,
+        'Gerber and drill files for a PCB maker (JLCPCB)',
+        _exportGerber,
+      ),
+      RailAction(
+        Icons.ios_share,
+        'Export for KiCad / JLCPCB (netlist, BOM, SPICE)',
+        _exportPcb,
+      ),
+    ]);
     return Scaffold(
       backgroundColor: kWbBg,
       body: Workbench(
@@ -1386,7 +1517,81 @@ class _VoltSimScreenState extends State<VoltSimScreen>
     // Not while a dialog or another screen is on top.
     final route = ModalRoute.of(context);
     if (route != null && !route.isCurrent) return false;
+    if (_keypadKey(e)) return true;
     return _onKey(e) == KeyEventResult.handled;
+  }
+
+  // Keys currently held on the computer keyboard -> keypad key they press.
+  final Map<LogicalKeyboardKey, String> _padDown = {};
+
+  /// The computer keyboard presses the keypad part while the simulation
+  /// runs: 0-9, A-D, * and # (also the number pad).
+  bool _keypadKey(KeyEvent e) {
+    if (!_merged || !widget.isActive) return false;
+    final k = e.logicalKey;
+    if (e is KeyUpEvent) {
+      final key = _padDown.remove(k);
+      if (key == null) return false;
+      sim.handleKeypadKey(key, false);
+      return true;
+    }
+    if (!sim.running || _typingInField()) return false;
+    final hk = HardwareKeyboard.instance;
+    if (hk.isControlPressed || hk.isMetaPressed || hk.isAltPressed) {
+      return false;
+    }
+    if (e is KeyRepeatEvent) return _padDown.containsKey(k);
+    final key = _keypadCharFor(k, hk.isShiftPressed);
+    if (key == null) return false;
+    if (!sim.handleKeypadKey(key, true)) return false;
+    _padDown[k] = key;
+    return true;
+  }
+
+  static String? _keypadCharFor(LogicalKeyboardKey k, bool shift) {
+    const digits = [
+      LogicalKeyboardKey.digit0,
+      LogicalKeyboardKey.digit1,
+      LogicalKeyboardKey.digit2,
+      LogicalKeyboardKey.digit3,
+      LogicalKeyboardKey.digit4,
+      LogicalKeyboardKey.digit5,
+      LogicalKeyboardKey.digit6,
+      LogicalKeyboardKey.digit7,
+      LogicalKeyboardKey.digit8,
+      LogicalKeyboardKey.digit9,
+    ];
+    const pad = [
+      LogicalKeyboardKey.numpad0,
+      LogicalKeyboardKey.numpad1,
+      LogicalKeyboardKey.numpad2,
+      LogicalKeyboardKey.numpad3,
+      LogicalKeyboardKey.numpad4,
+      LogicalKeyboardKey.numpad5,
+      LogicalKeyboardKey.numpad6,
+      LogicalKeyboardKey.numpad7,
+      LogicalKeyboardKey.numpad8,
+      LogicalKeyboardKey.numpad9,
+    ];
+    if (shift && k == LogicalKeyboardKey.digit8) return '*';
+    if (shift && k == LogicalKeyboardKey.digit3) return '#';
+    final d = digits.indexOf(k);
+    if (d >= 0) return '$d';
+    final n = pad.indexOf(k);
+    if (n >= 0) return '$n';
+    if (k == LogicalKeyboardKey.numpadMultiply ||
+        k == LogicalKeyboardKey.asterisk) {
+      return '*';
+    }
+    if (k == LogicalKeyboardKey.numberSign ||
+        k == LogicalKeyboardKey.numpadDivide) {
+      return '#';
+    }
+    if (k == LogicalKeyboardKey.keyA) return 'A';
+    if (k == LogicalKeyboardKey.keyB) return 'B';
+    if (k == LogicalKeyboardKey.keyC) return 'C';
+    if (k == LogicalKeyboardKey.keyD) return 'D';
+    return null;
   }
 
   KeyEventResult _onKey(KeyEvent e) {

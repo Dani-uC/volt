@@ -39,7 +39,9 @@ class _FloatingSpeedSliderState extends State<FloatingSpeedSlider> {
   static String _fmt(double s) {
     if (s >= 100) return '${s.toStringAsFixed(0)}×';
     if (s >= 10) return '${s.toStringAsFixed(1)}×';
-    return '${s.toStringAsFixed(2)}×';
+    if (s >= 0.01) return '${s.toStringAsFixed(2)}×';
+    if (s >= 0.001) return '${s.toStringAsFixed(3)}×';
+    return '${s.toStringAsExponential(1)}×';
   }
 
   @override

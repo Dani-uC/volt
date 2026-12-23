@@ -272,6 +272,9 @@ class SimulationSnapshot implements EngineEvent {
   /// Serial output and errors of microcontrollers since the last snapshot.
   final List<McuOutput> mcuOutput;
 
+  /// Character LCD screens that changed (label -> text), else empty.
+  final Map<String, String> displays;
+
   SimulationSnapshot(
     this.simTime,
     this.nodeVoltages,
@@ -286,6 +289,7 @@ class SimulationSnapshot implements EngineEvent {
     this.digitalEvents = const [],
     this.digitalValues = const [],
     this.mcuOutput = const [],
+    this.displays = const {},
   });
 }
 
@@ -2006,6 +2010,7 @@ void _engineMain(SendPort mainSendPort) {
       stepsPerSecond: state.stepsPerSecond,
       digitalEvents: state.mixed?.drainEvents() ?? const [],
       mcuOutput: state.mixed?.drainMcuOutput() ?? const [],
+      displays: state.mixed?.drainDisplays() ?? const {},
       digitalValues: state.mixed == null
           ? const []
           : [

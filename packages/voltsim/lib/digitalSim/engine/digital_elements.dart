@@ -2,6 +2,7 @@ import 'digital_circuit.dart';
 import 'digital_parts_info.dart';
 import '../../mcu/cpu_element.dart';
 import '../../mcu/mcu_element.dart';
+import '../../mcu/mcu_serial.dart';
 import 'logic.dart';
 
 int _asInt(Object? v, [int fallback = 0]) =>
@@ -847,6 +848,10 @@ DigitalElement? buildDigitalElement(
       return Register4Element(label, pins, params);
     case 'dgShift4':
       return Shift4Element(label, pins, params);
+    case 'dgKeypad':
+      return KeypadElement(label, pins, params);
+    case 'dgLcd16x4':
+      return Lcd16x4Element(label, pins, params);
     case 'dgLatch8':
       return Latch8Element(label, pins, params);
     case 'dgRegister8':
@@ -1003,5 +1008,149 @@ class Counter8Element extends PinnedElement with ClockEdge {
       driveBus(bits, _count);
       drive(11, logicOf(_count == 255));
     }
+  }
+}
+
+
+/// 4x4 matrix keypad. The microcontroller drives the columns C1-C4 (inputs
+/// of this part); the rows R1-R4 are outputs that rest high (as if pulled
+/// up) and follow a column's level while a key joining them is held.
+/// [value] is the set of held keys: bit (row * 4 + column).
+class KeypadElement extends DigitalElement implements InputElement {
+  KeypadElement(super.label, super.pins, super.params);
+
+  int _mask = 0;
+
+  @override
+  int get value => _mask;
+
+  @override
+  List<int> get inputPins => const [0, 1, 2, 3];
+
+  @override
+  List<int> get outputPins => const [4, 5, 6, 7];
+
+  @override
+  void setValue(int v) {
+    _mask = v & 0xFFFF;
+    evaluate();
+  }
+
+  @override
+  void start() => evaluate();
+
+  @override
+  void evaluate() {
+    for (var r = 0; r < 4; r++) {
+      var out = Logic.one;
+      for (var c = 0; c < 4; c++) {
+        if ((_mask >> (r * 4 + c)) & 1 == 0) continue;
+        if (readOr(c, Logic.one) == Logic.zero) out = Logic.zero;
+      }
+      drive(4 + r, out, delay: 0);
+    }
+  }
+}
+
+/// HD44780-style 16x4 character LCD. Pins: RS (0), E (1), D0-D7 (2-9).
+/// Write-only (leave RW out; it is tied to ground). Works in 4-bit mode
+/// (D4-D7 only) and 8-bit mode, and latches on the falling edge of E like
+/// the real controller.
+class Lcd16x4Element extends DigitalElement implements McuDisplayDevice {
+  Lcd16x4Element(super.label, super.pins, super.params);
+
+  static const int cols = 16;
+  static const int rows = 4;
+
+  final List<int> _ddram = List<int>.filled(128, 0x20);
+  int _addr = 0;
+  bool _increment = true;
+  bool _displayOn = true;
+  bool _eightBit = true;
+  bool _inCgram = false;
+  int _hiNibble = -1;
+  Logic _prevE = Logic.x;
+  bool _dirty = true;
+
+  @override
+  List<int> get inputPins => [for (var i = 0; i < 10; i++) i];
+
+  @override
+  List<int> get outputPins => const [];
+
+  @override
+  void start() => _dirty = true;
+
+  @override
+  void evaluate() {
+    final e = readIn(1);
+    final falling = _prevE == Logic.one && e == Logic.zero;
+    _prevE = e;
+    if (!falling) return;
+    final rs = readIn(0) == Logic.one;
+    var data = 0;
+    for (var i = 0; i < 8; i++) {
+      if (readIn(2 + i) == Logic.one) data |= 1 << i;
+    }
+    if (_eightBit) {
+      _process(data, rs);
+    } else {
+      final nibble = (data >> 4) & 0xF;
+      if (_hiNibble < 0) {
+        _hiNibble = nibble;
+      } else {
+        final byte = (_hiNibble << 4) | nibble;
+        _hiNibble = -1;
+        _process(byte, rs);
+      }
+    }
+  }
+
+  void _process(int b, bool rs) {
+    _dirty = true;
+    if (rs) {
+      if (!_inCgram) _ddram[_addr] = b;
+      _addr = (_addr + (_increment ? 1 : -1)) & 0x7F;
+      return;
+    }
+    if (b & 0x80 != 0) {
+      _addr = b & 0x7F;
+      _inCgram = false;
+    } else if (b & 0x40 != 0) {
+      _inCgram = true;
+    } else if (b & 0x20 != 0) {
+      final eight = b & 0x10 != 0;
+      if (eight != _eightBit) _hiNibble = -1;
+      _eightBit = eight;
+    } else if (b & 0x10 != 0) {
+      if (b & 0x08 == 0) _addr = (_addr + (b & 0x04 != 0 ? 1 : -1)) & 0x7F;
+    } else if (b & 0x08 != 0) {
+      _displayOn = b & 0x04 != 0;
+    } else if (b & 0x04 != 0) {
+      _increment = b & 0x02 != 0;
+    } else if (b & 0x02 != 0) {
+      _addr = 0;
+    } else if (b & 0x01 != 0) {
+      _ddram.fillRange(0, 128, 0x20);
+      _addr = 0;
+      _increment = true;
+    }
+  }
+
+  // Row starts in display memory, as on a 16x4 module.
+  static const List<int> _rowStart = [0x00, 0x40, 0x10, 0x50];
+
+  @override
+  String? takeFrame() {
+    if (!_dirty) return null;
+    _dirty = false;
+    final sb = StringBuffer();
+    for (var r = 0; r < rows; r++) {
+      for (var c = 0; c < cols; c++) {
+        final code = _displayOn ? _ddram[(_rowStart[r] + c) & 0x7F] : 0x20;
+        sb.writeCharCode(code < 32 || code > 126 ? 0x20 : code);
+      }
+    }
+    return sb.toString();
   }
 }

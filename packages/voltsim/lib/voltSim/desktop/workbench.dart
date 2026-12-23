@@ -10,6 +10,7 @@ import '../canvas_info.dart';
 import '../circuit_model.dart';
 import '../sim_view.dart';
 import 'workspace.dart';
+import 'rail_actions.dart';
 
 // The desktop window of VoltSim, laid out like VS Code:
 //
@@ -850,6 +851,8 @@ class _ActivityBar extends StatelessWidget {
               layout.codeOpen,
               layout.toggleCode,
             ),
+          for (final a in RailActions.instance.items)
+            _item(a.icon, a.tooltip, false, a.onTap),
           const Spacer(),
           _item(
             Icons.account_circle_outlined,

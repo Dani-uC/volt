@@ -62,6 +62,71 @@ class SimOutputPanelState extends State<SimOutputPanel> {
   /// Remembered vertical scale per channel, so auto-range doesn't jitter.
   final Map<int, _AxisView> _viewCache = {};
 
+  /// True: every channel with the same unit shares one V/div and centre, so
+  /// a small wave looks small next to a big one. False: each channel fits
+  /// the screen on its own (old behaviour).
+  bool _sharedScale = true;
+
+  /// Scales the user set by hand (V/div and position) per channel.
+  final Map<int, _AxisView> _manual = {};
+
+  /// What the painter showed last time, per channel (the buttons start from
+  /// it).
+  final Map<int, _AxisView> _shown = {};
+
+  static double _step125(double v, int dir) {
+    const seq = [1.0, 2.0, 5.0];
+    final e = (math.log(v) / math.ln10).floor();
+    final m = v / math.pow(10, e);
+    var i = 0;
+    var best = double.infinity;
+    for (var k = 0; k < 3; k++) {
+      final d = (math.log(seq[k]) - math.log(m)).abs();
+      if (d < best) {
+        best = d;
+        i = k;
+      }
+    }
+    var n = i + dir;
+    var exp = e;
+    if (n > 2) {
+      n = 0;
+      exp++;
+    }
+    if (n < 0) {
+      n = 2;
+      exp--;
+    }
+    return seq[n] * math.pow(10, exp).toDouble();
+  }
+
+  /// dir > 0: more units per division (trace gets smaller).
+  void _adjustVdiv(SimController sim, int dir) {
+    final t = _selectedTrace(sim);
+    final cur = t == null ? null : (_manual[t.id] ?? _shown[t.id]);
+    if (t == null || cur == null) return;
+    setState(() => _manual[t.id] = _AxisView(_step125(cur.vdiv, dir), cur.center));
+  }
+
+  /// dir > 0 moves the trace up the screen.
+  void _moveTrace(SimController sim, int dir) {
+    final t = _selectedTrace(sim);
+    final cur = t == null ? null : (_manual[t.id] ?? _shown[t.id]);
+    if (t == null || cur == null) return;
+    setState(
+      () => _manual[t.id] = _AxisView(cur.vdiv, cur.center - dir * cur.vdiv * 0.5),
+    );
+  }
+
+  void _autoScale(SimController sim) {
+    final t = _selectedTrace(sim);
+    if (t == null) return;
+    setState(() {
+      _manual.remove(t.id);
+      _viewCache.remove(t.id);
+    });
+  }
+
   bool _collapsed = false;
   bool _showReadouts = true;
   bool _nodesOpen = true;
@@ -93,7 +158,7 @@ class SimOutputPanelState extends State<SimOutputPanel> {
   double _effectiveTimePerDiv(SimController sim) =>
       _timePerDiv ??
       niceCeil125(
-        math.max(1e-6, _autoWallSeconds * sim.timeScale / 10.0),
+        math.max(1e-10, _autoWallSeconds * sim.timeScale / 10.0),
       ).clamp(kTimePerDivSteps.first, kTimePerDivSteps.last).toDouble();
 
   void _stepTimeBase(SimController sim, int direction) {
@@ -346,6 +411,9 @@ class SimOutputPanelState extends State<SimOutputPanel> {
                       window: _effectiveTimePerDiv(sim) * 10.0,
                       compact: true,
                       viewCache: _viewCache,
+                      sharedScale: _sharedScale,
+                      manual: _manual,
+                      shown: _shown,
                     ),
                   ),
                 ),
@@ -583,6 +651,9 @@ class SimOutputPanelState extends State<SimOutputPanel> {
                       compact: false,
                       cursorX: _cursorX,
                       viewCache: _viewCache,
+                      sharedScale: _sharedScale,
+                      manual: _manual,
+                      shown: _shown,
                     ),
                   ),
                 ),
@@ -722,6 +793,44 @@ class SimOutputPanelState extends State<SimOutputPanel> {
             tooltip: 'Clear recorded waveforms',
             onPressed: sim.clearScopeData,
           ),
+          const SizedBox(width: 6),
+          _TinyIconButton(
+            icon: Icons.compare_arrows,
+            tooltip: _sharedScale
+                ? 'Same V/div for all channels: ON (true amplitudes). '
+                      'Click for separate auto-scale'
+                : 'Separate auto-scale per channel. Click for same V/div',
+            active: _sharedScale,
+            onPressed: () => setState(() {
+              _sharedScale = !_sharedScale;
+              _manual.clear();
+            }),
+          ),
+          _TinyIconButton(
+            icon: Icons.unfold_less,
+            tooltip: 'Selected channel: more per division (smaller trace)',
+            onPressed: () => _adjustVdiv(sim, 1),
+          ),
+          _TinyIconButton(
+            icon: Icons.unfold_more,
+            tooltip: 'Selected channel: less per division (bigger trace)',
+            onPressed: () => _adjustVdiv(sim, -1),
+          ),
+          _TinyIconButton(
+            icon: Icons.arrow_upward,
+            tooltip: 'Move selected channel up',
+            onPressed: () => _moveTrace(sim, 1),
+          ),
+          _TinyIconButton(
+            icon: Icons.arrow_downward,
+            tooltip: 'Move selected channel down',
+            onPressed: () => _moveTrace(sim, -1),
+          ),
+          _TinyIconButton(
+            icon: Icons.restart_alt,
+            tooltip: 'Auto-scale selected channel',
+            onPressed: () => _autoScale(sim),
+          ),
           if (_cursorX != null)
             _TinyIconButton(
               icon: Icons.highlight_off,
@@ -764,6 +873,7 @@ class SimOutputPanelState extends State<SimOutputPanel> {
     Widget item(String label, String value) => Padding(
       padding: const EdgeInsets.only(right: 14),
       child: RichText(
+        softWrap: false,
         text: TextSpan(
           style: const TextStyle(fontSize: 11, fontFamily: 'monospace'),
           children: [
@@ -784,11 +894,13 @@ class SimOutputPanelState extends State<SimOutputPanel> {
       );
     }
 
-    return SizedBox(
-      height: 18,
-      child: ListView(
-        scrollDirection: Axis.horizontal,
-        children: [
+    // A wrapping flow: every value keeps its own space and, when the panel
+    // is narrow, drops onto the next line instead of overlapping or hiding
+    // off the side.
+    return Wrap(
+      spacing: 0,
+      runSpacing: 3,
+      children: [
           item('Now', formatEngineering(stats.last, unit)),
           item('Max', formatEngineering(stats.max, unit)),
           item('Min', formatEngineering(stats.min, unit)),
@@ -800,8 +912,7 @@ class SimOutputPanelState extends State<SimOutputPanel> {
             item('T', formatSeconds(stats.period!)),
           if (stats.duty != null)
             item('Duty', '${(stats.duty! * 100).toStringAsFixed(1)} %'),
-        ],
-      ),
+      ],
     );
   }
 
@@ -809,7 +920,8 @@ class SimOutputPanelState extends State<SimOutputPanel> {
     if (s >= 100) return '${s.toStringAsFixed(0)}×';
     if (s >= 10) return '${s.toStringAsFixed(1)}×';
     if (s >= 0.1) return '${s.toStringAsFixed(2)}×';
-    return '${s.toStringAsFixed(3)}×';
+    if (s >= 0.001) return '${s.toStringAsFixed(3)}×';
+    return '${s.toStringAsExponential(1)}×';
   }
 
   static String _formatCount(double n) {
@@ -881,8 +993,15 @@ class _ScopePainter extends CustomPainter {
     required this.window,
     required this.compact,
     required this.viewCache,
+    required this.sharedScale,
+    required this.manual,
+    required this.shown,
     this.cursorX,
   });
+
+  final bool sharedScale;
+  final Map<int, _AxisView> manual;
+  final Map<int, _AxisView> shown;
 
   final List<ScopeTrace> traces;
   final Map<int, String> names;
@@ -930,9 +1049,30 @@ class _ScopePainter extends CustomPainter {
     final t0 = tEnd - window;
 
     // Per-channel vertical views.
-    final views = <int, _AxisView>{
-      for (final t in traces) t.id: _viewFor(t, t0, t1),
-    };
+    final views = <int, _AxisView>{};
+    if (sharedScale && traces.length > 1) {
+      final groups = <String, List<ScopeTrace>>{};
+      for (final t in traces) {
+        groups.putIfAbsent(t.unit, () => <ScopeTrace>[]).add(t);
+      }
+      for (final g in groups.values) {
+        final v = g.length > 1 ? _sharedViewFor(g, t0, t1) : null;
+        for (final t in g) {
+          views[t.id] = v ?? _viewFor(t, t0, t1);
+        }
+      }
+    } else {
+      for (final t in traces) {
+        views[t.id] = _viewFor(t, t0, t1);
+      }
+    }
+    for (final t in traces) {
+      final m = manual[t.id];
+      if (m != null) views[t.id] = m;
+    }
+    shown
+      ..clear()
+      ..addAll(views);
 
     canvas.save();
     canvas.clipRect(plot);
@@ -985,19 +1125,16 @@ class _ScopePainter extends CustomPainter {
     return y.clamp(plot.top - 2000, plot.bottom + 2000).toDouble();
   }
 
-  _AxisView _viewFor(ScopeTrace trace, double t0, double t1) {
-    final stats = computeTraceStats(trace.buffer, t0, t1);
-    if (stats == null) return viewCache[trace.id] ?? const _AxisView(1.0, 0.0);
-
-    final range = stats.max - stats.min;
-    final mid = (stats.max + stats.min) / 2.0;
-    final magnitude = math.max(stats.max.abs(), stats.min.abs());
+  /// Picks V/div and centre that fit [lo]..[hi], keeping [prev] while the
+  /// signal still fits comfortably (like a real scope, no hopping).
+  _AxisView _fit(double lo0, double hi0, _AxisView? prev) {
+    final range = hi0 - lo0;
+    final mid = (hi0 + lo0) / 2.0;
+    final magnitude = math.max(hi0.abs(), lo0.abs());
     final isDc = range < 1e-12 || range < magnitude * 0.02;
 
     double vdiv;
     if (isDc) {
-      // Essentially DC: scale from the signal's magnitude so it stays on
-      // screen with a sensible reference.
       vdiv = niceCeil125(math.max(magnitude, 1e-9) / 3.0);
     } else {
       // Fit the waveform inside ~6.4 of the 8 vertical divisions.
@@ -1005,22 +1142,42 @@ class _ScopePainter extends CustomPainter {
     }
     final wanted = _AxisView(vdiv, (mid / vdiv).round() * vdiv);
 
-    // Hysteresis: like a real scope, keep the current V/div and position
-    // while the waveform still fits comfortably, so the trace doesn't hop
-    // between scales on every frame.
-    final prev = viewCache[trace.id];
     if (prev != null) {
       final span = prev.vdiv * _vDiv;
       final lo = prev.center - span / 2;
       final hi = prev.center + span / 2;
-      final fits = stats.min >= lo + span * 0.04 && stats.max <= hi - span * 0.04;
+      final fits = lo0 >= lo + span * 0.04 && hi0 <= hi - span * 0.04;
       final visible = range >= span * 0.12;
       if (fits && (visible || (isDc && wanted.vdiv == prev.vdiv))) {
         return prev;
       }
     }
-    viewCache[trace.id] = wanted;
     return wanted;
+  }
+
+  _AxisView _viewFor(ScopeTrace trace, double t0, double t1) {
+    final stats = computeTraceStats(trace.buffer, t0, t1);
+    if (stats == null) return viewCache[trace.id] ?? const _AxisView(1.0, 0.0);
+    final v = _fit(stats.min, stats.max, viewCache[trace.id]);
+    viewCache[trace.id] = v;
+    return v;
+  }
+
+  /// One view for several channels with the same unit, so their heights can
+  /// be compared honestly.
+  _AxisView? _sharedViewFor(List<ScopeTrace> group, double t0, double t1) {
+    var lo = double.infinity, hi = -double.infinity;
+    for (final t in group) {
+      final s = computeTraceStats(t.buffer, t0, t1);
+      if (s == null) continue;
+      if (s.min < lo) lo = s.min;
+      if (s.max > hi) hi = s.max;
+    }
+    if (!lo.isFinite || !hi.isFinite) return null;
+    final key = group.first.unit == 'A' ? -2 : -1;
+    final v = _fit(lo, hi, viewCache[key]);
+    viewCache[key] = v;
+    return v;
   }
 
   Path _appendRaw(

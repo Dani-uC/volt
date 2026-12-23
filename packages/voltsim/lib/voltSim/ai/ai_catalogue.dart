@@ -223,5 +223,11 @@ String? _mixedNote(String? engineType) => switch (engineType) {
   'dgCpu' =>
     'VS8 8-bit microprocessor; the "code" param is VS8 assembly. Wire its '
         'A bus and D bus to RAM 256x8 and I/O parts.',
+  'dgKeypad' =>
+    '4x4 matrix keypad driven from the computer keyboard. The MCU drives the '
+        'columns C1-C4 low one at a time and reads rows R1-R4 (rows rest high).',
+  'dgLcd16x4' =>
+    '16x4 character LCD (HD44780). Wire RS, E and D4-D7 to MCU pins and use '
+        'LiquidCrystal lcd(rs, en, d4, d5, d6, d7) in the sketch.',
   _ => null,
 };

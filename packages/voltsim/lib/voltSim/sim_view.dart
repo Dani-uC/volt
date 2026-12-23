@@ -95,6 +95,10 @@ abstract class SimView extends ChangeNotifier {
   /// pin is steady. Used so PWM-driven LEDs glow instead of flicker.
   double? digitalDutyAtPin(PinRef pin) => null;
 
+  /// A computer key was pressed or released; true when a keypad part in the
+  /// circuit took it. [key] is one of 0-9, A-D, * or #.
+  bool handleKeypadKey(String key, bool down) => false;
+
   /// Human-readable state of [component] for the properties panel
   /// (e.g. "Q = 1"), or null when there is nothing to show.
   String? stateText(PlacedComponent component) => null;

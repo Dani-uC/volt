@@ -347,6 +347,18 @@ double niceCeil125(double value) {
 
 /// Standard time/div ladder used by the scope (seconds per division).
 const List<double> kTimePerDivSteps = <double>[
+  1e-10,
+  2e-10,
+  5e-10,
+  1e-9,
+  2e-9,
+  5e-9,
+  1e-8,
+  2e-8,
+  5e-8,
+  1e-7,
+  2e-7,
+  5e-7,
   1e-6,
   2e-6,
   5e-6,

@@ -23,7 +23,68 @@ void loop() {
 }
 ''';
 
+const String kMcuKeypadLcdSketch = '''// Keypad 4x4 + LCD 16x4.
+// Wire: keypad C1-C4 -> A0-A3, keypad R1-R4 -> D6-D9,
+//       LCD RS -> D12, E -> D11, D4 -> D5, D5 -> D4, D6 -> D3, D7 -> D2
+// While the simulation runs, press 0-9, A-D, * and # on your keyboard.
+#include <LiquidCrystal.h>
+
+LiquidCrystal lcd(12, 11, 5, 4, 3, 2);
+
+const int ROWS[4] = {6, 7, 8, 9};
+const int COLS[4] = {A0, A1, A2, A3};
+const char KEYS[16] = {'1','2','3','A','4','5','6','B',
+                       '7','8','9','C','*','0','#','D'};
+char last = 0;
+int count = 0;
+
+char scanKeys() {
+  for (int c = 0; c < 4; c++) {
+    digitalWrite(COLS[c], LOW);
+    for (int r = 0; r < 4; r++) {
+      if (digitalRead(ROWS[r]) == LOW) {
+        digitalWrite(COLS[c], HIGH);
+        return KEYS[r * 4 + c];
+      }
+    }
+    digitalWrite(COLS[c], HIGH);
+  }
+  return 0;
+}
+
+void setup() {
+  for (int i = 0; i < 4; i++) {
+    pinMode(ROWS[i], INPUT_PULLUP);
+    pinMode(COLS[i], OUTPUT);
+    digitalWrite(COLS[i], HIGH);
+  }
+  lcd.begin(16, 4);
+  lcd.print("Press a key:");
+}
+
+void loop() {
+  char k = scanKeys();
+  if (k != 0 && k != last) {
+    lcd.setCursor(0, 1);
+    lcd.print("Key: ");
+    lcd.print(k);
+    lcd.setCursor(0, 2);
+    lcd.print("Presses: ");
+    count++;
+    lcd.print(count);
+    lcd.print("   ");
+  }
+  last = k;
+  delay(20);
+}
+''';
+
 const List<McuExample> kMcuExamples = [
+  McuExample(
+    'Keypad and LCD',
+    'Read a 4x4 keypad (use your keyboard) and show keys on a 16x4 LCD.',
+    kMcuKeypadLcdSketch,
+  ),
   McuExample('Blink', 'Flash an LED on pin 13.', kMcuStarterSketch),
   McuExample(
     'Button and LED',
