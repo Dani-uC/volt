@@ -1632,22 +1632,22 @@ void main() {
       }
     });
 
-    engine.loadCircuit(1, [
+    engine.loadCircuit(2, [
       ComponentSpec('voltageSource', 'V1', [1, 0], {'volts': 5.0}),
-      ComponentSpec('resistor', 'R1', [1, 0], {'ohms': 1000.0}),
-      ComponentSpec('capacitor', 'C1', [1, 0], {'farads': 1e-6}),
+      ComponentSpec('resistor', 'R1', [1, 2], {'ohms': 1000.0}),
+      ComponentSpec('diode', 'D1', [2, 0], {}),
     ]);
 
     await Future<void>.delayed(const Duration(milliseconds: 200));
 
-    engine.setValue('C1', 2e-6);
+    engine.setValue('D1', 2.0);
 
     await Future<void>.delayed(const Duration(milliseconds: 200));
 
     expect(errors, hasLength(1));
     expect(
       errors.first.message,
-      contains('Capacitor has no live-adjustable value'),
+      contains('Diode has no live-adjustable value'),
     );
 
     await subscription.cancel();

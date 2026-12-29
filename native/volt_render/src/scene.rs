@@ -49,6 +49,9 @@ pub struct SceneIn {
     pub holes: Vec<[f32; 3]>,
     #[serde(default)]
     pub parts: Vec<PartIn>,
+    /// Board edge corners (editor frame). Empty means a w x h rectangle.
+    #[serde(default)]
+    pub outline: Vec<[f32; 2]>,
 }
 
 fn default_t() -> f32 {
@@ -110,6 +113,8 @@ pub struct Scene {
     pub silk: Layer,
     /// Hole centres in the 3D frame (y up) and radii.
     pub holes: Vec<(f32, f32, f32)>,
+    /// Board edge corners in the 3D frame.
+    pub outline: Vec<(f32, f32)>,
     pub bvh: Bvh,
     pub mats: Vec<Mat>,
     pub ground_z: f32,
@@ -147,6 +152,12 @@ impl Scene {
             .map(|p| (p[0], h - p[1], p[2] * 0.5))
             .collect();
 
+        let outline: Vec<(f32, f32)> = if input.outline.len() >= 3 {
+            input.outline.iter().map(|p| (p[0], h - p[1])).collect()
+        } else {
+            vec![(0.0, 0.0), (w, 0.0), (w, h), (0.0, h)]
+        };
+
         let mut b = Builder::new(t, h);
         for p in &input.parts {
             parts::add_part(&mut b, p);
@@ -165,6 +176,7 @@ impl Scene {
             open_bot,
             silk,
             holes,
+            outline,
             bvh,
             mats,
             ground_z: -5.0,
@@ -181,6 +193,18 @@ impl Scene {
             }
         }
         false
+    }
+
+    fn on_board(&self, x: f32, y: f32) -> bool {
+        let mut inside = false;
+        let mut b = self.outline[self.outline.len() - 1];
+        for &a in &self.outline {
+            if (a.1 > y) != (b.1 > y) && x < (b.0 - a.0) * (y - a.1) / (b.1 - a.1) + a.0 {
+                inside = !inside;
+            }
+            b = a;
+        }
+        inside
     }
 
     fn board_hit(&self, ray: &Ray) -> Option<(f32, V3, Surface)> {
@@ -207,32 +231,30 @@ impl Scene {
                     continue;
                 }
                 let p = ray.o + ray.d * t;
-                if p.x >= 0.0 && p.x <= self.w && p.y >= 0.0 && p.y <= self.h && !self.in_hole(p.x, p.y) {
+                if self.on_board(p.x, p.y) && !self.in_hole(p.x, p.y) {
                     consider(t, n, s);
                 }
             }
         }
 
-        // Four edges.
-        for (axis, pos, sign) in [(0usize, 0.0f32, -1.0f32), (0, self.w, 1.0), (1, 0.0, -1.0), (1, self.h, 1.0)] {
-            let d = ray.d.axis(axis);
-            if d.abs() < 1e-9 || d * sign >= 0.0 {
+        // Walls along the outline.
+        for i in 0..self.outline.len() {
+            let a = self.outline[i];
+            let c = self.outline[(i + 1) % self.outline.len()];
+            let (ex, ey) = (c.0 - a.0, c.1 - a.1);
+            let den = ray.d.x * ey - ray.d.y * ex;
+            if den.abs() < 1e-9 {
                 continue;
             }
-            let t = (pos - ray.o.axis(axis)) / d;
-            if t <= EPS {
+            let (ax, ay) = (a.0 - ray.o.x, a.1 - ray.o.y);
+            let t = (ax * ey - ay * ex) / den;
+            let u = (ax * ray.d.y - ay * ray.d.x) / den;
+            if t <= EPS || !(0.0..=1.0).contains(&u) {
                 continue;
             }
-            let p = ray.o + ray.d * t;
-            let other = if axis == 0 { p.y } else { p.x };
-            let lim = if axis == 0 { self.h } else { self.w };
-            if p.z >= 0.0 && p.z <= self.t && other >= 0.0 && other <= lim {
-                let mut n = V3::ZERO;
-                match axis {
-                    0 => n.x = sign,
-                    _ => n.y = sign,
-                }
-                consider(t, n, Surface::BoardEdge);
+            let z = ray.o.z + ray.d.z * t;
+            if z >= 0.0 && z <= self.t {
+                consider(t, v3(ey, -ex, 0.0).norm(), Surface::BoardEdge);
             }
         }
 

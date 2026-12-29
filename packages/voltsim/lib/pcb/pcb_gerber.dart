@@ -1,8 +1,9 @@
 import 'dart:math' as math;
-import 'dart:ui' show Offset;
+import 'dart:ui' show Offset, Rect;
 
 import 'pcb_footprints.dart';
 import 'pcb_layout.dart';
+import 'pcb_pour.dart';
 import 'pcb_routing.dart';
 
 /// One output file: a name and its text.
@@ -53,6 +54,12 @@ class GerberExport {
       layer == kTopLayer ? 'Copper,L1,Top' : 'Copper,L2,Bot',
       'Positive',
     );
+    for (final f in PourFiller.fill(l)) {
+      if (f.pour.layer != layer) continue;
+      for (final r in f.rects) {
+        g.region(r);
+      }
+    }
     for (final part in l.parts) {
       for (final pad in part.footprint.pads) {
         if (layer == kBottomLayer && !pad.isThrough) continue;
@@ -114,13 +121,8 @@ class GerberExport {
 
   static String _outline(PcbLayout l) {
     final g = _Gerber(l.height, 'Profile,NP', 'Positive');
-    g.stroke('C,0.100000', [
-      const Offset(0, 0),
-      Offset(l.width, 0),
-      Offset(l.width, l.height),
-      Offset(0, l.height),
-      const Offset(0, 0),
-    ]);
+    final o = l.outline;
+    g.stroke('C,0.100000', [...o, o.first]);
     return g.finish();
   }
 
@@ -271,6 +273,18 @@ class _Gerber {
   static String _n(double mm) => (mm * 1e6).round().toString();
 
   String _at(Offset p) => 'X${_n(p.dx)}Y${_n(height - p.dy)}';
+
+  /// A filled rectangle of copper.
+  void region(Rect r) {
+    _body
+      ..writeln('G36*')
+      ..writeln('${_at(r.topLeft)}D02*')
+      ..writeln('${_at(r.topRight)}D01*')
+      ..writeln('${_at(r.bottomRight)}D01*')
+      ..writeln('${_at(r.bottomLeft)}D01*')
+      ..writeln('${_at(r.topLeft)}D01*')
+      ..writeln('G37*');
+  }
 
   void flash(String def, Offset at) {
     _use(def);

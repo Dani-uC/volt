@@ -128,7 +128,7 @@ class PcbVia {
   });
 
   final int id;
-  final double x, y;
+  double x, y;
   final String net;
   final double diameter;
   final double drill;
@@ -160,6 +160,60 @@ class PcbVia {
       drill: drill.isFinite && drill > 0 ? drill : 0.4,
     );
   }
+}
+
+/// A copper pour: an area on one layer filled with a net's copper, keeping
+/// clear of everything else.
+class PcbPour {
+  PcbPour({required this.id, required this.layer, required this.net, List<Offset> points = const []})
+    : points = List.of(points);
+
+  final int id;
+  final int layer;
+  final String net;
+
+  /// Corners of the area. Empty means the whole board.
+  final List<Offset> points;
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'layer': layer,
+    'net': net,
+    'pts': [
+      for (final p in points) [p.dx, p.dy],
+    ],
+  };
+
+  static PcbPour? fromJson(Object? v) {
+    if (v is! Map) return null;
+    final id = v['id'], net = v['net'], pts = v['pts'];
+    if (id is! num || net is! String || pts is! List) return null;
+    final points = <Offset>[
+      for (final p in pts)
+        if (p is List && p.length >= 2 && p[0] is num && p[1] is num)
+          Offset((p[0] as num).toDouble(), (p[1] as num).toDouble()),
+    ];
+    if (points.isNotEmpty && points.length < 3) return null;
+    return PcbPour(
+      id: id.toInt(),
+      layer: v['layer'] == kBottomLayer ? kBottomLayer : kTopLayer,
+      net: net,
+      points: points,
+    );
+  }
+}
+
+/// True when [p] is inside the closed polygon [poly].
+bool pointInPolygon(Offset p, List<Offset> poly) {
+  var inside = false;
+  for (var i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    final a = poly[i], b = poly[j];
+    if ((a.dy > p.dy) != (b.dy > p.dy) &&
+        p.dx < (b.dx - a.dx) * (p.dy - a.dy) / (b.dy - a.dy) + a.dx) {
+      inside = !inside;
+    }
+  }
+  return inside;
 }
 
 // ----------------------------------------------------------------------

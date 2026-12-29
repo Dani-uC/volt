@@ -60,6 +60,9 @@ class PlacedPart {
   Offset turnPoint(double px, double py) => _turn(px, py);
 }
 
+/// The outline of the board.
+enum BoardShape { rectangle, rounded, circle, custom }
+
 /// The board: outline size, placed parts and which pad is on which net.
 class PcbLayout {
   PcbLayout({this.width = 60, this.height = 40});
@@ -67,6 +70,102 @@ class PcbLayout {
   double width;
   double height;
   final List<PlacedPart> parts = [];
+
+  BoardShape shape = BoardShape.rectangle;
+
+  /// Corners of a [BoardShape.custom] board.
+  final List<Offset> customOutline = [];
+
+  /// Copper pours, filled in the order they were added.
+  final List<PcbPour> pours = [];
+
+  /// The board edge as a closed polygon.
+  List<Offset> get outline {
+    final w = width, h = height;
+    switch (shape) {
+      case BoardShape.custom:
+        if (customOutline.length >= 3) return customOutline;
+      case BoardShape.circle:
+        return [
+          for (var i = 0; i < 64; i++)
+            Offset(
+              w / 2 + w / 2 * math.cos(i * math.pi / 32),
+              h / 2 + h / 2 * math.sin(i * math.pi / 32),
+            ),
+        ];
+      case BoardShape.rounded:
+        final r = math.min(3.0, math.min(w, h) / 4);
+        List<Offset> arc(double cx, double cy, int quarter) => [
+          for (var i = 0; i <= 8; i++)
+            Offset(
+              cx + r * math.cos((quarter + i / 8) * math.pi / 2),
+              cy + r * math.sin((quarter + i / 8) * math.pi / 2),
+            ),
+        ];
+        return [
+          ...arc(w - r, h - r, 0),
+          ...arc(r, h - r, 1),
+          ...arc(r, r, 2),
+          ...arc(w - r, r, 3),
+        ];
+      case BoardShape.rectangle:
+        break;
+    }
+    return [Offset.zero, Offset(w, 0), Offset(w, h), Offset(0, h)];
+  }
+
+  /// True when the whole of [r] is on the board.
+  bool containsRect(Rect r) {
+    final o = outline;
+    final c = r.deflate(1e-6);
+    for (final p in [c.topLeft, c.topRight, c.bottomRight, c.bottomLeft]) {
+      if (!pointInPolygon(p, o)) return false;
+    }
+    for (var i = 0; i < o.length; i++) {
+      if (distSegRect(o[i], o[(i + 1) % o.length], c) == 0) return false;
+    }
+    return true;
+  }
+
+  /// Makes [points] the board edge. Everything is shifted if needed so that
+  /// no corner has a negative position.
+  void setCustomOutline(List<Offset> points) {
+    if (points.length < 3) return;
+    var minX = points.first.dx, minY = points.first.dy;
+    for (final p in points) {
+      minX = math.min(minX, p.dx);
+      minY = math.min(minY, p.dy);
+    }
+    final d = Offset(math.max(0.0, -minX), math.max(0.0, -minY));
+    if (d != Offset.zero) _translate(d);
+    customOutline
+      ..clear()
+      ..addAll([for (final p in points) p + d]);
+    shape = BoardShape.custom;
+    width = customOutline.map((p) => p.dx).reduce(math.max);
+    height = customOutline.map((p) => p.dy).reduce(math.max);
+  }
+
+  void _translate(Offset d) {
+    for (final p in parts) {
+      p.x += d.dx;
+      p.y += d.dy;
+    }
+    for (final t in tracks) {
+      for (var i = 0; i < t.points.length; i++) {
+        t.points[i] += d;
+      }
+    }
+    for (final v in vias) {
+      v.x += d.dx;
+      v.y += d.dy;
+    }
+    for (final q in pours) {
+      for (var i = 0; i < q.points.length; i++) {
+        q.points[i] += d;
+      }
+    }
+  }
 
   /// Copper tracks and vias drawn by the user.
   final List<PcbTrack> tracks = [];
@@ -85,7 +184,16 @@ class PcbLayout {
   /// Changes whenever a part, track or via moves or changes, so results that
   /// depend on them can be reused until then.
   int get signature {
-    final h = <Object>[width, height];
+    final h = <Object>[width, height, shape.index];
+    for (final p in customOutline) {
+      h..add(p.dx)..add(p.dy);
+    }
+    for (final q in pours) {
+      h..add(q.id)..add(q.layer)..add(q.net);
+      for (final p in q.points) {
+        h..add(p.dx)..add(p.dy);
+      }
+    }
     for (final p in parts) {
       h..add(p.ref)..add(p.x)..add(p.y)..add(p.rotation);
     }
@@ -127,6 +235,8 @@ class PcbLayout {
     final h = saved?['height'];
     if (w is num && w > 5) layout.width = w.toDouble();
     if (h is num && h > 5) layout.height = h.toDouble();
+
+    layout._readShape(saved);
 
     final known = <String, Map<String, dynamic>>{};
     final list = saved?['parts'];
@@ -192,12 +302,64 @@ class PcbLayout {
         }
       }
     }
+    final savedPours = saved?['pours'];
+    if (savedPours is List) {
+      for (final e in savedPours) {
+        final q = PcbPour.fromJson(e);
+        if (q != null && liveNets.contains(q.net)) {
+          layout.pours.add(q);
+          top = math.max(top, q.id);
+        }
+      }
+    }
     final next = saved?['nextId'];
     layout._nextId = math.max(top + 1, next is num ? next.toInt() : 1);
     return layout;
   }
 
+  void _readShape(Map<String, dynamic>? saved) {
+    final s = saved?['shape'];
+    shape = BoardShape.values.firstWhere((v) => v.name == s, orElse: () => BoardShape.rectangle);
+    customOutline.clear();
+    final pts = saved?['outline'];
+    if (pts is List) {
+      for (final p in pts) {
+        if (p is List && p.length >= 2 && p[0] is num && p[1] is num) {
+          customOutline.add(Offset((p[0] as num).toDouble(), (p[1] as num).toDouble()));
+        }
+      }
+    }
+  }
+
+  /// Puts back a state made by [toJson] of this same board (undo and redo).
+  void restore(Map<String, dynamic> saved) {
+    width = (saved['width'] as num).toDouble();
+    height = (saved['height'] as num).toDouble();
+    _readShape(saved);
+    for (final e in saved['parts'] as List) {
+      final p = partByRef((e as Map)['ref'] as String);
+      if (p == null) continue;
+      p.x = (e['x'] as num).toDouble();
+      p.y = (e['y'] as num).toDouble();
+      p.rotation = (e['rot'] as num).toInt();
+    }
+    tracks
+      ..clear()
+      ..addAll((saved['tracks'] as List).map(PcbTrack.fromJson).whereType<PcbTrack>());
+    vias
+      ..clear()
+      ..addAll((saved['vias'] as List).map(PcbVia.fromJson).whereType<PcbVia>());
+    pours
+      ..clear()
+      ..addAll((saved['pours'] as List).map(PcbPour.fromJson).whereType<PcbPour>());
+  }
+
   Map<String, dynamic> toJson() => {
+    'shape': shape.name,
+    'outline': [
+      for (final p in customOutline) [p.dx, p.dy],
+    ],
+    'pours': [for (final q in pours) q.toJson()],
     'format': 'voltsim-pcb',
     'version': 1,
     'width': width,
@@ -252,13 +414,9 @@ class PcbLayout {
   /// of the board.
   Set<String> problemRefs() {
     final bad = <String>{};
-    final board = Rect.fromLTWH(0, 0, width, height);
     for (var i = 0; i < parts.length; i++) {
       final a = parts[i].bounds;
-      if (a.left < board.left ||
-          a.top < board.top ||
-          a.right > board.right ||
-          a.bottom > board.bottom) {
+      if (!containsRect(a)) {
         bad.add(parts[i].ref);
       }
       for (var j = i + 1; j < parts.length; j++) {
@@ -333,12 +491,16 @@ class PcbLayout {
 
   /// Minimum board that holds all parts with a [margin] around them.
   void fitBoardToParts({double margin = 4}) {
+    if (shape == BoardShape.custom) return; // drawn by hand: leave it
     final r = partsBounds();
-    final dx = margin - r.left, dy = margin - r.top;
-    for (final p in parts) {
-      p.x += dx;
-      p.y += dy;
+    if (shape == BoardShape.circle) {
+      final d = (Offset(r.width, r.height).distance + 2 * margin).ceilToDouble();
+      _translate(Offset(d / 2, d / 2) - r.center);
+      width = height = d;
+      return;
     }
+    final dx = margin - r.left, dy = margin - r.top;
+    _translate(Offset(dx, dy));
     width = math.max(10, (r.width + 2 * margin).ceilToDouble());
     height = math.max(10, (r.height + 2 * margin).ceilToDouble());
   }

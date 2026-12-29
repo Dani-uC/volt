@@ -3,6 +3,7 @@ import 'dart:ui' show Offset, Rect;
 
 import 'pcb_footprints.dart';
 import 'pcb_layout.dart';
+import 'pcb_pour.dart';
 import 'pcb_routing.dart';
 
 enum CopperKind { pad, track, via }
@@ -132,7 +133,7 @@ class PcbDrc {
   }
 
   /// For each item, the id of the group of touching copper it belongs to.
-  static List<int> groups(List<CopperItem> items) {
+  static List<int> groups(List<CopperItem> items, [List<PourFill> fills = const []]) {
     final parent = List<int>.generate(items.length, (i) => i);
     final boxes = [for (final it in items) it.shape.bounds.inflate(0.01)];
     for (var i = 0; i < items.length; i++) {
@@ -141,6 +142,15 @@ class PcbDrc {
         if (!boxes[i].overlaps(boxes[j])) continue;
         if (items[i].shape.gapTo(items[j].shape) <= _touch) {
           final a = _find(parent, i), b = _find(parent, j);
+          if (a != b) parent[a] = b;
+        }
+      }
+    }
+    // A pour joins everything each of its pieces touches.
+    for (final f in fills) {
+      for (final island in f.islands) {
+        for (final i in island.skip(1)) {
+          final a = _find(parent, island.first), b = _find(parent, i);
           if (a != b) parent[a] = b;
         }
       }
@@ -159,7 +169,7 @@ class PcbDrc {
     final sig = l.signature;
     if (identical(_cacheLayout, l) && _cacheSig == sig) return _cacheWires;
     final items = PcbDrc.items(l);
-    final group = groups(items);
+    final group = groups(items, PourFiller.fill(l));
 
     // Pad centres, grouped by net.
     final byNet = <String, List<(Offset, int)>>{};
@@ -293,14 +303,20 @@ class PcbDrc {
     }
 
     // Copper near or over the board edge.
-    final inner = Rect.fromLTWH(0, 0, l.width, l.height).deflate(rules.edgeClearance);
+    final outline = l.outline;
+    bool nearEdge(CopperShape s) {
+      if (!pointInPolygon(s.bounds.center, outline)) return true;
+      for (var i = 0; i < outline.length; i++) {
+        final edge = CopperShape.capsule(outline[i], outline[(i + 1) % outline.length], 0);
+        if (s.gapTo(edge) < rules.edgeClearance - 1e-9) return true;
+      }
+      return false;
+    }
+
     final edgeSeen = <String>{};
     for (final it in items) {
       final b = it.shape.bounds;
-      if (b.left < inner.left - 1e-9 ||
-          b.top < inner.top - 1e-9 ||
-          b.right > inner.right + 1e-9 ||
-          b.bottom > inner.bottom + 1e-9) {
+      if (nearEdge(it.shape)) {
         if (edgeSeen.add(it.label)) {
           issues.add(
             DrcIssue(

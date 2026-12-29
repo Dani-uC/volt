@@ -293,10 +293,20 @@ class _ComponentPropertiesPanelState extends State<ComponentPropertiesPanel> {
       case 'forwardResistance':
       case 'reverseResistance':
       case 'transresistance':
+      case 'rs':
+      case 'rb':
+      case 'rc':
+      case 're':
         return 'Ω';
       case 'farads':
       case 'motionalCapacitance':
       case 'shuntCapacitance':
+      case 'cj0':
+      case 'cje':
+      case 'cjc':
+      case 'cgs':
+      case 'cgd':
+      case 'cds':
         return 'F';
       case 'henries':
       case 'motionalInductance':
@@ -321,6 +331,8 @@ class _ComponentPropertiesPanelState extends State<ComponentPropertiesPanel> {
       case 'referenceVoltage':
       case 'heldVoltage':
       case 'clampVoltage':
+      case 'vaf':
+      case 'bv':
         return 'V';
       case 'amps':
       case 'rmsAmps':
@@ -328,6 +340,7 @@ class _ComponentPropertiesPanelState extends State<ComponentPropertiesPanel> {
       case 'peakCurrent':
       case 'referenceCurrent':
       case 'idss':
+      case 'bodyIs':
         return 'A';
       case 'frequencyHz':
         return 'Hz';
@@ -336,6 +349,9 @@ class _ComponentPropertiesPanelState extends State<ComponentPropertiesPanel> {
       case 'delay':
       case 'riseTime':
       case 'fallTime':
+      case 'tt':
+      case 'tf':
+      case 'tr':
         return 's';
       case 'temperatureK':
       case 'referenceTemperatureK':

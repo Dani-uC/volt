@@ -53,3 +53,5 @@ app.*.map.json
 *.keystore
 
 /android/key.properties
+# Widget Preview related
+.widget_preview/

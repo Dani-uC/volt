@@ -195,7 +195,18 @@ fn hit_box(o: vec3<f32>, d: vec3<f32>, c: vec3<f32>, a0: vec3<f32>, a1: vec3<f32
         if (t1 < tout) { tout = t1; }
         if (tin > tout) { return miss(); }
     }
-    if (tin > EPS) { return H(tin, nin); }
+    if (tin > EPS) {
+        // Rounded edge: bend the normal near the box's edges.
+        let q = rel + d * tin;
+        let br = min(0.3 * min(h.x, min(h.y, h.z)), 0.14);
+        let s = vec3<f32>(dot(q, a0), dot(q, a1), dot(q, a2));
+        let e = max(abs(s) - (h - vec3<f32>(br)), vec3<f32>(0.0)) * sign(s);
+        let soft = a0 * e.x + a1 * e.y + a2 * e.z;
+        var n = nin;
+        if (dot(soft, soft) > 1e-12) { n = normalize(soft); }
+        if (dot(n, d) >= 0.0) { n = nin; }
+        return H(tin, n);
+    }
     return miss();
 }
 
@@ -364,6 +375,19 @@ fn in_hole(x: f32, y: f32) -> bool {
     return false;
 }
 
+fn on_board(x: f32, y: f32) -> bool {
+    var inside = false;
+    var b = S[P.prim.z + P.prim.w - 1u];
+    for (var i = 0u; i < P.prim.w; i = i + 1u) {
+        let a = S[P.prim.z + i];
+        if ((a.y > y) != (b.y > y)) {
+            if (x < (b.x - a.x) * (y - a.y) / (b.y - a.y) + a.x) { inside = !inside; }
+        }
+        b = a;
+    }
+    return inside;
+}
+
 fn board_hit(o: vec3<f32>, d: vec3<f32>) -> Hit {
     let bw = P.board.x;
     let bh = P.board.y;
@@ -378,7 +402,7 @@ fn board_hit(o: vec3<f32>, d: vec3<f32>) -> Hit {
             let t = (bt - o.z) / d.z;
             if (t > EPS) {
                 let p = o + d * t;
-                if (p.x >= 0.0 && p.x <= bw && p.y >= 0.0 && p.y <= bh && !in_hole(p.x, p.y) && t < tb) {
+                if (on_board(p.x, p.y) && !in_hole(p.x, p.y) && t < tb) {
                     tb = t; bn = vec3<f32>(0.0, 0.0, 1.0); bs = SURF_TOP;
                 }
             }
@@ -388,34 +412,30 @@ fn board_hit(o: vec3<f32>, d: vec3<f32>) -> Hit {
             let t = (0.0 - o.z) / d.z;
             if (t > EPS) {
                 let p = o + d * t;
-                if (p.x >= 0.0 && p.x <= bw && p.y >= 0.0 && p.y <= bh && !in_hole(p.x, p.y) && t < tb) {
+                if (on_board(p.x, p.y) && !in_hole(p.x, p.y) && t < tb) {
                     tb = t; bn = vec3<f32>(0.0, 0.0, -1.0); bs = SURF_BOTTOM;
                 }
             }
         }
     }
 
-    // four edges
-    for (var e = 0; e < 4; e = e + 1) {
-        var axis = 0;
-        var pos = 0.0;
-        var sgn = -1.0;
-        if (e == 1) { pos = bw; sgn = 1.0; }
-        if (e == 2) { axis = 1; }
-        if (e == 3) { axis = 1; pos = bh; sgn = 1.0; }
-        var dv = d.x;
-        var ov = o.x;
-        if (axis == 1) { dv = d.y; ov = o.y; }
-        if (abs(dv) < 1e-9 || dv * sgn >= 0.0) { continue; }
-        let t = (pos - ov) / dv;
-        if (t <= EPS) { continue; }
-        let p = o + d * t;
-        var other = p.y;
-        var lim = bh;
-        if (axis == 1) { other = p.x; lim = bw; }
-        if (p.z >= 0.0 && p.z <= bt && other >= 0.0 && other <= lim && t < tb) {
+    // walls along the outline
+    for (var i = 0u; i < P.prim.w; i = i + 1u) {
+        let a = S[P.prim.z + i];
+        let c = S[P.prim.z + (i + 1u) % P.prim.w];
+        let ex = c.x - a.x;
+        let ey = c.y - a.y;
+        let den = d.x * ey - d.y * ex;
+        if (abs(den) < 1e-9) { continue; }
+        let ax = a.x - o.x;
+        let ay = a.y - o.y;
+        let t = (ax * ey - ay * ex) / den;
+        let u = (ax * d.y - ay * d.x) / den;
+        if (t <= EPS || u < 0.0 || u > 1.0) { continue; }
+        let z = o.z + d.z * t;
+        if (z >= 0.0 && z <= bt && t < tb) {
             tb = t;
-            if (axis == 0) { bn = vec3<f32>(sgn, 0.0, 0.0); } else { bn = vec3<f32>(0.0, sgn, 0.0); }
+            bn = vec3<f32>(normalize(vec2<f32>(ey, -ex)), 0.0);
             bs = SURF_EDGE;
         }
     }
@@ -566,27 +586,116 @@ fn g1(n_dot: f32, a2: f32) -> f32 {
     return 2.0 * n_dot / (n_dot + sqrt(a2 + (1.0 - a2) * c2));
 }
 
+fn box_dir(i: u32) -> vec3<f32> {
+    var a = array<vec3<f32>, 4>(vec3<f32>(-0.55, -0.45, 0.70), vec3<f32>(0.80, 0.15, 0.58), vec3<f32>(0.0, 0.0, 1.0), vec3<f32>(0.20, 0.90, 0.35));
+    return normalize(a[i]);
+}
+
+fn box_rad(i: u32) -> f32 {
+    var a = array<f32, 4>(0.36, 0.50, 0.60, 0.32);
+    return a[i];
+}
+
+fn box_le(i: u32) -> vec3<f32> {
+    var a = array<vec3<f32>, 4>(vec3<f32>(10.0, 9.6, 9.0), vec3<f32>(1.6, 1.8, 2.2), vec3<f32>(1.4, 1.4, 1.45), vec3<f32>(4.5, 4.6, 5.0));
+    return a[i];
+}
+
+fn box_light(d: vec3<f32>) -> vec3<f32> {
+    var c = vec3<f32>(0.0);
+    for (var i = 0u; i < 4u; i = i + 1u) { c = c + softbox(d, box_dir(i), box_rad(i), box_le(i)); }
+    return c;
+}
+
+fn box_solid(i: u32) -> f32 {
+    return 2.0 * PI * (1.0 - cos(box_rad(i)));
+}
+
+fn box_power(i: u32) -> f32 {
+    return lum(box_le(i)) * box_solid(i);
+}
+
+fn all_power() -> f32 {
+    return box_power(0u) + box_power(1u) + box_power(2u) + box_power(3u);
+}
+
+fn light_pdf(d: vec3<f32>) -> f32 {
+    let total = all_power();
+    var pdf = 0.0;
+    for (var i = 0u; i < 4u; i = i + 1u) {
+        if (dot(d, box_dir(i)) >= cos(box_rad(i))) { pdf = pdf + box_power(i) / total / box_solid(i); }
+    }
+    return pdf;
+}
+
+fn light_sample() -> vec3<f32> {
+    let total = all_power();
+    var u = rnd();
+    var i = 0u;
+    loop {
+        if (i >= 3u) { break; }
+        let p = box_power(i) / total;
+        if (u < p) { break; }
+        u = u - p;
+        i = i + 1u;
+    }
+    let axis = box_dir(i);
+    let cos_t = 1.0 - rnd() * (1.0 - cos(box_rad(i)));
+    let sin_t = sqrt(max(1.0 - cos_t * cos_t, 0.0));
+    let phi = 2.0 * PI * rnd();
+    return normalize(onb_t(axis) * (sin_t * cos(phi)) + onb_b(axis) * (sin_t * sin(phi)) + axis * cos_t);
+}
+
+fn spec_chance(m: Mat, n_dot_v: f32) -> f32 {
+    let f0 = vec3<f32>(0.04) * (1.0 - m.metallic) + m.base * m.metallic;
+    let spec_w = clamp(lum(schlick(f0, n_dot_v)), 0.0, 1.0);
+    let diff_w = lum(m.base * (1.0 - m.metallic)) * (1.0 - spec_w);
+    let total = spec_w + diff_w;
+    if (total < 1e-6) { return -1.0; }
+    return clamp(spec_w / total, 0.05, 1.0);
+}
+
+struct Eval {
+    f: vec3<f32>,
+    pdf: f32,
+}
+
+fn eval(m: Mat, n: vec3<f32>, v: vec3<f32>, l: vec3<f32>) -> Eval {
+    let n_dot_v = max(dot(n, v), 1e-4);
+    let n_dot_l = dot(n, l);
+    let p_spec = spec_chance(m, n_dot_v);
+    if (n_dot_l <= 0.0 || p_spec < 0.0) { return Eval(vec3<f32>(0.0), 0.0); }
+    let f0 = vec3<f32>(0.04) * (1.0 - m.metallic) + m.base * m.metallic;
+    let h = normalize(v + l);
+    let n_dot_h = max(dot(n, h), 0.0);
+    let v_dot_h = max(dot(v, h), 1e-4);
+    let alpha = max(m.rough * m.rough, 0.0015);
+    let a2 = alpha * alpha;
+    // 1 - n_dot_h^2 taken from the cross product keeps precision on the GPU.
+    let cr = cross(n, h);
+    let k = dot(cr, cr) + a2 * n_dot_h * n_dot_h;
+    let dist = a2 / max(PI * k * k, 1e-12);
+    let spec = schlick(f0, v_dot_h) * (dist * g1(n_dot_l, a2) * g1(n_dot_v, a2) / (4.0 * n_dot_v));
+    let diffuse = m.base * (1.0 - m.metallic) * ((1.0 - lum(schlick(f0, n_dot_v))) * n_dot_l / PI);
+    let pdf = p_spec * dist * n_dot_h / (4.0 * v_dot_h) + (1.0 - p_spec) * n_dot_l / PI;
+    return Eval(spec + diffuse, pdf);
+}
+
 struct Bounce {
     ok: bool,
     dir: vec3<f32>,
     w: vec3<f32>,
+    pdf: f32,
 }
 
 fn bounce(m: Mat, n: vec3<f32>, v: vec3<f32>) -> Bounce {
-    let none = Bounce(false, vec3<f32>(0.0), vec3<f32>(0.0));
+    let none = Bounce(false, vec3<f32>(0.0), vec3<f32>(0.0), 0.0);
     let n_dot_v = max(dot(n, v), 1e-4);
-    let f0 = vec3<f32>(0.04) * (1.0 - m.metallic) + m.base * m.metallic;
-    let f = schlick(f0, n_dot_v);
-    let diffuse = m.base * (1.0 - m.metallic);
-
-    let spec_w = clamp(lum(f), 0.0, 1.0);
-    let diff_w = lum(diffuse) * (1.0 - spec_w);
-    let total = spec_w + diff_w;
-    if (total < 1e-6) { return none; }
-    let p_spec = clamp(spec_w / total, 0.05, 1.0);
+    let p_spec = spec_chance(m, n_dot_v);
+    if (p_spec < 0.0) { return none; }
     let t = onb_t(n);
     let b = onb_b(n);
-
+    var l: vec3<f32>;
     if (rnd() < p_spec) {
         let alpha = max(m.rough * m.rough, 0.0015);
         let a2 = alpha * alpha;
@@ -596,23 +705,18 @@ fn bounce(m: Mat, n: vec3<f32>, v: vec3<f32>) -> Bounce {
         let cos_t = sqrt(max((1.0 - u2) / (1.0 + (a2 - 1.0) * u2), 0.0));
         let sin_t = sqrt(max(1.0 - cos_t * cos_t, 0.0));
         let h = normalize(t * (sin_t * cos(phi)) + b * (sin_t * sin(phi)) + n * cos_t);
-        let v_dot_h = dot(v, h);
-        if (v_dot_h <= 0.0) { return none; }
-        let l = h * (2.0 * v_dot_h) - v;
-        let n_dot_l = dot(n, l);
-        if (n_dot_l <= 0.0) { return none; }
-        let g = g1(n_dot_l, a2) * g1(n_dot_v, a2);
-        let fr = schlick(f0, v_dot_h);
-        let w = fr * (g * v_dot_h / (n_dot_v * max(cos_t, 1e-4)));
-        return Bounce(true, normalize(l), w / p_spec);
+        if (dot(v, h) <= 0.0) { return none; }
+        l = normalize(h * (2.0 * dot(v, h)) - v);
+    } else {
+        let u1 = rnd();
+        let u2 = rnd();
+        let r = sqrt(u1);
+        let phi = 2.0 * PI * u2;
+        l = normalize(t * (r * cos(phi)) + b * (r * sin(phi)) + n * sqrt(max(1.0 - u1, 0.0)));
     }
-    let u1 = rnd();
-    let u2 = rnd();
-    let r = sqrt(u1);
-    let phi = 2.0 * PI * u2;
-    let l = normalize(t * (r * cos(phi)) + b * (r * sin(phi)) + n * sqrt(max(1.0 - u1, 0.0)));
-    let w = diffuse * (1.0 - lum(f));
-    return Bounce(true, l, w / (1.0 - p_spec));
+    let e = eval(m, n, v, l);
+    if (e.pdf <= 1e-8) { return none; }
+    return Bounce(true, l, e.f / e.pdf, e.pdf);
 }
 
 fn trace(o0: vec3<f32>, d0: vec3<f32>, ground: bool) -> vec3<f32> {
@@ -620,11 +724,17 @@ fn trace(o0: vec3<f32>, d0: vec3<f32>, ground: bool) -> vec3<f32> {
     var d = d0;
     var through = vec3<f32>(1.0);
     var light = vec3<f32>(0.0);
+    var last_pdf = 0.0;
     for (var depth = 0; depth < i32(P.prim.y); depth = depth + 1) {
         let hit = intersect(o, d, ground);
         if (hit.t <= 0.0) {
-            var e = environment(d);
-            if (depth == 0) { e = backdrop(d); }
+            var e = backdrop(d);
+            if (depth > 0) {
+                let pl = light_pdf(d);
+                let w = last_pdf * last_pdf / (last_pdf * last_pdf + pl * pl);
+                let boxes = box_light(d);
+                e = environment(d) - boxes + boxes * w;
+            }
             light = light + through * e;
             break;
         }
@@ -635,9 +745,23 @@ fn trace(o0: vec3<f32>, d0: vec3<f32>, ground: bool) -> vec3<f32> {
         var sn = ms.n;
         if (dot(sn, n) < 0.2) { sn = n; }
         if (maxc(ms.m.emit) > 0.0) { light = light + through * ms.m.emit; }
+
+        let l = light_sample();
+        if (dot(l, n) > 0.0) {
+            let ev = eval(ms.m, sn, -d, l);
+            let pl = light_pdf(l);
+            if (ev.pdf > 0.0 && pl > 0.0) {
+                if (intersect(p + n * 2e-3, l, ground).t <= 0.0) {
+                    let w = pl * pl / (pl * pl + ev.pdf * ev.pdf);
+                    light = light + through * ev.f * box_light(l) * (w / pl);
+                }
+            }
+        }
+
         let bo = bounce(ms.m, sn, -d);
         if (!bo.ok) { break; }
         if (dot(bo.dir, n) <= 0.0) { break; }
+        last_pdf = bo.pdf;
         through = through * bo.w;
         if (!(maxc(abs(through)) < 1e20)) { break; }
         if (depth >= 2) {
@@ -693,7 +817,7 @@ fn env_rough(d: vec3<f32>, rough: f32) -> vec3<f32> {
 }
 
 fn preview(o: vec3<f32>, d: vec3<f32>) -> vec3<f32> {
-    let hit = intersect(o, d, false);
+    let hit = intersect(o, d, P.cnt.y != 0u);
     if (hit.t <= 0.0) { return vec3<f32>(0.0); }
     let p = o + d * hit.t;
     var n = hit.n;
@@ -731,7 +855,6 @@ fn preview(o: vec3<f32>, d: vec3<f32>) -> vec3<f32> {
     let r = reflect(d, sn);
     var spec = env_rough(r, m.rough);
     if (dot(r, n) < 0.0) { spec = spec * 0.0; }
-    // crude contact darkening so parts do not float
     return diffuse * (1.0 - lum(f)) * irr + f * spec;
 }
 

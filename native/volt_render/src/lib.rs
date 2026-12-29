@@ -20,7 +20,7 @@ pub use render::{Camera, Engine, Renderer};
 use std::os::raw::c_char;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 4;
 
 /// What the C side holds on to.
 pub struct Handle {

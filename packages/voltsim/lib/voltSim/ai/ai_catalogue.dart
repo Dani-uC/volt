@@ -90,7 +90,7 @@ const Map<String, List<String>> kAnalogPinRoles = {
   'voltageControlledSwitch': ['terminal a', 'terminal b', 'control'],
   'currentControlledSwitch': ['terminal a', 'terminal b', 'control'],
   // behavioural blocks with a documented hookup
-  'timer555': ['VCC', 'GND', 'trigger', 'threshold', 'output'],
+  'timer555': ['VCC', 'GND', 'trigger', 'threshold', 'output', 'discharge'],
   'voltageRegulator': ['input', 'output', 'ground'],
   'adjustableVoltageRegulator': ['input', 'output', 'ground'],
 };
@@ -98,7 +98,7 @@ const Map<String, List<String>> kAnalogPinRoles = {
 /// Caveats the model must respect for specific parts.
 const Map<String, String> kAnalogNotes = {
   'timer555':
-      'live comparator/latch model (pins VCC, GND, trigger, threshold, output): wire the usual external R/C network to build a real astable or monostable; needs a small time step for fast clocks',
+      'live comparator/latch model (pins VCC, GND, trigger, threshold, output, discharge): wire the usual external R/C network, with discharge between the timing resistors, to build a real astable or monostable',
   'battery': 'polarity convention not guaranteed; prefer "DC voltage source" for supplies',
   'generator': 'prefer "DC voltage source" for supplies',
   'photovoltaic': 'still a static current-source equivalent',

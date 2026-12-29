@@ -194,7 +194,7 @@ class LiveCoil extends LiveElement {
 // Relay
 // ---------------------------------------------------------------------
 
-class LiveRelay extends LiveElement {
+class LiveRelay extends LiveElement implements EventSource {
   LiveRelay(
     int coilA,
     int coilB,
@@ -256,6 +256,12 @@ class LiveRelay extends LiveElement {
       _rl.rhs(dt),
     );
     stampConductance(A, liveNodes[2], liveNodes[3], _contactConductance);
+  }
+
+  @override
+  void eventValues(Solution s, List<double> out) {
+    final i = s.branchCurrent(this).abs();
+    out.add(_energised ? i - dropOutCurrent : pullInCurrent - i);
   }
 
   @override
@@ -708,7 +714,8 @@ class LiveSaturableInductor extends LiveElement implements NonlinearElement {
 // Controlled switch
 // ---------------------------------------------------------------------
 
-class LiveControlledSwitch extends LiveElement implements NonlinearElement {
+class LiveControlledSwitch extends LiveElement
+    implements NonlinearElement, EventSource {
   LiveControlledSwitch(
     int a,
     int b,
@@ -780,6 +787,13 @@ class LiveControlledSwitch extends LiveElement implements NonlinearElement {
     }
     // i = g * vab flows a -> c.
     stampLaw(A, b, a, c, [a, c, ctl], [g, -g, kc], -kc * vc0);
+  }
+
+  @override
+  void eventValues(Solution s, List<double> out) {
+    if (forcedOn) return;
+    final m = _measure(s.voltage(liveNodes[2]));
+    out.add(_latched ? m - offThreshold : onThreshold - m);
   }
 
   @override

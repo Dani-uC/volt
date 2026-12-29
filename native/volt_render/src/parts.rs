@@ -24,6 +24,10 @@ pub struct PartIn {
     /// [x, y, drill, width, height] in the editor's frame, already turned.
     #[serde(default)]
     pub pads: Vec<[f32; 5]>,
+    /// Printed text as strokes [ax, ay, bx, by], letters 1 unit high,
+    /// centred on 0,0 with y down.
+    #[serde(default)]
+    pub mark: Vec<[f32; 4]>,
 }
 
 pub struct Builder {
@@ -212,14 +216,54 @@ pub fn add_part(b: &mut Builder, part: &PartIn) {
         diode(b, &pads);
     } else if name.starts_with("C_Disc") {
         disc_cap(b, &pads);
+        let (p1, p2) = (pads[0].p, pads[pads.len() - 1].p);
+        let axis = (p2 - p1).norm().cross(UP).norm();
+        let mid = (p1 + p2) * 0.5;
+        // Both faces, so it can be read from either side.
+        for side in [axis, -axis] {
+            mark(b, &part.mark, v3(mid.x, mid.y, b.zt + 3.6) + side * 1.0, side, 3.8, 1.3);
+        }
     } else if name.starts_with("LED") {
         led(b, part, &pads, centre);
     } else if name.starts_with("TO-92") {
         to92(b, &pads, ux, uy);
+        // On the flat face.
+        let m = if pads.len() >= 3 { pads[1].p } else { pads[0].p };
+        let face = v3(m.x, m.y, b.zt + 2.9) + uy * 1.35;
+        mark(b, &part.mark, face, uy, 4.0, 1.0);
     } else if name.starts_with("TO-220") {
         to220(b, &pads, ux, uy);
+        let m = if pads.len() >= 3 { pads[1].p } else { pads[0].p };
+        let face = v3(m.x, m.y, b.zt + 8.5) + uy * 2.25;
+        mark(b, &part.mark, face, uy, 8.0, 1.8);
     } else {
         header(b, &pads, ux, uy);
+    }
+}
+
+/// Prints `strokes` on an upright face that points along `out`, shrinking
+/// the text if it is wider than `max_w` mm.
+fn mark(b: &mut Builder, strokes: &[[f32; 4]], face: V3, out: V3, max_w: f32, height: f32) {
+    let half = strokes.iter().fold(0.0f32, |a, s| a.max(s[0].abs()).max(s[2].abs()));
+    if half <= 0.0 {
+        return;
+    }
+    let k = height.min(max_w * 0.5 / half);
+    // Left to right for someone looking at the face.
+    let right = UP.cross(out).norm();
+    let ink = b.mat(plastic(srgb(205, 205, 200), 0.55));
+    let at = |x: f32, y: f32| face + right * (x * k) - UP * (y * k);
+    for s in strokes {
+        let (p, q) = (at(s[0], s[1]), at(s[2], s[3]));
+        let d = q - p;
+        let len = d.len();
+        if len < 1e-4 {
+            continue;
+        }
+        let along = d / len;
+        let across = out.cross(along).norm();
+        let w = 0.07 * k;
+        b.boxy((p + q) * 0.5, [along, across, out], v3(len * 0.5 + w, w, 0.012), ink);
     }
 }
 

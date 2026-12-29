@@ -137,7 +137,12 @@ mixin NewtonLimiting {
   bool get limitedThisIteration => _limitedThisIteration;
   void clearLimitFlag() => _limitedThisIteration = false;
   void _flagLimited() => _limitedThisIteration = true;
-  bool get limitingActive => _limitingActive;
+  bool get limitingActive => _limitingActive && !_limitingPaused;
+  bool _limitingPaused = false;
+
+  /// Makes [stamp] linearize exactly at the given voltages for a moment,
+  /// without losing the limiter's memory.
+  void pauseLimiting(bool paused) => _limitingPaused = paused;
 
   /// Forget previous-iteration junction voltages (start of a Newton run).
   void resetLimitState();
@@ -184,11 +189,220 @@ abstract class TransientElement {
   void updateState(Solution s);
 }
 
+/// Local truncation error estimate for an element with one stored state (a
+/// capacitor's voltage, an inductor's current), used to size timesteps.
+mixin TruncationError {
+  double _x1 = 0, _x2 = 0, _h1 = 0, _h2 = 0, _peak = 0;
+  int _points = 0;
+
+  /// The stored state now, and what it would be after solution [s].
+  double get stateValue;
+  double stateIn(Solution s);
+
+  /// Smallest error worth resolving, in volts or amps.
+  double get stateAbsTol;
+
+  /// Estimated error of a step of [h] seconds ending in [s], divided by the
+  /// allowed error. Above 1 the step is too long.
+  double truncationRatio(Solution s, double h, double relTol) {
+    if (_points < 2) return 0;
+    final x0 = stateValue, x = stateIn(s);
+    final d1a = (x - x0) / h, d1b = (x0 - _x1) / _h1, d1c = (_x1 - _x2) / _h2;
+    final d2a = (d1a - d1b) / (h + _h1), d2b = (d1b - d1c) / (_h1 + _h2);
+    // Trapezoidal rule: error = h^3 x''' / 12, and x''' = 6 * third difference.
+    final error = h * h * h / 2 * ((d2a - d2b) / (h + _h1 + _h2)).abs();
+    final size = math.max(_peak, x.abs());
+    return error / (relTol * size + stateAbsTol);
+  }
+
+  /// Call before the state advances by [h].
+  void rememberState(double h) {
+    _x2 = _x1;
+    _h2 = _h1;
+    _x1 = stateValue;
+    _h1 = h;
+    _peak = math.max(_peak, _x1.abs());
+    if (_points < 2) _points++;
+  }
+
+  /// Forget the past after a jump, and integrate the next step with backward
+  /// Euler so the trapezoidal rule cannot ring on it.
+  void restartIntegration();
+
+  void clearHistory() => _points = 0;
+}
+
+/// A part that changes state when a signal reaches a level. Error-controlled
+/// stepping finds the moment inside the step instead of waiting for its end.
+abstract class EventSource {
+  /// Adds one value per level being watched: positive before the event,
+  /// negative once it has happened.
+  void eventValues(Solution s, List<double> out);
+}
+
+/// A part whose impedance depends on frequency. AC analysis starts from the
+/// stamp at the operating point (real part [g], imaginary part [b]) and calls
+/// this to add the part's behaviour at [omega] rad/s.
+abstract class SmallSignal {
+  void stampAC(List<List<double>> g, List<List<double>> b, double omega, Solution op);
+}
+
+/// Adds admittance value [y] between two nodes.
+void _addBetween(List<List<double>> m, int p, int n, double y) {
+  if (p != 0) m[p - 1][p - 1] += y;
+  if (n != 0) m[n - 1][n - 1] += y;
+  if (p != 0 && n != 0) {
+    m[p - 1][n - 1] -= y;
+    m[n - 1][p - 1] -= y;
+  }
+}
+
+/// A source with jumps or corners that a step should not stride over.
+abstract class Breakpoints {
+  /// The first edge later than [t] + [margin].
+  double nextBreakpoint(double t, double margin);
+
+  /// Longest step that still follows the shape of the waveform.
+  double get maxStep;
+}
+
+/// Edge and step limits shared by the voltage and current waveform sources.
+mixin WaveformTiming implements Breakpoints {
+  SourceWaveform get waveform;
+  double get frequency;
+  double get phaseRadians;
+  double get dutyCycle;
+  double get delay;
+  double get riseTime;
+  double get fallTime;
+  double get pulseWidth;
+  double get period;
+
+  @override
+  double get maxStep => switch (waveform) {
+    SourceWaveform.sine ||
+    SourceWaveform.triangle ||
+    SourceWaveform.sawtooth => 1 / (32 * frequency),
+    _ => double.infinity,
+  };
+
+  @override
+  double nextBreakpoint(double t, double margin) {
+    final after = t + margin;
+    var next = double.infinity;
+    void consider(double edge) {
+      if (edge > after && edge < next) next = edge;
+    }
+
+    if (waveform == SourceWaveform.pulse) {
+      final k = math.max(0, ((after - delay) / period).floor());
+      for (var c = k; c <= k + 1; c++) {
+        final start = delay + c * period;
+        consider(start);
+        consider(start + riseTime);
+        consider(start + riseTime + pulseWidth);
+        consider(start + riseTime + pulseWidth + fallTime);
+      }
+      return next;
+    }
+    final corners = switch (waveform) {
+      SourceWaveform.square => [0.0, dutyCycle],
+      SourceWaveform.triangle => [0.0, 0.5],
+      SourceWaveform.sawtooth => [0.0],
+      _ => const <double>[],
+    };
+    final shift = phaseRadians / (2 * math.pi);
+    for (final c in corners) {
+      final k = (after * frequency + shift - c).floorToDouble();
+      consider((k + c - shift) / frequency);
+      consider((k + 1 + c - shift) / frequency);
+    }
+    return next;
+  }
+}
+
 /// Marker for elements that need Newton-Raphson iteration to solve
 /// (anything with an exponential or piecewise current-voltage law).
 /// Circuit uses this only to give a clearer error if solve() (the plain
 /// linear path) is called on a circuit that actually needs solveDC().
 abstract class NonlinearElement {}
+
+// ---------------------------------------------------------------------
+// STORED CHARGE AND TEMPERATURE
+// ---------------------------------------------------------------------
+
+/// Devices that store charge. [initializeCharge] takes the DC operating
+/// point so that a transient starts from the charge already there.
+abstract class ChargeStorage implements TransientElement {
+  void initializeCharge(Solution operatingPoint);
+}
+
+/// History of one stored charge. Integrates with the second-order backward
+/// difference formula: unlike the trapezoidal rule it does not ring when the
+/// step is far longer than the junction's time constant.
+class ChargeState {
+  double _q1 = 0, _q2 = 0, _h1 = 0, _a0 = 0, _history = 0;
+  int _points = 1;
+
+  /// Current into the charge at the last accepted point.
+  double current = 0;
+
+  /// For a step of [h], the current is a0 * charge + history.
+  (double, double) companion(double h) {
+    if (_points < 2 || h > 2 * _h1) {
+      _a0 = 1 / h;
+      _history = -_q1 / h;
+    } else {
+      _a0 = (2 * h + _h1) / (h * (h + _h1));
+      _history = -(h + _h1) / (h * _h1) * _q1 + h / (_h1 * (h + _h1)) * _q2;
+    }
+    return (_a0, _history);
+  }
+
+  void commit(double charge, double h) {
+    current = _a0 * charge + _history;
+    _q2 = _q1;
+    _q1 = charge;
+    _h1 = h;
+    if (_points < 2) _points++;
+  }
+
+  void reset(double charge) {
+    _q1 = charge;
+    _points = 1;
+    current = 0;
+  }
+}
+
+/// Charge and capacitance of a reverse-biasable junction (SPICE CJO, VJ, M,
+/// with the usual straight-line continuation above half the built-in voltage).
+(double, double) depletionCharge(double v, double cj0, double vj, double m) {
+  if (cj0 <= 0) return (0, 0);
+  const fc = 0.5;
+  if (v < fc * vj) {
+    final base = 1 - v / vj;
+    final c = cj0 * math.pow(base, -m);
+    return (cj0 * vj / (1 - m) * (1 - math.pow(base, 1 - m)), c);
+  }
+  final f1 = vj / (1 - m) * (1 - math.pow(1 - fc, 1 - m));
+  final f2 = math.pow(1 - fc, 1 + m);
+  final f3 = 1 - fc * (1 + m);
+  final q = cj0 * (f1 + (f3 * (v - fc * vj) + m / (2 * vj) * (v * v - fc * fc * vj * vj)) / f2);
+  return (q, cj0 / f2 * (f3 + m * v / vj));
+}
+
+/// Device temperature reference, matching the default thermal voltage.
+const double kNominalTemperature = 300.0;
+
+/// Thermal voltage kT/q at [kelvin].
+double thermalVoltage(double kelvin) => kelvin == kNominalTemperature ? _defaultVt : _defaultVt * kelvin / kNominalTemperature;
+
+/// Saturation current at [kelvin] (SPICE law, silicon band gap).
+double saturationAt(double isNominal, double kelvin, {double n = 1, double xti = 3, double eg = 1.11}) {
+  if (kelvin == kNominalTemperature) return isNominal;
+  final ratio = kelvin / kNominalTemperature;
+  return isNominal * math.pow(ratio, xti / n) * math.exp((ratio - 1) * eg / (n * thermalVoltage(kelvin)));
+}
 
 class Resistor implements Element {
   final int nodeA, nodeB;
@@ -320,7 +534,7 @@ abstract class TimeDependentElement {
 /// Evaluates a voltage waveform. Amplitude is peak amplitude except for AC
 /// factory methods, which convert RMS amplitude to peak amplitude.
 class WaveformVoltageSource
-    with ScalableSource
+    with ScalableSource, WaveformTiming
     implements Element, TimeDependentElement {
   final int nodePlus, nodeMinus;
   final SourceWaveform waveform;
@@ -410,7 +624,7 @@ class WaveformVoltageSource
 
 /// Evaluates a current waveform. Positive current flows from nodeFrom to nodeTo.
 class WaveformCurrentSource
-    with ScalableSource
+    with ScalableSource, WaveformTiming
     implements Element, TimeDependentElement {
   final int nodeFrom, nodeTo;
   final SourceWaveform waveform;
@@ -599,7 +813,23 @@ class CCVS implements Element {
 /// the same after a discontinuity), because the stored current is then not
 /// yet a trustworthy history value. Backward Euler alone numerically damps
 /// every resonance, which kills LC oscillators. At dt == 0, open circuit.
-class Capacitor implements Element, TransientElement {
+class Capacitor with TruncationError implements Element, TransientElement, SmallSignal {
+  @override
+  void stampAC(List<List<double>> g, List<List<double>> b, double omega, Solution op) =>
+      _addBetween(b, nodeA, nodeB, omega * capacitance);
+
+  @override
+  double get stateValue => _prevVoltage;
+  @override
+  double stateIn(Solution s) => s.voltage(nodeA) - s.voltage(nodeB);
+  @override
+  double get stateAbsTol => 1e-6;
+  @override
+  void restartIntegration() {
+    _trapReady = false;
+    clearHistory();
+  }
+
   double _current = 0.0;
   double _lastDt = 0.0;
   bool _trapReady = false;
@@ -667,6 +897,7 @@ class Capacitor implements Element, TransientElement {
     _prevVoltage = voltage;
     _current = current;
     _trapReady = false;
+    clearHistory();
   }
 }
 
@@ -674,7 +905,25 @@ class Capacitor implements Element, TransientElement {
 /// history exists, backward Euler on the first step after a (re)start.
 ///   v[n] = (2L/dt)(i[n] - i[n-1]) - v[n-1]
 /// At dt == 0, short circuit (correct DC steady state for an inductor).
-class Inductor implements Element, TransientElement {
+class Inductor with TruncationError implements Element, TransientElement, SmallSignal {
+  @override
+  void stampAC(List<List<double>> g, List<List<double>> b, double omega, Solution op) {
+    // va - vb - j w L i = 0
+    b[branchIndex!][branchIndex!] -= omega * inductance;
+  }
+
+  @override
+  double get stateValue => _prevCurrent;
+  @override
+  double stateIn(Solution s) => s.branchCurrents[this]!;
+  @override
+  double get stateAbsTol => 1e-6;
+  @override
+  void restartIntegration() {
+    _trapReady = false;
+    clearHistory();
+  }
+
   final int nodeA, nodeB;
   double inductance; // henries (live-adjustable)
   double _prevCurrent;
@@ -733,6 +982,7 @@ class Inductor implements Element, TransientElement {
     _prevCurrent = current;
     _prevVoltage = 0.0;
     _trapReady = false;
+    clearHistory();
   }
 }
 
@@ -901,7 +1151,18 @@ class Varistor implements Element, NonlinearElement {
 /// Crystal equivalent circuit: motional R-L-C series branch in parallel
 /// with shunt capacitance. Backward-Euler transient model; DC motional
 /// branch is open. Terminal order is nodeA,nodeB.
-class CrystalResonator implements Element, TransientElement {
+class CrystalResonator implements Element, TransientElement, SmallSignal {
+  @override
+  void stampAC(List<List<double>> g, List<List<double>> b, double omega, Solution op) {
+    // Replace the DC "open" row by va - vb - (R + jwL + 1/jwC) i = 0.
+    final k = branchIndex!;
+    if (nodeA != 0) g[k][nodeA - 1] += 1;
+    if (nodeB != 0) g[k][nodeB - 1] -= 1;
+    g[k][k] = -motionalResistance;
+    b[k][k] = -(omega * motionalInductance - 1 / (omega * motionalCapacitance));
+    _addBetween(b, nodeA, nodeB, omega * shuntCapacitance);
+  }
+
   final int nodeA, nodeB;
   final double motionalResistance,
       motionalInductance,
@@ -976,7 +1237,16 @@ class CrystalResonator implements Element, TransientElement {
 
 /// Two magnetically coupled windings, with dot convention at nodeA/nodeC.
 /// k must be in [0,1); transient companion model uses backward Euler.
-class CoupledInductors implements Element, TransientElement {
+class CoupledInductors implements Element, TransientElement, SmallSignal {
+  @override
+  void stampAC(List<List<double>> g, List<List<double>> b, double omega, Solution op) {
+    final k = branchIndex!, j = k + 1;
+    b[k][k] -= omega * inductance1;
+    b[k][j] -= omega * mutualInductance;
+    b[j][k] -= omega * mutualInductance;
+    b[j][j] -= omega * inductance2;
+  }
+
   final int nodeA, nodeB, nodeC, nodeD;
   final double inductance1, inductance2, coupling;
   double _i1 = 0.0, _i2 = 0.0;
@@ -1114,32 +1384,98 @@ void _stampNonlinearTwoTerminal(
 // NONLINEAR DEVICES
 // ---------------------------------------------------------------------
 
-/// Ideal-diode (Shockley) equation: Id = Is*(exp(Vd/(n*Vt)) - 1).
-/// Stamped as a Norton equivalent: conductance gd = dId/dVd in parallel
-/// with a current source Ieq = Id0 - gd*Vd0, linearized around the
-/// current Newton guess Vd0 = V(anode)-V(cathode).
-class Diode with NewtonLimiting implements Element, NonlinearElement {
+/// PN junction diode: Id = Is*(exp(Vd/(n*Vt)) - 1), with optional series
+/// resistance, depletion and diffusion charge, reverse breakdown and
+/// temperature. Every extra is off by default.
+///
+/// With series resistance the diode current is an extra unknown and the
+/// junction voltage is V(anode) - V(cathode) - Rs*i.
+class Diode with NewtonLimiting implements Element, NonlinearElement, ChargeStorage, SmallSignal {
   final int anode, cathode;
-  final double Is; // saturation current, amps
+  final double Is; // saturation current, amps (at the device temperature)
   final double n; // ideality factor
   final double Vt;
+
+  /// Series resistance, ohms.
+  final double rs;
+
+  /// Zero-bias junction capacitance (F), built-in voltage (V), grading.
+  final double cj0, vj, m;
+
+  /// Transit time, seconds. The charge tt*Id is what must be removed before
+  /// the diode can block (reverse recovery).
+  final double tt;
+
+  /// Reverse breakdown voltage (0 = none) and the current there.
+  final double bv, ibv;
+
   Diode(
     this.anode,
     this.cathode, {
-    this.Is = 1e-14,
+    double Is = 1e-14,
     this.n = 1.0,
-    this.Vt = _defaultVt,
-  });
+    double Vt = _defaultVt,
+    this.rs = 0,
+    this.cj0 = 0,
+    this.vj = 0.75,
+    this.m = 0.333,
+    this.tt = 0,
+    this.bv = 0,
+    this.ibv = 1e-3,
+    double temperature = kNominalTemperature,
+  }) : Is = saturationAt(Is, temperature, n: n),
+       Vt = temperature == kNominalTemperature ? Vt : thermalVoltage(temperature);
 
+  bool get _stores => cj0 > 0 || tt > 0;
+
+  final ChargeState _charge = ChargeState();
+  double _lastDt = 0;
+
+  /// Junction current and conductance at junction voltage [v].
+  (double, double) _junction(double v) {
+    final x = v / (n * Vt);
+    var i = Is * (_safeExp(x) - 1);
+    var g = Is / (n * Vt) * _safeExpDerivative(x);
+    if (bv > 0) {
+      final b = -(v + bv) / Vt;
+      i -= ibv * _safeExp(b);
+      g += ibv / Vt * _safeExpDerivative(b);
+    }
+    return (i, g);
+  }
+
+  /// Stored charge and capacitance at junction voltage [v].
+  (double, double) _stored(double v) {
+    final (qj, cj) = depletionCharge(v, cj0, vj, m);
+    if (tt <= 0) return (qj, cj);
+    final x = v / (n * Vt);
+    return (qj + tt * Is * (_safeExp(x) - 1), cj + tt * Is / (n * Vt) * _safeExpDerivative(x));
+  }
+
+  double _junctionVoltage(Solution s) =>
+      s.voltage(anode) - s.voltage(cathode) - (rs > 0 ? rs * s.branchCurrent(this) : 0);
+
+  @override
+  void stampAC(List<List<double>> g, List<List<double>> b, double omega, Solution op) {
+    final y = omega * _stored(_junctionVoltage(op)).$2;
+    if (rs <= 0) {
+      _addBetween(b, anode, cathode, y);
+      return;
+    }
+    final k = branchIndex!;
+    b[k][k] += y * rs;
+    if (anode != 0) b[k][anode - 1] -= y;
+    if (cathode != 0) b[k][cathode - 1] += y;
+  }
+
+  /// Current from anode to cathode, including the capacitive part.
   double calculateCurrent(Solution solution) {
-    final voltage = solution.voltage(anode) - solution.voltage(cathode);
-    final exponent = voltage / (n * Vt);
-
-    return Is * (_safeExp(exponent) - 1.0);
+    if (rs > 0) return solution.branchCurrent(this);
+    return _junction(solution.voltage(anode) - solution.voltage(cathode)).$1 + _charge.current;
   }
 
   @override
-  int get extraUnknowns => 0;
+  int get extraUnknowns => rs > 0 ? 1 : 0;
   @override
   int? branchIndex;
 
@@ -1150,24 +1486,49 @@ class Diode with NewtonLimiting implements Element, NonlinearElement {
 
   @override
   void stamp(List<List<double>> A, List<double> b, double dt, Solution? guess) {
-    var vd0 = guess == null
-        ? 0.0
-        : (guess.voltage(anode) - guess.voltage(cathode));
+    _lastDt = dt;
+    var vd0 = guess == null ? 0.0 : _junctionVoltage(guess);
 
     // SPICE-style junction limiting (only while Circuit's Newton loop runs).
     if (limitingActive) {
       final old = _vdOld;
       if (old != null) {
-        vd0 = pnjlim(vd0, old, n * Vt, junctionVcrit(n * Vt, Is), _flagLimited);
+        if (bv > 0 && vd0 < math.min(0.0, -bv + 10 * Vt)) {
+          final mirrored = pnjlim(-(vd0 + bv), -(old + bv), Vt, junctionVcrit(Vt, ibv), _flagLimited);
+          vd0 = -(mirrored + bv);
+        } else {
+          vd0 = pnjlim(vd0, old, n * Vt, junctionVcrit(n * Vt, Is), _flagLimited);
+        }
       }
       _vdOld = vd0;
     }
 
-    final expTerm = _safeExp(vd0 / (n * Vt));
-    final id0 = Is * (expTerm - 1) + gmin * vd0;
-    final gd = Is / (n * Vt) * _safeExpDerivative(vd0 / (n * Vt)) + gmin;
+    var (id0, gd) = _junction(vd0);
+    id0 += gmin * vd0;
+    gd += gmin;
+    if (dt > 0 && _stores) {
+      final (q, c) = _stored(vd0);
+      final (a0, history) = _charge.companion(dt);
+      id0 += a0 * q + history;
+      gd += a0 * c;
+    }
     final ieq = id0 - gd * vd0;
 
+    if (rs > 0) {
+      // Row: i = ieq + gd * (Va - Vc - rs*i).
+      final k = branchIndex!;
+      A[k][k] += 1 + gd * rs;
+      if (anode != 0) {
+        A[k][anode - 1] -= gd;
+        A[anode - 1][k] += 1;
+      }
+      if (cathode != 0) {
+        A[k][cathode - 1] += gd;
+        A[cathode - 1][k] -= 1;
+      }
+      b[k] += ieq;
+      return;
+    }
     if (anode != 0) A[anode - 1][anode - 1] += gd;
     if (cathode != 0) A[cathode - 1][cathode - 1] += gd;
     if (anode != 0 && cathode != 0) {
@@ -1176,6 +1537,16 @@ class Diode with NewtonLimiting implements Element, NonlinearElement {
     }
     if (anode != 0) b[anode - 1] -= ieq;
     if (cathode != 0) b[cathode - 1] += ieq;
+  }
+
+  @override
+  void updateState(Solution s) {
+    if (_stores && _lastDt > 0) _charge.commit(_stored(_junctionVoltage(s)).$1, _lastDt);
+  }
+
+  @override
+  void initializeCharge(Solution operatingPoint) {
+    if (_stores) _charge.reset(_stored(_junctionVoltage(operatingPoint)).$1);
   }
 }
 
@@ -1539,7 +1910,8 @@ class ZenerDiode with NewtonLimiting implements Element, NonlinearElement {
     this.n = 1.0,
     this.Vt = _defaultVt,
     required this.breakdownVoltage,
-    this.breakdownIs = 1e-10,
+    // Current at the rated voltage, as datasheets specify it (Iz test).
+    this.breakdownIs = 5e-3,
     this.breakdownN = 1.0,
   });
 
@@ -1555,14 +1927,7 @@ class ZenerDiode with NewtonLimiting implements Element, NonlinearElement {
     final forwardCurrent = Is * (forwardExp - 1.0);
 
     final breakdownArg = -(voltage + breakdownVoltage) / (breakdownN * Vt);
-
-    final breakdownActive = breakdownArg > 0.0;
-
-    final breakdownExp = breakdownActive ? _safeExp(breakdownArg) : 1.0;
-
-    final breakdownCurrent = breakdownActive
-        ? -breakdownIs * (breakdownExp - 1.0)
-        : 0.0;
+    final breakdownCurrent = -breakdownIs * _safeExp(breakdownArg);
 
     return forwardCurrent + breakdownCurrent;
   }
@@ -1611,15 +1976,9 @@ class ZenerDiode with NewtonLimiting implements Element, NonlinearElement {
     // contributes negligibly for V > -breakdownVoltage, grows steeply below.
     final breakdownArg = -(vd0 + breakdownVoltage) / (breakdownN * Vt);
 
-    final breakdownActive = breakdownArg > 0.0;
-
-    final expB = breakdownActive ? _safeExp(breakdownArg) : 1.0;
-
-    final idB = breakdownActive ? -breakdownIs * (expB - 1.0) : 0.0;
-
-    final gB = breakdownActive
-        ? breakdownIs / (breakdownN * Vt) * _safeExpDerivative(breakdownArg)
-        : 0.0;
+    final idB = -breakdownIs * _safeExp(breakdownArg);
+    final gB =
+        breakdownIs / (breakdownN * Vt) * _safeExpDerivative(breakdownArg);
 
     final id0 = idF + idB + gmin * vd0;
     final gd = gF + gB + gmin;
@@ -1636,37 +1995,65 @@ class ZenerDiode with NewtonLimiting implements Element, NonlinearElement {
   }
 }
 
-/// Bipolar junction transistor, simplified Ebers-Moll DC model (ignores
-/// early effect, high-injection, parasitic resistances -- the same level
-/// of detail as a first SPICE .MODEL with just IS/BF/BR).
-/// Terminal currents (INTO the device, from the external circuit):
-///   IC = Is*(exp(Vbe/Vt) - exp(Vbc/Vt)) - Is/BR*(exp(Vbc/Vt)-1)
+/// Bipolar junction transistor: Ebers-Moll with optional Early effect,
+/// terminal resistances, junction and diffusion charge, and temperature.
+///   IC = It - Is/BR*(exp(Vbc/Vt)-1)
 ///   IB = Is/BF*(exp(Vbe/Vt)-1) + Is/BR*(exp(Vbc/Vt)-1)
-///   IE = -(IC + IB)
-/// For PNP, Vbe/Vbc are replaced by Veb/Vcb (sign-flipped) and the
-/// resulting currents flip sign to match -- same pattern as MOSFET below.
-class BJT with NewtonLimiting implements Element, NonlinearElement {
+///   It = Is*(exp(Vbe/Vt) - exp(Vbc/Vt)) * (1 - Vbc/vaf - Vbe/var_)
+/// Currents are into the device. PNP flips the sign of every voltage and
+/// current. A zero vaf or var_ means no Early effect.
+///
+/// With any resistance, the base and collector currents are extra unknowns
+/// and the junction voltages are taken behind the resistors.
+class BJT with NewtonLimiting implements Element, NonlinearElement, ChargeStorage, SmallSignal {
   final int nodeC, nodeB, nodeE;
   final double Is, BF, BR, Vt;
   final bool isPnp;
+
+  /// Forward and reverse Early voltages.
+  final double vaf, var_;
+
+  /// Base, collector and emitter resistance, ohms.
+  final double rb, rc, re;
+
+  /// Zero-bias junction capacitances (F) and transit times (s).
+  final double cje, cjc, tf, tr;
+
   BJT(
     this.nodeC,
     this.nodeB,
     this.nodeE, {
-    this.Is = 1e-14,
-    this.BF = 100.0,
+    double Is = 1e-14,
+    double BF = 100.0,
     this.BR = 4.0,
-    this.Vt = _defaultVt,
+    double Vt = _defaultVt,
     this.isPnp = false,
-  });
+    this.vaf = 0,
+    this.var_ = 0,
+    this.rb = 0,
+    this.rc = 0,
+    this.re = 0,
+    this.cje = 0,
+    this.cjc = 0,
+    this.tf = 0,
+    this.tr = 0,
+    double temperature = kNominalTemperature,
+  }) : Is = saturationAt(Is, temperature),
+       BF = temperature == kNominalTemperature ? BF : BF * math.pow(temperature / kNominalTemperature, 1.5),
+       Vt = temperature == kNominalTemperature ? Vt : thermalVoltage(temperature);
+
+  bool get _resistive => rb > 0 || rc > 0 || re > 0;
+  bool get _stores => cje > 0 || cjc > 0 || tf > 0 || tr > 0;
 
   @override
-  int get extraUnknowns => 0;
+  int get extraUnknowns => _resistive ? 2 : 0;
   @override
   int? branchIndex;
 
   double? _vbeOld;
   double? _vbcOld;
+  final ChargeState _qbe = ChargeState(), _qbc = ChargeState();
+  double _lastDt = 0;
 
   @override
   void resetLimitState() {
@@ -1674,20 +2061,88 @@ class BJT with NewtonLimiting implements Element, NonlinearElement {
     _vbcOld = null;
   }
 
+  /// Junction voltages (NPN sense) in [s].
+  (double, double) _junctions(Solution s) {
+    var vb = s.voltage(nodeB), vc = s.voltage(nodeC), ve = s.voltage(nodeE);
+    if (_resistive) {
+      final i = s.branchCurrentsFor(this);
+      vb -= rb * i[0];
+      vc -= rc * i[1];
+      ve += re * (i[0] + i[1]);
+    }
+    final sign = isPnp ? -1.0 : 1.0;
+    return (sign * (vb - ve), sign * (vb - vc));
+  }
+
+  @override
+  void stampAC(List<List<double>> g, List<List<double>> b, double omega, Solution op) {
+    final (vbe, vbc) = _junctions(op);
+    final (_, capE, _, capC) = _stored(vbe, vbc);
+    // Capacitive parts of dIb/dvbe, dIb/dvbc and dIc/dvbc (dIc/dvbe has none).
+    final be = omega * capE, bc = omega * capC;
+    if (_resistive) {
+      final kb = branchIndex!, kc = kb + 1;
+      void row(int k, double gbe, double gbc) {
+        if (nodeB != 0) b[k][nodeB - 1] -= gbe + gbc;
+        if (nodeE != 0) b[k][nodeE - 1] += gbe;
+        if (nodeC != 0) b[k][nodeC - 1] += gbc;
+        b[k][kb] += gbe * (rb + re) + gbc * rb;
+        b[k][kc] += gbe * re - gbc * rc;
+      }
+
+      row(kb, be, bc);
+      row(kc, 0, -bc);
+      return;
+    }
+    _addBetween(b, nodeB, nodeE, be);
+    _addBetween(b, nodeB, nodeC, bc);
+  }
+
+  /// Charge and capacitance of the two junctions.
+  (double, double, double, double) _stored(double vbe, double vbc) {
+    var (qbe, cbe) = depletionCharge(vbe, cje, 0.75, 0.33);
+    var (qbc, cbc) = depletionCharge(vbc, cjc, 0.75, 0.33);
+    qbe += tf * Is * (_safeExp(vbe / Vt) - 1);
+    cbe += tf * Is / Vt * _safeExpDerivative(vbe / Vt);
+    qbc += tr * Is * (_safeExp(vbc / Vt) - 1);
+    cbc += tr * Is / Vt * _safeExpDerivative(vbc / Vt);
+    return (qbe, cbe, qbc, cbc);
+  }
+
+  /// Static collector and base current with their slopes:
+  /// (ic, ib, dic/dvbe, dic/dvbc, dib/dvbe, dib/dvbc).
+  (double, double, double, double, double, double) _static(double vbe, double vbc) {
+    final ebe = _safeExp(vbe / Vt);
+    final ebc = _safeExp(vbc / Vt);
+    final gee = Is / Vt * _safeExpDerivative(vbe / Vt);
+    final gec = Is / Vt * _safeExpDerivative(vbc / Vt);
+    final invF = vaf > 0 ? 1 / vaf : 0.0, invR = var_ > 0 ? 1 / var_ : 0.0;
+    var early = 1 - vbc * invF - vbe * invR;
+    var earlyF = invF, earlyR = invR;
+    // Far beyond the Early voltage the factor would turn negative.
+    if (early < 0.1) {
+      early = 0.1;
+      earlyF = 0;
+      earlyR = 0;
+    }
+    final transport = Is * (ebe - ebc);
+    return (
+      transport * early - Is / BR * (ebc - 1),
+      Is / BF * (ebe - 1) + Is / BR * (ebc - 1),
+      gee * early - transport * earlyR,
+      -gec * early - transport * earlyF - gec / BR,
+      gee / BF,
+      gec / BR,
+    );
+  }
+
   @override
   void stamp(List<List<double>> A, List<double> b, double dt, Solution? guess) {
-    var vb0 = guess == null ? 0.0 : guess.voltage(nodeB);
-    var vc0 = guess == null ? 0.0 : guess.voltage(nodeC);
-    final ve0 = guess == null ? 0.0 : guess.voltage(nodeE);
-
+    _lastDt = dt;
     final s = isPnp ? -1.0 : 1.0;
-    var vbe = s * (vb0 - ve0);
-    var vbc = s * (vb0 - vc0);
+    var (vbe, vbc) = guess == null ? (0.0, 0.0) : _junctions(guess);
 
-    // SPICE-style limiting of each junction independently. The device is
-    // then linearized at the limited (vbe, vbc); because the model only
-    // depends on those two differences, we rebuild a consistent set of
-    // node voltages from them for the equivalent-current terms below.
+    // SPICE-style limiting of each junction independently.
     if (limitingActive) {
       final oldBe = _vbeOld;
       final oldBc = _vbcOld;
@@ -1695,136 +2150,247 @@ class BJT with NewtonLimiting implements Element, NonlinearElement {
         final vcrit = junctionVcrit(Vt, Is);
         vbe = pnjlim(vbe, oldBe, Vt, vcrit, _flagLimited);
         vbc = pnjlim(vbc, oldBc, Vt, vcrit, _flagLimited);
-        vb0 = ve0 + s * vbe;
-        vc0 = vb0 - s * vbc;
       }
       _vbeOld = vbe;
       _vbcOld = vbc;
     }
 
-    final ebe = _safeExp(vbe / Vt);
-    final ebc = _safeExp(vbc / Vt);
-    final gee = Is / Vt * _safeExpDerivative(vbe / Vt);
-    final gec = Is / Vt * _safeExpDerivative(vbc / Vt);
-
+    var (ic, ib, cbe, cbc, bbe, bbc) = _static(vbe, vbc);
     // gmin across the base-emitter and base-collector junctions.
-    final icMag = Is * (ebe - ebc) - Is / BR * (ebc - 1) - gmin * vbc;
-    final ibMag =
-        Is / BF * (ebe - 1) + Is / BR * (ebc - 1) + gmin * (vbe + vbc);
-
-    final dICmagDvbe = gee;
-    final dICmagDvbc = -gec * (1 + 1 / BR) - gmin;
-    final dIBmagDvbe = gee / BF + gmin;
-    final dIBmagDvbc = gec / BR + gmin;
-
-    // Chain rule back to actual node voltages (see derivation notes):
-    // for both NPN (s=1) and PNP (s=-1) these come out identical because
-    // the sign flips introduced by s cancel in pairs.
-    final dICdVb = dICmagDvbe + dICmagDvbc;
-    final dICdVc = -dICmagDvbc;
-    final dICdVe = -dICmagDvbe;
-
-    final dIBdVb = dIBmagDvbe + dIBmagDvbc;
-    final dIBdVc = -dIBmagDvbc;
-    final dIBdVe = -dIBmagDvbe;
-
-    final ic0 = s * icMag;
-    final ib0 = s * ibMag;
-
-    final ICeq = ic0 - dICdVb * vb0 - dICdVc * vc0 - dICdVe * ve0;
-    final IBeq = ib0 - dIBdVb * vb0 - dIBdVc * vc0 - dIBdVe * ve0;
-
-    // IE = -(IC+IB) identically, so its partials/eq are just the negated sums.
-    final dIEdVb = -(dICdVb + dIBdVb);
-    final dIEdVc = -(dICdVc + dIBdVc);
-    final dIEdVe = -(dICdVe + dIBdVe);
-    final IEeq = -(ICeq + IBeq);
-
-    // Collector row.
-    if (nodeC != 0) {
-      if (nodeB != 0) A[nodeC - 1][nodeB - 1] += dICdVb;
-      if (nodeC != 0) A[nodeC - 1][nodeC - 1] += dICdVc;
-      if (nodeE != 0) A[nodeC - 1][nodeE - 1] += dICdVe;
-      b[nodeC - 1] -= ICeq;
+    ic -= gmin * vbc;
+    cbc -= gmin;
+    ib += gmin * (vbe + vbc);
+    bbe += gmin;
+    bbc += gmin;
+    if (dt > 0 && _stores) {
+      final (qbe, capE, qbc, capC) = _stored(vbe, vbc);
+      final (aE, hE) = _qbe.companion(dt);
+      final (aC, hC) = _qbc.companion(dt);
+      final ie = aE * qbe + hE, icb = aC * qbc + hC;
+      ib += ie + icb;
+      bbe += aE * capE;
+      bbc += aC * capC;
+      ic -= icb;
+      cbc -= aC * capC;
     }
-    // Base row.
-    if (nodeB != 0) {
-      if (nodeB != 0) A[nodeB - 1][nodeB - 1] += dIBdVb;
-      if (nodeC != 0) A[nodeB - 1][nodeC - 1] += dIBdVc;
-      if (nodeE != 0) A[nodeB - 1][nodeE - 1] += dIBdVe;
-      b[nodeB - 1] -= IBeq;
+
+    if (_resistive) {
+      // Rows: Ib = s*ib(junctions), Ic = s*ic(junctions), linearized with the
+      // resistor drops moved to the left-hand side.
+      final kb = branchIndex!, kc = kb + 1;
+      void row(int k, double i0, double gbe, double gbc) {
+        if (nodeB != 0) A[k][nodeB - 1] -= gbe + gbc;
+        if (nodeE != 0) A[k][nodeE - 1] += gbe;
+        if (nodeC != 0) A[k][nodeC - 1] += gbc;
+        A[k][kb] += gbe * (rb + re) + gbc * rb;
+        A[k][kc] += gbe * re - gbc * rc;
+        A[k][k] += 1;
+        b[k] += s * i0 - gbe * s * vbe - gbc * s * vbc;
+      }
+
+      row(kb, ib, bbe, bbc);
+      row(kc, ic, cbe, cbc);
+      if (nodeB != 0) A[nodeB - 1][kb] += 1;
+      if (nodeC != 0) A[nodeC - 1][kc] += 1;
+      if (nodeE != 0) {
+        A[nodeE - 1][kb] -= 1;
+        A[nodeE - 1][kc] -= 1;
+      }
+      return;
     }
-    // Emitter row.
-    if (nodeE != 0) {
-      if (nodeB != 0) A[nodeE - 1][nodeB - 1] += dIEdVb;
-      if (nodeC != 0) A[nodeE - 1][nodeC - 1] += dIEdVc;
-      if (nodeE != 0) A[nodeE - 1][nodeE - 1] += dIEdVe;
-      b[nodeE - 1] -= IEeq;
+
+    // Node voltages consistent with the (possibly limited) junctions.
+    final ve0 = guess == null ? 0.0 : guess.voltage(nodeE);
+    final vb0 = ve0 + s * vbe;
+    final vc0 = vb0 - s * vbc;
+
+    final dICdVb = cbe + cbc, dICdVc = -cbc, dICdVe = -cbe;
+    final dIBdVb = bbe + bbc, dIBdVc = -bbc, dIBdVe = -bbe;
+    final iceq = s * ic - dICdVb * vb0 - dICdVc * vc0 - dICdVe * ve0;
+    final ibeq = s * ib - dIBdVb * vb0 - dIBdVc * vc0 - dIBdVe * ve0;
+
+    void kcl(int node, double dVb, double dVc, double dVe, double ieq) {
+      if (node == 0) return;
+      if (nodeB != 0) A[node - 1][nodeB - 1] += dVb;
+      if (nodeC != 0) A[node - 1][nodeC - 1] += dVc;
+      if (nodeE != 0) A[node - 1][nodeE - 1] += dVe;
+      b[node - 1] -= ieq;
     }
+
+    kcl(nodeC, dICdVb, dICdVc, dICdVe, iceq);
+    kcl(nodeB, dIBdVb, dIBdVc, dIBdVe, ibeq);
+    // IE = -(IC + IB).
+    kcl(nodeE, -(dICdVb + dIBdVb), -(dICdVc + dIBdVc), -(dICdVe + dIBdVe), -(iceq + ibeq));
   }
 
   Map<String, double> calculateCurrents(Solution solution) {
-    final vb = solution.voltage(nodeB);
-    final vc = solution.voltage(nodeC);
-    final ve = solution.voltage(nodeE);
-
     final s = isPnp ? -1.0 : 1.0;
+    final double ic, ib;
+    if (_resistive) {
+      final i = solution.branchCurrentsFor(this);
+      ib = i[0];
+      ic = i[1];
+    } else {
+      final (vbe, vbc) = _junctions(solution);
+      final (icMag, ibMag, _, _, _, _) = _static(vbe, vbc);
+      ic = s * (icMag - _qbc.current);
+      ib = s * (ibMag + _qbe.current + _qbc.current);
+    }
+    return {'collector': ic, 'base': ib, 'emitter': -(ic + ib)};
+  }
 
-    final vbe = s * (vb - ve);
-    final vbc = s * (vb - vc);
+  @override
+  void updateState(Solution solution) {
+    if (!_stores || _lastDt <= 0) return;
+    final (vbe, vbc) = _junctions(solution);
+    final (qbe, _, qbc, _) = _stored(vbe, vbc);
+    _qbe.commit(qbe, _lastDt);
+    _qbc.commit(qbc, _lastDt);
+  }
 
-    final ebe = _safeExp(vbe / Vt);
-    final ebc = _safeExp(vbc / Vt);
-
-    final icMag = Is * (ebe - ebc) - Is / BR * (ebc - 1.0);
-
-    final ibMag = Is / BF * (ebe - 1.0) + Is / BR * (ebc - 1.0);
-
-    final ic = s * icMag;
-    final ib = s * ibMag;
-    final ie = -(ic + ib);
-
-    return {'collector': ic, 'base': ib, 'emitter': ie};
+  @override
+  void initializeCharge(Solution operatingPoint) {
+    if (!_stores) return;
+    final (vbe, vbc) = _junctions(operatingPoint);
+    final (qbe, _, qbc, _) = _stored(vbe, vbc);
+    _qbe.reset(qbe);
+    _qbc.reset(qbc);
   }
 }
 
-/// MOSFET, level-1 Shichman-Hodges model (cutoff/triode/saturation,
-/// optional channel-length modulation via lambda). No gate current in
-/// this ideal model, so only drain and source carry the nonlinear
-/// current -- stamped as mirror images of each other, gate untouched.
-class MOSFET with NewtonLimiting implements Element, NonlinearElement {
+/// MOSFET. Level-1 Shichman-Hodges channel (cutoff, triode, saturation,
+/// channel-length modulation), conducting in both directions. Optional:
+/// fixed terminal capacitances, body diode, subthreshold conduction and
+/// temperature. The bulk is tied to the source, so there is no body effect.
+///
+/// With [subthresholdSlope] n > 0 the channel uses the EKV interpolation,
+/// which is exponential below threshold and square-law (divided by n) above.
+class MOSFET with NewtonLimiting implements Element, NonlinearElement, ChargeStorage, SmallSignal {
   final int nodeD, nodeG, nodeS;
   final double k; // process transconductance, A/V^2 (k = kp * W/L)
   final double vth; // threshold voltage magnitude
   final double lambda; // channel-length modulation
   final bool isPmos;
+
+  /// Gate-source, gate-drain and drain-source capacitance, farads.
+  final double cgs, cgd, cds;
+
+  /// Saturation current of the source-to-drain diode (0 = no body diode).
+  final double bodyIs;
+
+  final double subthresholdSlope;
+  final double temperature;
+
   MOSFET(
     this.nodeD,
     this.nodeG,
     this.nodeS, {
-    required this.k,
-    required this.vth,
+    required double k,
+    required double vth,
     this.lambda = 0.0,
     this.isPmos = false,
-  });
+    this.cgs = 0,
+    this.cgd = 0,
+    this.cds = 0,
+    this.bodyIs = 0,
+    this.subthresholdSlope = 0,
+    this.temperature = kNominalTemperature,
+  }) : k = temperature == kNominalTemperature ? k : k * math.pow(temperature / kNominalTemperature, -1.5),
+       // Threshold falls about 2 mV per kelvin.
+       vth = temperature == kNominalTemperature ? vth : vth - 2e-3 * (temperature - kNominalTemperature);
 
   @override
   int get extraUnknowns => 0;
   @override
   int? branchIndex;
 
-  double? _vgsOld;
+  double? _vgsOld, _vbdOld;
+  final ChargeState _qgs = ChargeState(), _qgd = ChargeState(), _qds = ChargeState();
+  double _lastDt = 0;
+
+  bool get _stores => cgs > 0 || cgd > 0 || cds > 0;
 
   @override
-  void resetLimitState() => _vgsOld = null;
+  void resetLimitState() {
+    _vgsOld = null;
+    _vbdOld = null;
+  }
+
+  /// Channel current for vds >= 0 with its slopes (id, did/dvgs, did/dvds).
+  (double, double, double) _channel(double vgs, double vds) {
+    final vov = vgs - vth;
+    if (subthresholdSlope > 0) {
+      final ns = subthresholdSlope;
+      final u = 2 * ns * thermalVoltage(temperature);
+      (double, double) f(double x) {
+        final l = x > 80 ? x : math.log(1 + math.exp(x));
+        return (l * l, 2 * l / (1 + math.exp(-x)));
+      }
+
+      final (ff, fs) = f(vov / u);
+      final (rf, rs) = f((vov - ns * vds) / u);
+      final c = k * u * u / (2 * ns);
+      final clm = 1 + lambda * vds;
+      return (
+        c * (ff - rf) * clm,
+        c * (fs - rs) / u * clm,
+        c * rs * ns / u * clm + c * (ff - rf) * lambda,
+      );
+    }
+    if (vov <= 0) return (0, 0, 0);
+    if (vds < vov) {
+      return (k * (vov * vds - 0.5 * vds * vds), k * vds, k * (vov - vds));
+    }
+    return (
+      0.5 * k * vov * vov * (1 + lambda * vds),
+      k * vov * (1 + lambda * vds),
+      0.5 * k * vov * vov * lambda,
+    );
+  }
 
   @override
   void stamp(List<List<double>> A, List<double> b, double dt, Solution? guess) {
+    _lastDt = dt;
     var vg0 = guess == null ? 0.0 : guess.voltage(nodeG);
-    final vd0 = guess == null ? 0.0 : guess.voltage(nodeD);
-    final vs0 = guess == null ? 0.0 : guess.voltage(nodeS);
-
+    var vd0 = guess == null ? 0.0 : guess.voltage(nodeD);
+    var vs0 = guess == null ? 0.0 : guess.voltage(nodeS);
     final s = isPmos ? -1.0 : 1.0;
+
+    if (bodyIs > 0) _stampBodyDiode(A, b, s * (vs0 - vd0), s);
+    if (dt > 0 && _stores) {
+      void cap(int a, int c, double farads, ChargeState state) {
+        if (farads <= 0) return;
+        final (a0, history) = state.companion(dt);
+        final g = a0 * farads;
+        if (a != 0) {
+          A[a - 1][a - 1] += g;
+          b[a - 1] -= history;
+        }
+        if (c != 0) {
+          A[c - 1][c - 1] += g;
+          b[c - 1] += history;
+        }
+        if (a != 0 && c != 0) {
+          A[a - 1][c - 1] -= g;
+          A[c - 1][a - 1] -= g;
+        }
+      }
+
+      cap(nodeG, nodeS, cgs, _qgs);
+      cap(nodeG, nodeD, cgd, _qgd);
+      cap(nodeD, nodeS, cds, _qds);
+    }
+
+    // The channel is symmetric: whichever end is lower (NMOS) acts as the
+    // source. Everything below refers to that effective drain and source.
+    var drain = nodeD, source = nodeS;
+    if (s * (vd0 - vs0) < 0) {
+      drain = nodeS;
+      source = nodeD;
+      final t = vd0;
+      vd0 = vs0;
+      vs0 = t;
+    }
     var vgs = s * (vg0 - vs0);
     final vds = s * (vd0 - vs0);
 
@@ -1839,25 +2405,8 @@ class MOSFET with NewtonLimiting implements Element, NonlinearElement {
       }
       _vgsOld = vgs;
     }
-    final vov = vgs - vth;
 
-    double idMag, dMagDvgs, dMagDvds;
-    if (vov <= 0) {
-      idMag = 0.0;
-      dMagDvgs = 0.0;
-      dMagDvds = 0.0;
-    } else if (vds < vov) {
-      // triode
-      idMag = k * (vov * vds - 0.5 * vds * vds);
-      dMagDvgs = k * vds;
-      dMagDvds = k * (vov - vds);
-    } else {
-      // saturation
-      idMag = 0.5 * k * vov * vov * (1 + lambda * vds);
-      dMagDvgs = k * vov * (1 + lambda * vds);
-      dMagDvds = 0.5 * k * vov * vov * lambda;
-    }
-
+    var (idMag, dMagDvgs, dMagDvds) = _channel(vgs, vds);
     // gmin across drain-source keeps a cut-off channel from isolating its
     // drain node (SPICE does the same).
     idMag += gmin * vds;
@@ -1865,28 +2414,49 @@ class MOSFET with NewtonLimiting implements Element, NonlinearElement {
 
     final id0 = s * idMag;
     // dId/dVg and dId/dVd are sign-independent (the s's cancel); dId/dVs
-    // picks up the combined negative sum. See derivation notes.
+    // picks up the combined negative sum.
     final dIdVg = dMagDvgs;
     final dIdVd = dMagDvds;
     final dIdVs = -(dMagDvgs + dMagDvds);
-
     final ieq = id0 - dIdVg * vg0 - dIdVd * vd0 - dIdVs * vs0;
 
     // Drain row: current leaving drain into the device = Id.
-    if (nodeD != 0) {
-      if (nodeG != 0) A[nodeD - 1][nodeG - 1] += dIdVg;
-      A[nodeD - 1][nodeD - 1] += dIdVd;
-      if (nodeS != 0) A[nodeD - 1][nodeS - 1] += dIdVs;
-      b[nodeD - 1] -= ieq;
+    if (drain != 0) {
+      if (nodeG != 0) A[drain - 1][nodeG - 1] += dIdVg;
+      A[drain - 1][drain - 1] += dIdVd;
+      if (source != 0) A[drain - 1][source - 1] += dIdVs;
+      b[drain - 1] -= ieq;
     }
     // Source row: mirror image (current entering source from the device).
-    if (nodeS != 0) {
-      if (nodeG != 0) A[nodeS - 1][nodeG - 1] -= dIdVg;
-      if (nodeD != 0) A[nodeS - 1][nodeD - 1] -= dIdVd;
-      A[nodeS - 1][nodeS - 1] -= dIdVs;
-      b[nodeS - 1] += ieq;
+    if (source != 0) {
+      if (nodeG != 0) A[source - 1][nodeG - 1] -= dIdVg;
+      if (drain != 0) A[source - 1][drain - 1] -= dIdVd;
+      A[source - 1][source - 1] -= dIdVs;
+      b[source - 1] += ieq;
     }
-    // Gate: no current in this ideal model, no stamp needed.
+  }
+
+  @override
+  void stampAC(List<List<double>> g, List<List<double>> b, double omega, Solution op) {
+    _addBetween(b, nodeG, nodeS, omega * cgs);
+    _addBetween(b, nodeG, nodeD, omega * cgd);
+    _addBetween(b, nodeD, nodeS, omega * cds);
+  }
+
+  /// Diode from source to drain (NMOS) or drain to source (PMOS).
+  void _stampBodyDiode(List<List<double>> A, List<double> b, double v, double s) {
+    final anode = s > 0 ? nodeS : nodeD, cathode = s > 0 ? nodeD : nodeS;
+    var vd = v;
+    if (limitingActive) {
+      final old = _vbdOld;
+      if (old != null) {
+        vd = pnjlim(vd, old, _defaultVt, junctionVcrit(_defaultVt, bodyIs), _flagLimited);
+      }
+      _vbdOld = vd;
+    }
+    final i = bodyIs * (_safeExp(vd / _defaultVt) - 1);
+    final g = bodyIs / _defaultVt * _safeExpDerivative(vd / _defaultVt) + gmin;
+    _stampTwoTerminalLaw(A, b, anode, cathode, vd, i + gmin * vd, g);
   }
 
   Map<String, double> calculateCurrents(Solution solution) {
@@ -1895,28 +2465,32 @@ class MOSFET with NewtonLimiting implements Element, NonlinearElement {
     final vs = solution.voltage(nodeS);
 
     final s = isPmos ? -1.0 : 1.0;
+    final reversed = s * (vd - vs) < 0;
+    final vgs = s * (vg - (reversed ? vd : vs));
+    final vds = (s * (vd - vs)).abs();
 
-    final vgs = s * (vg - vs);
-    final vds = s * (vd - vs);
-    final vov = vgs - vth;
+    var id = (reversed ? -s : s) * _channel(vgs, vds).$1;
+    if (bodyIs > 0) id -= s * bodyIs * (_safeExp(s * (vs - vd) / _defaultVt) - 1);
+    id += _qds.current - _qgd.current;
+    final ig = _qgs.current + _qgd.current;
+    return {'drain': id, 'gate': ig, 'source': -(id + ig)};
+  }
 
-    double idMag;
+  void _commitCharges(Solution s, void Function(ChargeState state, double charge) set) {
+    final vg = s.voltage(nodeG), vd = s.voltage(nodeD), vs = s.voltage(nodeS);
+    set(_qgs, cgs * (vg - vs));
+    set(_qgd, cgd * (vg - vd));
+    set(_qds, cds * (vd - vs));
+  }
 
-    if (vov <= 0) {
-      idMag = 0.0;
-    } else if (vds < vov) {
-      // Triode region.
-      idMag = k * (vov * vds - 0.5 * vds * vds);
-    } else {
-      // Saturation region.
-      idMag = 0.5 * k * vov * vov * (1 + lambda * vds);
-    }
+  @override
+  void updateState(Solution s) {
+    if (_stores && _lastDt > 0) _commitCharges(s, (state, q) => state.commit(q, _lastDt));
+  }
 
-    final id = s * idMag;
-    final ig = 0.0;
-    final isource = -(id + ig);
-
-    return {'drain': id, 'gate': ig, 'source': isource};
+  @override
+  void initializeCharge(Solution operatingPoint) {
+    if (_stores) _commitCharges(operatingPoint, (state, q) => state.reset(q));
   }
 }
 
@@ -2193,7 +2767,7 @@ class NetworkElement implements Element {
   }
 }
 
-class OperationalAmplifier implements Element, NonlinearElement {
+class OperationalAmplifier implements Element, NonlinearElement, EventSource {
   final int nonInvertingInput;
   final int invertingInput;
   final int output;
@@ -2271,6 +2845,14 @@ class OperationalAmplifier implements Element, NonlinearElement {
     return (openLoopGain * _solverGainScale * differential)
         .clamp(outputLow, outputHigh)
         .toDouble();
+  }
+
+  @override
+  void eventValues(Solution s, List<double> out) {
+    final high = _latchedHigh;
+    if (!hysteretic || high == null) return;
+    final d = inputDifferentialVoltage(s);
+    out.add(high ? d - lowerThreshold : upperThreshold - d);
   }
 
   /// Commit hysteresis state only after the solver has accepted a solution.
@@ -2502,6 +3084,23 @@ class GeneralPurposeComparator extends OperationalAmplifier {
          outputHigh: outputHigh,
          offsetVoltage: offsetVoltage,
        );
+
+  bool? _wasHigh;
+
+  @override
+  void eventValues(Solution s, List<double> out) {
+    final high = _wasHigh;
+    if (high == null) return;
+    // The inputs at which the output has finished switching.
+    final d = inputDifferentialVoltage(s);
+    out.add(high ? d - outputLow / openLoopGain : outputHigh / openLoopGain - d);
+  }
+
+  @override
+  void commitState(Solution solution) {
+    final middle = (outputLow + outputHigh) / 2 / openLoopGain;
+    _wasHigh = inputDifferentialVoltage(solution) > middle;
+  }
 }
 
 class SchmittTrigger extends OperationalAmplifier {

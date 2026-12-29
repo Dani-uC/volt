@@ -1,5 +1,6 @@
 // mna_solver.dart
 import 'dart:math' as math;
+import 'dart:typed_data';
 // Modified Nodal Analysis -- linear components plus nonlinear devices via
 // Newton-Raphson:
 //   Linear:    Resistor, CurrentSource, VoltageSource, VCVS, VCCS, CCCS,
@@ -46,7 +47,11 @@ import 'dart:math' as math;
 //     of limiting) so a stray large guess can't produce Infinity/NaN and
 //     poison the whole matrix solve.
 
+import 'ac_analysis.dart';
 import 'component.dart';
+import 'sparse_matrix.dart';
+
+export 'ac_analysis.dart';
 import 'live_base.dart';
 
 /// Thrown when Newton-Raphson cannot converge (including when it runs into
@@ -135,8 +140,8 @@ class Circuit {
   /// Relative tolerance on node voltages for limited-Newton convergence,
   /// added to the absolute `tolerance`. Newton converges quadratically, so
   /// a relative step this small means the true error is far below it.
-  static const double _relTol = 1e-6;
-  static const double _relTolLoose = 1e-3;
+  /// Newton stops when an update is below this fraction of the value.
+  double relativeTolerance = 1e-6;
 
   /// Maximum number of times a transient step may be halved before the
   /// simulation gives up (dt / 2^N).
@@ -1470,6 +1475,15 @@ class Circuit {
     double BF = 100.0,
     double BR = 4.0,
     bool isPnp = false,
+    double vaf = 0,
+    double rb = 0,
+    double rc = 0,
+    double re = 0,
+    double cje = 0,
+    double cjc = 0,
+    double tf = 0,
+    double tr = 0,
+    double temperature = kNominalTemperature,
   }) {
     final e = BJT(
       collector,
@@ -1479,6 +1493,15 @@ class Circuit {
       BF: BF,
       BR: BR,
       isPnp: isPnp,
+      vaf: vaf,
+      rb: rb,
+      rc: rc,
+      re: re,
+      cje: cje,
+      cjc: cjc,
+      tf: tf,
+      tr: tr,
+      temperature: temperature,
     );
     add(e);
     return e;
@@ -1492,6 +1515,12 @@ class Circuit {
     required double vth,
     double lambda = 0.0,
     bool isPmos = false,
+    double cgs = 0,
+    double cgd = 0,
+    double cds = 0,
+    double bodyIs = 0,
+    double subthresholdSlope = 0,
+    double temperature = kNominalTemperature,
   }) {
     final e = MOSFET(
       drain,
@@ -1501,6 +1530,12 @@ class Circuit {
       vth: vth,
       lambda: lambda,
       isPmos: isPmos,
+      cgs: cgs,
+      cgd: cgd,
+      cds: cds,
+      bodyIs: bodyIs,
+      subthresholdSlope: subthresholdSlope,
+      temperature: temperature,
     );
     add(e);
     return e;
@@ -1618,6 +1653,12 @@ class Circuit {
   /// convergence for nonlinear devices -- call solveDC() for that.
 
   Solution solve({double dt = 0.0, Solution? guess}) {
+    final (A, b) = _assemble(dt, guess);
+    return _solveAssembled(A, b);
+  }
+
+  /// Builds the system A·x = b, linearized around [guess].
+  (List<List<double>>, List<double>) _assemble(double dt, Solution? guess, {bool dense = false}) {
     var next = nodeCount;
 
     for (final e in elements) {
@@ -1643,7 +1684,9 @@ class Circuit {
     }
 
     final size = next;
-    final A = List.generate(size, (_) => List.filled(size, 0.0));
+    final List<List<double>> A = !dense && size >= sparseThreshold
+        ? <SparseRow>[for (var i = 0; i < size; i++) SparseRow(size)]
+        : List.generate(size, (_) => List.filled(size, 0.0));
     final b = List.filled(size, 0.0);
 
     for (final e in elements) {
@@ -1656,10 +1699,13 @@ class Circuit {
         A[i][i] += _gshunt;
       }
     }
+    return (A, b);
+  }
 
+  Solution _solveAssembled(List<List<double>> A, List<double> b) {
     List<double> x;
     try {
-      x = _gaussianSolve(A, b);
+      x = _linearSolve(A, b);
     } on _SingularMatrixError {
       // Nodes whose only DC connections are capacitors and inductors (an LC
       // tank, a series-C coupled stage) form a floating island at the DC
@@ -1674,7 +1720,7 @@ class Circuit {
       // switch next to a 1e-12 S GMIN), so judge pivots on an absolute floor
       // instead of relative to the row. Exact singularities (voltage-source
       // loops give an exact 0 pivot) are still rejected.
-      x = _gaussianSolve(A, b, afterGmin: true);
+      x = _linearSolve(A, b, afterGmin: true);
     }
     final nodeVoltages = x.sublist(0, nodeCount);
 
@@ -1700,6 +1746,154 @@ class Circuit {
       branchCurrents,
       allBranchCurrents: allBranchCurrents,
     );
+  }
+
+  /// Small-signal frequency response. The circuit is linearized at its DC
+  /// operating point; [input] (a voltage or current source in this circuit)
+  /// gets amplitude 1 and every other source is silent.
+  AcSweep acAnalysis({required Element input, required List<double> frequencies, Solution? operatingPoint}) {
+    if (!elements.contains(input)) {
+      throw ArgumentError('The AC input must be a source in this circuit.');
+    }
+    for (final e in elements) {
+      if (e is TransientElement && e is! SmallSignal) {
+        throw UnsupportedError(
+          'AC analysis does not model ${e.runtimeType} yet, so it would give a wrong curve.',
+        );
+      }
+    }
+    final op = operatingPoint ?? solveDC();
+    // Stamping at the operating point gives the Jacobian there.
+    final (jacobian, _) = _assemble(0, op, dense: true);
+    final size = jacobian.length;
+
+    final rhs = List<double>.filled(2 * size, 0.0);
+    if (input is CurrentSource) {
+      if (input.nodeFrom != 0) rhs[input.nodeFrom - 1] -= 1;
+      if (input.nodeTo != 0) rhs[input.nodeTo - 1] += 1;
+    } else if (input is VoltageSource || input is WaveformVoltageSource) {
+      rhs[input.branchIndex!] = 1;
+    } else {
+      throw ArgumentError('${input.runtimeType} cannot drive an AC sweep.');
+    }
+
+    final results = <List<Phasor>>[];
+    for (final f in frequencies) {
+      if (!(f > 0) || !f.isFinite) throw ArgumentError.value(f, 'frequency', 'Must be positive.');
+      final g = [for (final row in jacobian) List<double>.of(row)];
+      final b = List.generate(size, (_) => List<double>.filled(size, 0.0));
+      for (final e in elements) {
+        if (e is SmallSignal) (e as SmallSignal).stampAC(g, b, 2 * math.pi * f, op);
+      }
+      // Complex system (G + jB) x = r written as a real one of twice the size.
+      final m = List.generate(2 * size, (_) => List<double>.filled(2 * size, 0.0));
+      for (var i = 0; i < size; i++) {
+        for (var j = 0; j < size; j++) {
+          m[i][j] = m[i + size][j + size] = g[i][j];
+          m[i][j + size] = -b[i][j];
+          m[i + size][j] = b[i][j];
+        }
+      }
+      List<double> x;
+      try {
+        x = _gaussianSolve(m, rhs);
+      } on _SingularMatrixError {
+        for (var i = 0; i < nodeCount; i++) {
+          m[i][i] += kDefaultGmin;
+          m[i + size][i + size] += kDefaultGmin;
+        }
+        x = _gaussianSolve(m, rhs, afterGmin: true);
+      }
+      results.add([for (var n = 0; n < nodeCount; n++) Phasor(x[n], x[n + size])]);
+    }
+    return AcSweep(frequencies, results);
+  }
+
+  /// Systems with at least this many unknowns are stored and solved as
+  /// sparse; smaller ones are faster dense.
+  int sparseThreshold = 40;
+
+  final SparseSolver sparseSolver = SparseSolver();
+
+  /// Solves the sparse path handed to the dense one.
+  int denseFallbacks = 0;
+
+  List<double> _linearSolve(List<List<double>> A, List<double> b, {bool afterGmin = false}) {
+    if (A is! List<SparseRow>) return _gaussianSolve(A, b, afterGmin: afterGmin);
+    final Float64List x;
+    try {
+      x = sparseSolver.solve(A, b, afterGmin: afterGmin, floor: 1e-3 * kDefaultGmin);
+      // Volts or amps this large usually mean a singular system that rounding
+      // hid from the pivot tests.
+      if (x.any((v) => !(v.abs() < 1e9))) throw SingularSparseMatrix();
+    } on SingularSparseMatrix {
+      // One place decides what counts as singular: the dense solver.
+      denseFallbacks++;
+      return _gaussianSolve(A, b, afterGmin: afterGmin);
+    }
+    if (x.any((value) => !value.isFinite)) {
+      throw StateError('Solver produced NaN or infinite results.');
+    }
+    return x;
+  }
+
+  /// Kirchhoff residual allowed at a node (amps), and for a source or
+  /// inductor equation (volts).
+  static const double _residualAbsTol = 1e-9;
+
+  /// Extra allowance for rounding, as a fraction of the size of the terms
+  /// that cancel in that equation.
+  static const double _residualRoundoff = 1e-12;
+
+  /// True when [s] satisfies the circuit equations themselves.
+  ///
+  /// Stamping at [s] with limiting off linearizes every device exactly there,
+  /// so A·s − b is the true nonlinear residual. This judges a floating part
+  /// of a circuit (the AC side of a bridge rectifier with all diodes off)
+  /// correctly: its voltage to ground is set by picoamps, so node voltages
+  /// jitter from rounding although every current has settled.
+  bool _satisfiesEquations(double dt, Solution s, List<NewtonLimiting> devices) {
+    for (final d in devices) {
+      d.pauseLimiting(true);
+    }
+    try {
+      final (A, b) = _assemble(dt, s);
+      final size = b.length;
+      final x = List<double>.filled(size, 0.0);
+      x.setRange(0, nodeCount, s.nodeVoltages);
+      for (final e in elements) {
+        final start = e.branchIndex;
+        if (start == null) continue;
+        final currents = s.branchCurrentsFor(e);
+        x.setRange(start, start + currents.length, currents);
+      }
+      for (var i = 0; i < size; i++) {
+        final row = A[i];
+        var residual = -b[i];
+        var magnitude = b[i].abs();
+        void add(int j, double a) {
+          final term = a * x[j];
+          residual += term;
+          magnitude += term.abs();
+        }
+
+        if (row is SparseRow) {
+          row.entries.forEach(add);
+        } else {
+          for (var j = 0; j < size; j++) {
+            if (row[j] != 0.0) add(j, row[j]);
+          }
+        }
+        if (!(residual.abs() <= _residualAbsTol + _residualRoundoff * magnitude)) {
+          return false;
+        }
+      }
+      return true;
+    } finally {
+      for (final d in devices) {
+        d.pauseLimiting(false);
+      }
+    }
   }
 
   List<double> _opAmpGainContinuationScales() {
@@ -1786,6 +1980,9 @@ class Circuit {
 
     for (final opAmp in elements.whereType<OperationalAmplifier>()) {
       opAmp.commitState(guess);
+    }
+    for (final device in elements.whereType<ChargeStorage>()) {
+      device.initializeCharge(guess);
     }
     _lastSolution = guess;
     return guess;
@@ -2032,13 +2229,6 @@ class Circuit {
           if (v.isFinite && v.abs() > vScale) vScale = v.abs();
         }
         final noiseFloor = 1e-8 * vScale;
-        // Nearly-off junction chains (e.g. a diode/LED ladder on a low
-        // supply) creep by ~1e-3 V per iteration because their node
-        // voltages are set by pA leakage currents. If the strict test has
-        // not been met after 25 iterations, fall back to SPICE's default
-        // RELTOL of 1e-3 so those circuits can settle.
-        final relTolNow = iter < 25 ? _relTol : _relTolLoose;
-
         for (var i = 0; i < nodeCount; i++) {
           final p = proposed.nodeVoltages[i];
           final g = guess.nodeVoltages[i];
@@ -2048,7 +2238,7 @@ class Circuit {
             nextVoltages[i] = p;
             final tol = tolerance +
                 noiseFloor +
-                relTolNow * math.max(p.abs(), g.abs());
+                relativeTolerance * math.max(p.abs(), g.abs());
             if (!delta.isFinite || delta.abs() > tol) nodesConverged = false;
             if (!delta.isFinite || delta.abs() > worstDelta) {
               worstDelta = delta.isFinite ? delta.abs() : double.infinity;
@@ -2095,6 +2285,14 @@ class Circuit {
         if (limitedMode) {
           final anyLimited = devices.any((d) => d.limitedThisIteration);
           if (nodesConverged && currentsConverged && !anyLimited) {
+            return proposed;
+          }
+          // Node voltages still moving a little, yet the circuit equations
+          // may already hold. See [_satisfiesEquations].
+          if (iter >= 4 &&
+              !anyLimited &&
+              worstDelta < 0.1 &&
+              _satisfiesEquations(dt, proposed, devices)) {
             return proposed;
           }
           // Iterations that haven't settled by now are usually bouncing
@@ -2162,7 +2360,187 @@ class Circuit {
       );
     }
 
-    return _advance(dt, 0);
+    return adaptiveTimestep ? _advanceControlled(dt) : _advance(dt, 0);
+  }
+
+  /// When true, [step] splits its interval wherever the estimated integration
+  /// error of a capacitor or inductor is too large. The result is still the
+  /// state exactly [dt] later.
+  bool adaptiveTimestep = false;
+
+  /// Allowed error per step, relative to each state's peak (SPICE RELTOL).
+  double truncationTolerance = 1e-3;
+
+  /// The smallest piece [step] will cut an interval into is dt / this.
+  static const int maxSubsteps = 64;
+
+  double? _nextH;
+
+  /// Threshold crossings located so far.
+  int eventCount = 0;
+  static const int maxEventsPerStep = 64;
+
+  /// Called with every accepted point, including those inside a [step].
+  void Function(double time, Solution s)? onSubstep;
+
+  /// Substeps taken and thrown away since the circuit was made.
+  int acceptedSteps = 0, rejectedSteps = 0;
+
+  Solution _advanceControlled(double dt) {
+    final end = _simulationTime + dt;
+    final smallest = dt / maxSubsteps;
+    // How closely a source edge is straddled, and an event pinned down.
+    final margin = dt * 1e-7;
+    final states = elements.whereType<TruncationError>().toList();
+    final watched = elements.whereType<EventSource>().toList();
+    final sources = elements.whereType<Breakpoints>().toList();
+    var longest = dt;
+    for (final s in sources) {
+      longest = math.min(longest, math.max(s.maxStep, smallest));
+    }
+    // Without history the error cannot be estimated, so start small.
+    var h = math.min(_nextH ?? (states.isEmpty ? dt : smallest), longest);
+    var events = 0;
+    // Set after a switch or a source edge: take a near-zero step so that the
+    // new state shows at once.
+    var settle = false;
+    Solution? result;
+
+    void restart() {
+      for (final e in states) {
+        e.restartIntegration();
+      }
+    }
+
+    while (end - _simulationTime > 3 * margin) {
+      var edge = double.infinity;
+      for (final s in sources) {
+        edge = math.min(edge, s.nextBreakpoint(_simulationTime, margin / 2));
+      }
+      final toEdge = edge - _simulationTime;
+      // Right before an edge: jump across it in one very short step.
+      final jump = !settle && toEdge <= 1.5 * margin;
+      final double piece;
+      if (settle) {
+        piece = math.min(2 * margin, end - _simulationTime);
+      } else if (jump) {
+        piece = toEdge + margin;
+      } else {
+        final left = math.min(end - _simulationTime, toEdge - margin);
+        piece = left / math.max(1, (left / h - 1e-9).ceil());
+      }
+      final Solution s;
+      try {
+        s = _trial(piece);
+      } on ConvergenceError {
+        // Leave hard points to the halving ladder.
+        result = _advance(piece, 0);
+        restart();
+        h = smallest;
+        continue;
+      }
+      if (jump || settle) {
+        _commit(s, piece);
+        result = s;
+        restart();
+        h = smallest;
+        settle = jump;
+        continue;
+      }
+      var ratio = 0.0;
+      for (final e in states) {
+        ratio = math.max(ratio, e.truncationRatio(s, piece, truncationTolerance));
+      }
+      final scale = ratio <= 0 ? 2.0 : (0.9 * math.pow(ratio, -1 / 3)).clamp(0.25, 2.0);
+      if (ratio > 1 && piece > smallest * 1.001) {
+        rejectedSteps++;
+        h = math.max(piece * scale, smallest);
+        continue;
+      }
+      final found = events < maxEventsPerStep
+          ? _locateEvent(watched, s, piece, margin)
+          : null;
+      if (found != null) {
+        events++;
+        eventCount++;
+        _commit(found.$1, found.$2);
+        result = found.$1;
+        restart();
+        h = smallest;
+        settle = true;
+        continue;
+      }
+      _commit(s, piece);
+      result = s;
+      // Too large even at the smallest piece: this is a jump, not a curve.
+      if (ratio > 1) restart();
+      h = math.min(piece * scale, longest);
+    }
+    _simulationTime = end;
+    _nextH = h;
+    return result ?? _lastSolution!;
+  }
+
+  /// If a watched level is crossed between now and [s] ([h] ahead), returns
+  /// the solution just past the first crossing and its distance from now.
+  (Solution, double)? _locateEvent(List<EventSource> watched, Solution s, double h, double margin) {
+    final from = _lastSolution;
+    if (watched.isEmpty || from == null) return null;
+    List<double> values(Solution x) {
+      final out = <double>[];
+      for (final w in watched) {
+        w.eventValues(x, out);
+      }
+      return out;
+    }
+
+    final before = values(from), after = values(s);
+    final crossed = [
+      for (var i = 0; i < before.length; i++)
+        if (before[i] > 0 && after[i] < 0) i,
+    ];
+    if (crossed.isEmpty) return null;
+    // The earliest of the crossings, each scaled by its distance at the start.
+    double worst(List<double> v) =>
+        crossed.map((i) => v[i] / before[i]).reduce(math.min);
+
+    // Regula falsi on the step length (Illinois variant).
+    var lo = 0.0, fLo = 1.0, hi = h, fHi = worst(after), side = 0;
+    var best = s;
+    for (var i = 0; i < 50 && hi - lo > margin && fHi < -1e-9; i++) {
+      final width = hi - lo;
+      final m = (hi - fHi * width / (fHi - fLo)).clamp(lo + 0.001 * width, hi - 0.001 * width);
+      final Solution x;
+      try {
+        x = _trial(m);
+      } on ConvergenceError {
+        break;
+      }
+      final f = worst(values(x));
+      if (f < 0) {
+        hi = m;
+        fHi = f;
+        best = x;
+        if (side < 0) fLo /= 2;
+        side = -1;
+      } else {
+        lo = m;
+        fLo = f;
+        if (side > 0) fHi /= 2;
+        side = 1;
+      }
+    }
+    // Leave the elements' clocks at the time actually accepted.
+    _setTime(_simulationTime + hi);
+    return (best, hi);
+  }
+
+  void _setTime(double t) {
+    for (final element in elements) {
+      if (element is TimeDependentElement) {
+        (element as TimeDependentElement).setTime(t);
+      }
+    }
   }
 
   Solution _advance(double dt, int depth) {
@@ -2184,6 +2562,13 @@ class Circuit {
   }
 
   Solution _stepOnce(double dt) {
+    final s = _trial(dt);
+    _commit(s, dt);
+    return s;
+  }
+
+  /// Solves the point [dt] ahead without changing any stored state.
+  Solution _trial(double dt) {
     final nextTime = _simulationTime + dt;
     for (final element in elements) {
       if (element is TimeDependentElement) {
@@ -2244,9 +2629,16 @@ class Circuit {
       nonlinearResult = current;
     }
 
-    final s = nonlinearResult ?? solve(dt: dt);
+    return nonlinearResult ?? solve(dt: dt);
+  }
 
+  /// Accepts [s] as the state [dt] later.
+  void _commit(Solution s, double dt) {
+    acceptedSteps++;
     for (final element in elements) {
+      if (element is TruncationError) {
+        (element as TruncationError).rememberState(dt);
+      }
       if (element is TransientElement) {
         (element as TransientElement).updateState(s);
       }
@@ -2255,9 +2647,9 @@ class Circuit {
     for (final opAmp in elements.whereType<OperationalAmplifier>()) {
       opAmp.commitState(s);
     }
-    _simulationTime = nextTime;
+    _simulationTime += dt;
     _lastSolution = s;
-    return s;
+    onSubstep?.call(_simulationTime, s);
   }
 
   List<double> _gaussianSolve(
@@ -2281,7 +2673,12 @@ class Circuit {
       }
     }
 
-    final M = List.generate(n, (i) => [...A[i], b[i]]);
+    final M = List.generate(
+      n,
+      (i) => Float64List(n + 1)
+        ..setRange(0, n, A[i])
+        ..[n] = b[i],
+    );
     // Original magnitude of each row, so a pivot is judged against its own
     // row (a legitimate 1e-15 S conductance is fine; rounding noise left
     // over from a cancelled floating island is not).
@@ -2294,6 +2691,9 @@ class Circuit {
       return m;
     });
 
+    // Circuit matrices are almost all zeros, so eliminate only below the
+    // pivot and only in the columns the pivot row actually uses.
+    final used = Int32List(n + 1);
     for (int col = 0; col < n; col++) {
       int pivot = col;
 
@@ -2323,26 +2723,35 @@ class Circuit {
       M[col] = M[pivot];
       M[pivot] = tmp;
 
-      final pivotValue = M[col][col];
+      final pivotRow = M[col];
+      final pivotValue = pivotRow[col];
+      var count = 0;
+      for (var k = col + 1; k <= n; k++) {
+        if (pivotRow[k] != 0.0) used[count++] = k;
+      }
 
-      for (int row = 0; row < n; row++) {
-        if (row == col) continue;
-
-        final factor = M[row][col] / pivotValue;
-
-        for (int k = col; k <= n; k++) {
-          M[row][k] -= factor * M[col][k];
-        }
-
-        if (M[row].any((value) => !value.isFinite)) {
-          throw StateError(
-            'Numerical instability detected during Gaussian elimination.',
-          );
+      for (int row = col + 1; row < n; row++) {
+        final target = M[row];
+        if (target[col] == 0.0) continue;
+        final factor = target[col] / pivotValue;
+        target[col] = 0.0;
+        for (var j = 0; j < count; j++) {
+          final k = used[j];
+          target[k] -= factor * pivotRow[k];
         }
       }
     }
 
-    final result = List<double>.generate(n, (i) => M[i][n] / M[i][i]);
+    // Back substitution.
+    final result = List<double>.filled(n, 0.0);
+    for (var i = n - 1; i >= 0; i--) {
+      final row = M[i];
+      var sum = row[n];
+      for (var j = i + 1; j < n; j++) {
+        if (row[j] != 0.0) sum -= row[j] * result[j];
+      }
+      result[i] = sum / row[i];
+    }
 
     if (result.any((value) => !value.isFinite)) {
       throw StateError('Solver produced NaN or infinite results.');

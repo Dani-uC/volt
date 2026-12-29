@@ -41,7 +41,11 @@ void main() {
 
     final net = buildNetlist(flat);
     expect(net.errors, isEmpty);
-    expect(net.components.where((c) => c.type == 'resistor'), hasLength(1));
+    // Wires are netlisted as small resistors too; count only real parts.
+    expect(
+      net.components.where((c) => c.type == 'resistor' && !c.label.startsWith('__WIRE_')),
+      hasLength(1),
+    );
   });
 
   test('IC files round-trip', () {

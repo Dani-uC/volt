@@ -137,6 +137,10 @@ impl GpuRenderer {
             vecs.push([m.base.x, m.base.y, m.base.z, m.metallic]);
             vecs.push([m.emit.x, m.emit.y, m.emit.z, m.rough]);
         }
+        // The outline goes first so its place and length are easy to find.
+        for &(x, y) in &scene.outline {
+            vecs.push([x, y, 0.0, 0.0]);
+        }
         let hole_off = vecs.len() as u32;
         for &(x, y, r) in &scene.holes {
             vecs.push([x, y, r, 0.0]);
@@ -324,7 +328,8 @@ impl GpuRenderer {
         words.extend_from_slice(&[self.w as u32, self.h as u32, first, count]);
         words.extend_from_slice(&[self.node_off, self.node_count, self.mat_off, self.hole_off]);
         words.extend_from_slice(&[self.scene.holes.len() as u32, self.style.ground as u32, total, self.prim_count]);
-        words.extend_from_slice(&[0, self.style.depth, 0, 0]);
+        let n = self.scene.outline.len() as u32;
+        words.extend_from_slice(&[0, self.style.depth, self.hole_off - n, n]);
         for l in &self.layer_info {
             words.extend_from_slice(l);
         }

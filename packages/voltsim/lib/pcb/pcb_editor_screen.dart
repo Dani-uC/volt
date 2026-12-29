@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
@@ -11,10 +12,11 @@ import 'pcb_footprints.dart';
 import 'pcb_gerber_files.dart';
 import 'viewer3d/pcb_3d_screen.dart';
 import 'pcb_layout.dart';
+import 'pcb_pour.dart';
 import 'pcb_routing.dart';
 import 'pcb_store.dart';
 
-enum _Tool { move, route }
+enum _Tool { move, route, via, pour, outline }
 
 /// A track being drawn: starts on a pad, via or track end and grows corner
 /// by corner until it reaches the same net again.
@@ -92,6 +94,24 @@ class _PcbEditorScreenState extends State<PcbEditorScreen> {
   bool _checked = false;
   Offset? _jumpMark;
 
+  /// Net given to new pours, and to vias placed on empty board.
+  String? _net;
+
+  /// Corners of the pour or board outline being drawn.
+  final List<Offset> _draw = [];
+  bool _showGrid = true;
+
+  /// Shows the finished green board instead of the editing view.
+  bool _preview = false;
+  int? _selPour;
+  PcbVia? _dragVia;
+  List<(PcbTrack, int)> _dragEnds = const [];
+
+  // Undo history, as saved-board text.
+  final List<String> _undo = [];
+  final List<String> _redo = [];
+  String? _last;
+
   PlacedPart? _dragPart;
   Offset _dragGrab = Offset.zero;
   bool _panning = false;
@@ -120,7 +140,12 @@ class _PcbEditorScreenState extends State<PcbEditorScreen> {
       final saved = await PcbStore.load(widget.name);
       final layout = PcbLayout.fromDesign(design, saved: saved);
       if (!mounted) return;
+      final names = layout.padNet.values.toSet().toList()..sort();
       setState(() {
+        _net = names.contains('GND')
+            ? 'GND'
+            : (names.contains('0') ? '0' : (names.isEmpty ? null : names.first));
+        _last = jsonEncode(layout.toJson());
         _layout = layout;
         _needFit = true;
         _dirty = saved == null; // a brand-new board has not been saved yet
@@ -245,9 +270,196 @@ class _PcbEditorScreenState extends State<PcbEditorScreen> {
   }
 
   void _clearSelection() {
+    _selPour = null;
     _selected = null;
     _selTrack = null;
     _selVia = null;
+  }
+
+  // ------------------------------------------------------------------
+  // undo
+  // ------------------------------------------------------------------
+
+  /// Records the board if it changed since last time. Called after each
+  /// frame, but not in the middle of a drag or a track.
+  void _commit() {
+    final l = _layout;
+    if (!mounted || l == null || _dragPart != null || _dragVia != null || _route != null) return;
+    final now = jsonEncode(l.toJson());
+    final last = _last;
+    if (last == null || now == last) return;
+    // A new id alone is not a change worth undoing.
+    final a = jsonDecode(now) as Map..remove('nextId');
+    final b = jsonDecode(last) as Map..remove('nextId');
+    _last = now;
+    if (jsonEncode(a) == jsonEncode(b)) return;
+    setState(() {
+      _undo.add(last);
+      if (_undo.length > 100) _undo.removeAt(0);
+      _redo.clear();
+    });
+  }
+
+  void _step(List<String> from, List<String> to) {
+    final l = _layout;
+    if (l == null || from.isEmpty || _route != null) return;
+    setState(() {
+      to.add(jsonEncode(l.toJson()));
+      final text = from.removeLast();
+      l.restore(jsonDecode(text) as Map<String, dynamic>);
+      _last = jsonEncode(l.toJson());
+      _clearSelection();
+      _draw.clear();
+      _issues = const [];
+      _checked = false;
+      _dirty = true;
+    });
+  }
+
+  // ------------------------------------------------------------------
+  // vias, pours and the outline
+  // ------------------------------------------------------------------
+
+  List<String> get _netNames => (_layout?.padNet.values.toSet().toList() ?? [])..sort();
+
+  /// Places a via on a track (taking its net) or on empty board.
+  void _dropVia(Offset world) {
+    final l = _layout!;
+    final there = _viaAt(world);
+    if (there != null) {
+      _clearSelection();
+      _selVia = there.id;
+      return;
+    }
+    if (_padAt(world) != null) {
+      _toast('A pad already goes through both layers. Place the via beside it.');
+      return;
+    }
+    var at = Offset(PcbLayout.snap(world.dx, _grid), PcbLayout.snap(world.dy, _grid));
+    final track = _trackAt(world);
+    var net = _net;
+    if (track != null) {
+      net = track.net;
+      // Sit exactly on the track, even if the grid point is beside it.
+      var best = double.infinity;
+      for (var i = 1; i < track.points.length; i++) {
+        final a = track.points[i - 1], b = track.points[i], ab = b - a;
+        if (ab.distanceSquared < 1e-12) continue;
+        final t = (((world - a).dx * ab.dx + (world - a).dy * ab.dy) / ab.distanceSquared)
+            .clamp(0.0, 1.0)
+            .toDouble();
+        final q = a + ab * t;
+        if ((q - world).distance < best) {
+          best = (q - world).distance;
+          at = q;
+        }
+      }
+    }
+    if (net == null) {
+      _toast('Choose a net for the via first.');
+      return;
+    }
+    if (!pointInPolygon(at, l.outline)) {
+      _toast('That point is off the board.');
+      return;
+    }
+    final v = PcbVia(id: l.newId(), x: at.dx, y: at.dy, net: net, diameter: _viaDia, drill: _viaDrill);
+    l.vias.add(v);
+    _clearSelection();
+    _selVia = v.id;
+    _dirty = true;
+  }
+
+  void _startViaDrag(PcbVia v) {
+    _dragVia = v;
+    _dragEnds = [
+      for (final t in _layout!.tracks)
+        if (t.net == v.net)
+          for (final i in [0, t.points.length - 1])
+            if ((t.points[i] - v.at).distance < 0.01) (t, i),
+    ];
+  }
+
+  void _addCorner(Offset world) {
+    final at = Offset(
+      math.max(0.0, PcbLayout.snap(world.dx, _grid)),
+      math.max(0.0, PcbLayout.snap(world.dy, _grid)),
+    );
+    // Clicking the first corner again closes the shape.
+    if (_draw.length >= 3 && (_draw.first - world).distance * _scale < 10) {
+      _closeShape();
+    } else if (_draw.isEmpty || (_draw.last - at).distance > 1e-6) {
+      _draw.add(at);
+    }
+  }
+
+  void _closeShape() {
+    final l = _layout;
+    if (l == null) return;
+    if (_draw.length < 3) {
+      _toast('Click at least three corners.');
+      return;
+    }
+    if (_tool == _Tool.outline) {
+      l.setCustomOutline(List.of(_draw));
+      _needFit = true;
+    } else {
+      _addPour(List.of(_draw));
+    }
+    _draw.clear();
+    _tool = _Tool.move;
+    _dirty = true;
+  }
+
+  void _addPour(List<Offset> points) {
+    final l = _layout;
+    final net = _net;
+    if (l == null) return;
+    if (net == null) {
+      _toast('Choose a net for the pour first.');
+      return;
+    }
+    final q = PcbPour(id: l.newId(), layer: _layer, net: net, points: points);
+    l.pours.add(q);
+    _clearSelection();
+    _selPour = q.id;
+    _dirty = true;
+    if (!PourFiller.fill(l).any((f) => f.pour.id == q.id && f.rects.isNotEmpty)) {
+      _toast('The pour is empty: it must touch a pad, via or track on $net.');
+    }
+  }
+
+  PcbPour? get _selPourObj {
+    for (final q in _layout?.pours ?? const <PcbPour>[]) {
+      if (q.id == _selPour) return q;
+    }
+    return null;
+  }
+
+  PcbPour? _pourAt(Offset world) {
+    final l = _layout;
+    if (l == null) return null;
+    PcbPour? found;
+    for (final q in l.pours) {
+      final area = q.points.isEmpty ? l.outline : q.points;
+      if (pointInPolygon(world, area) && (found == null || q.layer == _layer)) found = q;
+    }
+    return found;
+  }
+
+  void _setShape(BoardShape shape) {
+    final l = _layout;
+    if (l == null) return;
+    if (shape == BoardShape.custom) {
+      _setTool(_Tool.outline);
+      return;
+    }
+    setState(() {
+      l.shape = shape;
+      if (shape == BoardShape.circle) l.width = l.height = math.max(l.width, l.height);
+      _dirty = true;
+      _needFit = true;
+    });
   }
 
   // ------------------------------------------------------------------
@@ -399,9 +611,20 @@ class _PcbEditorScreenState extends State<PcbEditorScreen> {
     }
   }
 
-  void _setTool(_Tool t) {
+  void _togglePreview() {
     setState(() {
       _finishRoute();
+      _draw.clear();
+      _clearSelection();
+      _preview = !_preview;
+    });
+  }
+
+  void _setTool(_Tool t) {
+    setState(() {
+      _preview = false;
+      _finishRoute();
+      _draw.clear();
       _tool = t;
     });
   }
@@ -432,6 +655,10 @@ class _PcbEditorScreenState extends State<PcbEditorScreen> {
       if (_selTrack != null) {
         l.tracks.removeWhere((t) => t.id == _selTrack);
         _selTrack = null;
+        _dirty = true;
+      } else if (_selPour != null) {
+        l.pours.removeWhere((q) => q.id == _selPour);
+        _selPour = null;
         _dirty = true;
       } else if (_selVia != null) {
         l.vias.removeWhere((v) => v.id == _selVia);
@@ -568,7 +795,7 @@ class _PcbEditorScreenState extends State<PcbEditorScreen> {
   // ------------------------------------------------------------------
 
   void _onHover(PointerHoverEvent e) {
-    if (_tool != _Tool.route) return;
+    if (_tool == _Tool.move) return;
     setState(() => _cursorWorld = _toWorld(e.localPosition));
   }
 
@@ -578,6 +805,21 @@ class _PcbEditorScreenState extends State<PcbEditorScreen> {
     if (l == null) return;
     final world = _toWorld(e.localPosition);
     _cursorWorld = world;
+    if (_preview) {
+      _panning = true;
+      return;
+    }
+
+    if (_tool == _Tool.via || _tool == _Tool.pour || _tool == _Tool.outline) {
+      if (e.buttons == kPrimaryButton) {
+        setState(() => _tool == _Tool.via ? _dropVia(world) : _addCorner(world));
+      } else if (e.buttons == kSecondaryButton && _draw.isNotEmpty) {
+        setState(_closeShape);
+      } else {
+        _panning = true;
+      }
+      return;
+    }
 
     if (_tool == _Tool.route) {
       if (e.buttons == kPrimaryButton) {
@@ -621,16 +863,34 @@ class _PcbEditorScreenState extends State<PcbEditorScreen> {
           _clearSelection();
           _selVia = v?.id;
           _selTrack = t?.id;
+          if (v != null) _startViaDrag(v);
         });
         return;
       }
-      setState(_clearSelection);
+      // Clicking inside a pour selects it; dragging there still pans.
+      setState(() {
+        _clearSelection();
+        _selPour = _pourAt(world)?.id;
+      });
     }
     _panning = true;
   }
 
   void _onMove(PointerMoveEvent e) {
-    if (_tool == _Tool.route && !_panning) {
+    final via = _dragVia;
+    if (via != null) {
+      final w = _toWorld(e.localPosition);
+      setState(() {
+        via.x = PcbLayout.snap(w.dx, _grid);
+        via.y = PcbLayout.snap(w.dy, _grid);
+        for (final end in _dragEnds) {
+          end.$1.points[end.$2] = via.at;
+        }
+        _dirty = true;
+      });
+      return;
+    }
+    if (_tool != _Tool.move && !_panning) {
       setState(() => _cursorWorld = _toWorld(e.localPosition));
       return;
     }
@@ -648,8 +908,11 @@ class _PcbEditorScreenState extends State<PcbEditorScreen> {
   }
 
   void _onUp(PointerEvent e) {
-    _dragPart = null;
-    _panning = false;
+    setState(() {
+      _dragPart = null;
+      _dragVia = null;
+      _panning = false;
+    });
   }
 
   void _onSignal(PointerSignalEvent e) {
@@ -772,10 +1035,50 @@ class _PcbEditorScreenState extends State<PcbEditorScreen> {
     if (_typing()) return KeyEventResult.ignored;
     final k = e.logicalKey;
     final step = _grid <= 0 ? 0.5 : _grid;
+    if (k == LogicalKeyboardKey.keyB) {
+      _togglePreview();
+      return KeyEventResult.handled;
+    }
+    if (_preview && k != LogicalKeyboardKey.keyF) {
+      if (k != LogicalKeyboardKey.escape) return KeyEventResult.ignored;
+      _togglePreview();
+      return KeyEventResult.handled;
+    }
+    final keys = HardwareKeyboard.instance;
+    if (keys.isControlPressed || keys.isMetaPressed) {
+      if (k == LogicalKeyboardKey.keyZ && !keys.isShiftPressed) {
+        _step(_undo, _redo);
+      } else if (k == LogicalKeyboardKey.keyY || k == LogicalKeyboardKey.keyZ) {
+        _step(_redo, _undo);
+      } else if (k == LogicalKeyboardKey.keyS) {
+        _save();
+      } else {
+        return KeyEventResult.ignored;
+      }
+      return KeyEventResult.handled;
+    }
+    if (_draw.isNotEmpty) {
+      if (k == LogicalKeyboardKey.enter) {
+        setState(_closeShape);
+        return KeyEventResult.handled;
+      }
+      if (k == LogicalKeyboardKey.backspace || k == LogicalKeyboardKey.delete) {
+        setState(_draw.removeLast);
+        return KeyEventResult.handled;
+      }
+    }
     if (k == LogicalKeyboardKey.keyX) {
       _setTool(_tool == _Tool.route ? _Tool.move : _Tool.route);
     } else if (k == LogicalKeyboardKey.keyV) {
-      setState(_placeVia);
+      if (_route != null) {
+        setState(_placeVia);
+      } else {
+        _setTool(_Tool.via);
+      }
+    } else if (k == LogicalKeyboardKey.keyP) {
+      _setTool(_Tool.pour);
+    } else if (k == LogicalKeyboardKey.keyG) {
+      setState(() => _showGrid = !_showGrid);
     } else if (k == LogicalKeyboardKey.keyL) {
       _toggleLayer();
     } else if (k == LogicalKeyboardKey.slash || k == LogicalKeyboardKey.space) {
@@ -785,7 +1088,7 @@ class _PcbEditorScreenState extends State<PcbEditorScreen> {
     } else if (k == LogicalKeyboardKey.escape) {
       if (_route != null) {
         setState(_finishRoute);
-      } else if (_tool == _Tool.route) {
+      } else if (_tool != _Tool.move) {
         _setTool(_Tool.move);
       } else {
         setState(_clearSelection);
@@ -836,8 +1139,34 @@ class _PcbEditorScreenState extends State<PcbEditorScreen> {
         children: [
           chip('Move parts', _tool == _Tool.move, () => _setTool(_Tool.move)),
           chip('Route tracks (X)', _tool == _Tool.route, () => _setTool(_Tool.route)),
+          chip('Add vias (V)', _tool == _Tool.via, () => _setTool(_Tool.via)),
+          chip('Draw pour (P)', _tool == _Tool.pour, () => _setTool(_Tool.pour)),
         ],
       ),
+      _label('Net for vias and pours'),
+      DropdownButton<String>(
+        isExpanded: true,
+        value: _net,
+        dropdownColor: _panel,
+        style: const TextStyle(color: _text, fontSize: 13),
+        items: [for (final n in _netNames) DropdownMenuItem(value: n, child: Text(n))],
+        onChanged: (n) => setState(() => _net = n),
+      ),
+      Align(
+        alignment: Alignment.centerLeft,
+        child: TextButton(
+          onPressed: () => setState(() => _addPour(const [])),
+          child: const Text('Pour whole board on this layer'),
+        ),
+      ),
+      if (_selPourObj case final q?) ...[
+        _label('Selected: pour ${q.id}'),
+        Text(
+          'Net ${q.net}  ·  ${q.layer == kTopLayer ? 'top' : 'bottom'}',
+          style: const TextStyle(color: _dim, fontSize: 12),
+        ),
+        TextButton(onPressed: _deleteSelected, child: const Text('Delete pour')),
+      ],
       _label('Copper layer (L)'),
       Wrap(
         spacing: 6,
@@ -1014,6 +1343,23 @@ class _PcbEditorScreenState extends State<PcbEditorScreen> {
             ),
           ),
           const Spacer(),
+          IconButton(
+            tooltip: 'Undo (Ctrl+Z)',
+            onPressed: _undo.isEmpty ? null : () => _step(_undo, _redo),
+            icon: const Icon(Icons.undo, size: 18),
+            color: _text,
+          ),
+          IconButton(
+            tooltip: 'Redo (Ctrl+Y)',
+            onPressed: _redo.isEmpty ? null : () => _step(_redo, _undo),
+            icon: const Icon(Icons.redo, size: 18),
+            color: _text,
+          ),
+          btn(
+            _preview ? Icons.edit_outlined : Icons.visibility_outlined,
+            _preview ? 'Back to editing (B)' : 'Preview (B)',
+            _layout == null ? null : _togglePreview,
+          ),
           btn(Icons.auto_awesome_mosaic, 'Auto-place', _layout == null ? null : _autoPlace),
           btn(
             _tool == _Tool.route ? Icons.pan_tool_alt_outlined : Icons.timeline,
@@ -1035,6 +1381,7 @@ class _PcbEditorScreenState extends State<PcbEditorScreen> {
   }
 
   Widget _canvas(PcbLayout layout) {
+    WidgetsBinding.instance.addPostFrameCallback((_) => _commit());
     return LayoutBuilder(
       builder: (context, box) {
         _viewSize = Size(box.maxWidth, box.maxHeight);
@@ -1090,7 +1437,14 @@ class _PcbEditorScreenState extends State<PcbEditorScreen> {
                     selVia: _selVia,
                     issues: _issues,
                     jumpMark: _jumpMark,
-                    cursor: _tool == _Tool.route ? _snapCursor : null,
+                    cursor: _tool == _Tool.move ? null : _snapCursor,
+                    fills: _dragPart != null || _dragVia != null
+                        ? const []
+                        : PourFiller.fill(layout),
+                    draft: List.of(_draw),
+                    selPour: _selPour,
+                    gridStep: _showGrid && !_preview ? _grid : 0,
+                    preview: _preview,
                   ),
                 ),
               ),
@@ -1151,6 +1505,27 @@ class _PcbEditorScreenState extends State<PcbEditorScreen> {
       padding: const EdgeInsets.fromLTRB(14, 4, 14, 10),
       child: ListView(
         children: [
+          _label('Board shape'),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final (shape, name) in const [
+                (BoardShape.rectangle, 'Rectangle'),
+                (BoardShape.rounded, 'Rounded'),
+                (BoardShape.circle, 'Circle'),
+                (BoardShape.custom, 'Draw my own'),
+              ])
+                ChoiceChip(
+                  label: Text(name, style: const TextStyle(fontSize: 12)),
+                  selected: _tool == _Tool.outline
+                      ? shape == BoardShape.custom
+                      : layout.shape == shape,
+                  onSelected: (_) => _setShape(shape),
+                ),
+            ],
+          ),
+          if (layout.shape != BoardShape.custom) ...[
           _label('Board size (mm)'),
           Row(
             children: [
@@ -1178,8 +1553,9 @@ class _PcbEditorScreenState extends State<PcbEditorScreen> {
               child: const Text('Shrink board to fit parts'),
             ),
           ),
+          ],
           ..._routeSection(layout),
-          _label('Snap to grid'),
+          _label('Grid and snap (mm)'),
           Wrap(
             spacing: 6,
             runSpacing: 6,
@@ -1191,6 +1567,13 @@ class _PcbEditorScreenState extends State<PcbEditorScreen> {
                   onSelected: (_) => setState(() => _grid = g),
                 ),
             ],
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            dense: true,
+            title: const Text('Show grid (G)', style: TextStyle(color: _text, fontSize: 13)),
+            value: _showGrid,
+            onChanged: (v) => setState(() => _showGrid = v),
           ),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
@@ -1283,6 +1666,7 @@ class _PcbEditorScreenState extends State<PcbEditorScreen> {
           '   ·   ${l.tracks.length} tracks, ${l.vias.length} vias'
           '   ·   layer ${_layer == kTopLayer ? 'top' : 'bottom'}'
           '${bad.isEmpty ? '' : '   ·   ${bad.length} parts overlap or hang off the board'}'
+          '${l.pours.isEmpty ? '' : '   ·   ${l.pours.length} pours'}'
           '${p == null ? '' : '   ·   ${p.ref} at ${p.x.toStringAsFixed(2)}, ${p.y.toStringAsFixed(2)}'}';
     }
     return Container(
@@ -1292,7 +1676,12 @@ class _PcbEditorScreenState extends State<PcbEditorScreen> {
       child: Text(
         text.isEmpty
             ? ''
-            : '$text\n${_tool == _Tool.route ? 'Click a pad to start · click to place corners · click a pad of the same net to finish · V via · L layer · Space flips the bend · Esc/Enter/right-click stops · Backspace undoes a point' : 'Drag parts · R turns · X routes tracks · arrows nudge · wheel zooms · drag empty space to pan'}',
+            : '$text\n${switch (_tool) {
+                _Tool.route => 'Click a pad to start · click to place corners · click a pad of the same net to finish · V via · L layer · Space flips the bend · Esc/Enter/right-click stops · Backspace undoes a point',
+                _Tool.via => 'Click a track or empty board to add a via · Esc stops',
+                _Tool.pour || _Tool.outline => 'Click each corner · click the first corner, right-click or Enter to close · Backspace removes a corner · Esc cancels',
+                _Tool.move => 'Drag parts and vias · R turns · X route · V via · P pour · Ctrl+Z/Ctrl+Y undo/redo · wheel zooms · drag empty space to pan',
+              }}',
         style: const TextStyle(color: _dim, fontSize: 11, height: 1.5),
       ),
     );
@@ -1324,6 +1713,11 @@ class _PcbPainter extends CustomPainter {
     required this.issues,
     required this.jumpMark,
     required this.cursor,
+    required this.fills,
+    required this.draft,
+    required this.selPour,
+    required this.gridStep,
+    required this.preview,
   });
 
   final PcbLayout layout;
@@ -1345,13 +1739,19 @@ class _PcbPainter extends CustomPainter {
   final List<DrcIssue> issues;
   final Offset? jumpMark;
   final Offset? cursor;
+  final List<PourFill> fills;
+  final List<Offset> draft;
+  final int? selPour;
+
+  /// Grid spacing in mm; 0 hides the grid.
+  final double gridStep;
+  final bool preview;
 
   static const _topCu = Color(0xFFE5484D);
   static const _botCu = Color(0xFF4C8DF6);
   static const _topDim = Color(0x66E5484D);
   static const _botDim = Color(0x664C8DF6);
 
-  static const _board = Color(0xFF0E3B2B);
   static const _copper = Color(0xFFD8B04A);
   static const _silk = Color(0xFFE7ECF2);
   static const _hole = Color(0xFF06150F);
@@ -1368,16 +1768,12 @@ class _PcbPainter extends CustomPainter {
       layout.width * scale,
       layout.height * scale,
     );
-    canvas.drawRect(rect, Paint()..color = _board);
-
-    // Grid dots every 5 mm (or 10 when zoomed out).
-    final step = scale * 5 >= 24 ? 5.0 : 10.0;
-    final dot = Paint()..color = const Color(0x22FFFFFF);
-    for (var gx = 0.0; gx <= layout.width + 0.001; gx += step) {
-      for (var gy = 0.0; gy <= layout.height + 0.001; gy += step) {
-        canvas.drawCircle(_s(gx, gy), 1.0, dot);
-      }
+    if (preview) {
+      _drawPreviewBoard(canvas);
+      return;
     }
+    _drawGrid(canvas, size);
+    _drawPours(canvas);
 
     _drawCopper(canvas);
 
@@ -1399,13 +1795,30 @@ class _PcbPainter extends CustomPainter {
     }
 
     // Board edge.
-    canvas.drawRect(
-      rect,
+    canvas.drawPath(
+      _polygon(layout.outline)..close(),
       Paint()
         ..color = const Color(0xFFE5C07B)
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.5,
+        ..strokeWidth = 1.8,
     );
+
+    // The pour or outline being drawn.
+    if (draft.isNotEmpty) {
+      final path = _polygon(draft);
+      final c = cursor;
+      if (c != null) path.lineTo(_s(c.dx, c.dy).dx, _s(c.dx, c.dy).dy);
+      canvas.drawPath(
+        path,
+        Paint()
+          ..color = const Color(0xFF4CC9F0)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.5,
+      );
+      for (final q in draft) {
+        canvas.drawCircle(_s(q.dx, q.dy), 4, Paint()..color = const Color(0xFF4CC9F0));
+      }
+    }
 
     _drawPreview(canvas);
 
@@ -1451,6 +1864,119 @@ class _PcbPainter extends CustomPainter {
       const Color(0xFF7C8798),
       11,
     );
+  }
+
+  /// The top of the finished board: green coating, copper showing faintly
+  /// under it, bare gold pads and white print.
+  void _drawPreviewBoard(Canvas canvas) {
+    final edge = _polygon(layout.outline)..close();
+    canvas.drawPath(edge, Paint()..color = const Color(0xFF0E5A36));
+    const underMask = Color(0xFF17794A);
+    for (final f in fills) {
+      if (f.pour.layer != kTopLayer) continue;
+      final path = Path();
+      for (final r in f.rects) {
+        path.addRect(Rect.fromPoints(_s(r.left, r.top), _s(r.right, r.bottom)));
+      }
+      canvas.drawPath(
+        path,
+        Paint()
+          ..isAntiAlias = false
+          ..color = underMask,
+      );
+    }
+    for (final t in layout.tracks) {
+      if (t.layer != kTopLayer) continue;
+      canvas.drawPath(
+        _polygon(t.points),
+        Paint()
+          ..color = const Color(0xFF1F8F58)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = math.max(1.0, t.width * scale)
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round,
+      );
+    }
+    // Vias are covered by the coating.
+    for (final v in layout.vias) {
+      canvas.drawCircle(_s(v.x, v.y), v.diameter / 2 * scale, Paint()..color = underMask);
+      canvas.drawCircle(_s(v.x, v.y), v.drill / 2 * scale, Paint()..color = _hole);
+    }
+    for (final p in layout.parts) {
+      _drawPart(canvas, p);
+    }
+    canvas.drawPath(
+      edge,
+      Paint()
+        ..color = const Color(0xFF9C8A52)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2,
+    );
+  }
+
+  Path _polygon(List<Offset> pts) {
+    final path = Path();
+    for (var i = 0; i < pts.length; i++) {
+      final q = _s(pts[i].dx, pts[i].dy);
+      if (i == 0) {
+        path.moveTo(q.dx, q.dy);
+      } else {
+        path.lineTo(q.dx, q.dy);
+      }
+    }
+    return path;
+  }
+
+  /// Lines over the whole view. When zoomed out, lines are skipped so they
+  /// never get closer than 8 pixels.
+  void _drawGrid(Canvas canvas, Size size) {
+    if (gridStep <= 0) return;
+    var step = gridStep;
+    while (step * scale < 8) {
+      step *= 2;
+    }
+    final minor = Paint()..color = const Color(0x12FFFFFF);
+    final major = Paint()..color = const Color(0x2AFFFFFF);
+    for (var i = (-origin.dx / (step * scale)).ceil(); ; i++) {
+      final x = origin.dx + i * step * scale;
+      if (x > size.width) break;
+      canvas.drawLine(Offset(x, 0), Offset(x, size.height), i % 10 == 0 ? major : minor);
+    }
+    for (var i = (-origin.dy / (step * scale)).ceil(); ; i++) {
+      final y = origin.dy + i * step * scale;
+      if (y > size.height) break;
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), i % 10 == 0 ? major : minor);
+    }
+  }
+
+  void _drawPours(Canvas canvas) {
+    for (final lay in [layer == kTopLayer ? kBottomLayer : kTopLayer, layer]) {
+      final base = lay == kTopLayer ? _topCu : _botCu;
+      for (final f in fills) {
+        if (f.pour.layer != lay) continue;
+        final path = Path();
+        for (final r in f.rects) {
+          path.addRect(Rect.fromPoints(_s(r.left, r.top), _s(r.right, r.bottom)));
+        }
+        canvas.drawPath(
+          path,
+          Paint()
+            ..isAntiAlias = false
+            ..color = base.withAlpha(f.pour.id == selPour ? 170 : (lay == layer ? 100 : 45)),
+        );
+      }
+    }
+    for (final q in layout.pours) {
+      canvas.drawPath(
+        _polygon(q.points.isEmpty ? layout.outline : q.points)..close(),
+        Paint()
+          ..color = q.id == selPour
+              ? const Color(0xFFFFFFFF)
+              : (q.layer == kTopLayer ? _topDim : _botDim)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1,
+      );
+    }
   }
 
   void _drawCopper(Canvas canvas) {
@@ -1541,8 +2067,8 @@ class _PcbPainter extends CustomPainter {
   }
 
   void _drawPart(Canvas canvas, PlacedPart p) {
-    final isSel = p.ref == selected;
-    final isBad = bad.contains(p.ref);
+    final isSel = !preview && p.ref == selected;
+    final isBad = !preview && bad.contains(p.ref);
 
     // Keep-out box.
     final b = p.bounds;
@@ -1552,7 +2078,8 @@ class _PcbPainter extends CustomPainter {
     } else if (isSel) {
       canvas.drawRect(cb, Paint()..color = const Color(0x224CC9F0));
     }
-    canvas.drawRect(
+    if (!preview) {
+      canvas.drawRect(
       cb,
       Paint()
         ..color = isSel
@@ -1560,7 +2087,8 @@ class _PcbPainter extends CustomPainter {
             : (isBad ? const Color(0xFFFF6B6B) : const Color(0x33FFFFFF))
         ..style = PaintingStyle.stroke
         ..strokeWidth = isSel ? 1.6 : 1.0,
-    );
+      );
+    }
 
     // Silkscreen.
     final silk = Paint()
@@ -1602,7 +2130,7 @@ class _PcbPainter extends CustomPainter {
       if (pad.drill > 0) {
         canvas.drawCircle(sc, pad.drill / 2 * scale, hole);
       }
-      if (scale >= 16) {
+      if (!preview && scale >= 16) {
         _text(canvas, pad.number, sc.translate(0, -(math.max(w, h) / 2) - 6),
             const Color(0xFFB7C3CF), 9);
       }

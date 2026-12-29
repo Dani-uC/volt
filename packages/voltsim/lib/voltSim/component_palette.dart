@@ -78,6 +78,18 @@ ComponentDef _part(
     // Switched path left-to-right (pins 0,1) with the control pin below.
     size = const Size(6, 4);
     pins = const [Offset(0, 1), Offset(6, 1), Offset(3, 4)];
+  } else if (engineType == 'timer555') {
+    // VCC, GND, trigger, threshold, output keep their places from the
+    // five-pin symbol; discharge was added on the top edge.
+    size = const Size(8, 6);
+    pins = const [
+      Offset(0, 1),
+      Offset(0, 3),
+      Offset(8, 1),
+      Offset(8, 3),
+      Offset(4, 6),
+      Offset(4, 0),
+    ];
   } else if (engineType == 'poweredOpAmp') {
     // + (0,1), - (0,3), output (4,2), V+ top (2,0), V- bottom (2,4).
     size = const Size(4, 4);
@@ -257,10 +269,15 @@ final List<ComponentDef> kComponentCatalogue = [
   }),
 
   // 3. Diodes and semiconductors (9)
-  _part('PN junction diode', 'diode', 2),
+  _part('PN junction diode', 'diode', 2, {'rs': 0.5, 'cj0': 4e-12, 'tt': 4e-9}),
   _part('LED', 'led', 2, {'colorIndex': 0}),
   _part('Zener diode', 'zener', 2, {'breakdownVoltage': 5.0}),
-  _part('Schottky diode', 'schottky', 2, {'Is': 2e-8, 'n': 1.05}),
+  _part('Schottky diode', 'schottky', 2, {
+    'Is': 2e-8,
+    'n': 1.05,
+    'rs': 0.1,
+    'cj0': 1e-10,
+  }),
   _part('Photodiode', 'photodiode', 2, {
     'Is': 1e-14,
     'n': 1.0,
@@ -280,17 +297,41 @@ final List<ComponentDef> kComponentCatalogue = [
   }),
 
   // 4. Transistors (10)
-  _part('NPN BJT', 'bjt', 3, {'BF': 100.0, 'isPnp': false}),
-  _part('PNP BJT', 'bjt', 3, {'BF': 100.0, 'isPnp': true}),
+  _part('NPN BJT', 'bjt', 3, {
+    'BF': 100.0,
+    'isPnp': false,
+    'vaf': 100.0,
+    'rb': 10.0,
+    'cje': 8e-12,
+    'cjc': 4e-12,
+    'tf': 3e-10,
+  }),
+  _part('PNP BJT', 'bjt', 3, {
+    'BF': 100.0,
+    'isPnp': true,
+    'vaf': 100.0,
+    'rb': 10.0,
+    'cje': 8e-12,
+    'cjc': 4e-12,
+    'tf': 3e-10,
+  }),
   _part('N-channel MOSFET', 'mosfet', 3, {
     'k': 5.0,
     'vth': 4.0,
     'isPmos': false,
+    'cgs': 1e-9,
+    'cgd': 1e-10,
+    'cds': 2e-10,
+    'bodyIs': 1e-12,
   }),
   _part('P-channel MOSFET', 'mosfet', 3, {
     'k': 5.0,
     'vth': 4.0,
     'isPmos': true,
+    'cgs': 1e-9,
+    'cgd': 1e-10,
+    'cds': 2e-10,
+    'bodyIs': 1e-12,
   }),
   _part('N-channel JFET', 'jfet', 3, {
     'idss': 0.01,
@@ -407,7 +448,7 @@ final List<ComponentDef> kComponentCatalogue = [
   }),
 
   // 9. Advanced analog building blocks (21)
-  _part('555 timer', 'timer555', 5, {
+  _part('555 timer', 'timer555', 6, {
     'supplyVoltage': 5.0,
     'outputVoltage': 0.0,
     'outputResistance': 50.0,

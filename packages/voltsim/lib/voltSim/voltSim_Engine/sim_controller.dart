@@ -883,6 +883,7 @@ class SimController extends SimView implements LogicSource {
         net.components,
         dt: dt,
         preserveTransientState: preserveTransientState,
+        adaptiveTimestep: true,
         mixed: net.mixed,
       );
 

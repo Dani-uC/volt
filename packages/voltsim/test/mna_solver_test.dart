@@ -789,13 +789,15 @@ void main() {
 
     final expectedCurrent =
         -zener.breakdownIs *
-        (math.exp(
-              -(solution.voltage(1) + zener.breakdownVoltage) /
-                  (zener.breakdownN * zener.Vt),
-            ) -
-            1.0);
+        math.exp(
+          -(solution.voltage(1) + zener.breakdownVoltage) /
+              (zener.breakdownN * zener.Vt),
+        );
 
-    expect(zener.calculateCurrent(solution), closeTo(expectedCurrent, 1e-12));
+    expect(
+      zener.calculateCurrent(solution),
+      closeTo(expectedCurrent, expectedCurrent.abs() * 1e-12),
+    );
     expect(zener.calculateCurrent(solution), lessThan(0));
   });
 

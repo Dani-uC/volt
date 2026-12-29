@@ -5,6 +5,7 @@ import 'dart:ui' show Offset;
 import '../pcb_drc.dart';
 import '../pcb_gerber.dart';
 import '../pcb_layout.dart';
+import '../pcb_pour.dart';
 import '../pcb_routing.dart';
 
 /// Turns a board layout into the scene description the 3D engine reads:
@@ -69,6 +70,11 @@ class Pcb3dScene {
         'x': part.x,
         'y': part.y,
         'pads': pads,
+        'mark': [
+          for (final line in GerberExport.textLines(part.value, Offset.zero, 1.0))
+            for (var i = 1; i < line.length; i++)
+              [line[i - 1].dx, line[i - 1].dy, line[i].dx, line[i].dy],
+        ],
       });
 
       // Silkscreen: part outline and name.
@@ -134,7 +140,17 @@ class Pcb3dScene {
       holes.add([v.x, v.y, v.drill]);
     }
 
+    for (final f in PourFiller.fill(l)) {
+      final target = f.pour.layer == kBottomLayer ? cuBot : cuTop;
+      for (final r in f.rects) {
+        target['rects']!.add([r.left, r.top, r.right, r.bottom]);
+      }
+    }
+
     return jsonEncode({
+      'outline': [
+        for (final p in l.outline) [p.dx, p.dy],
+      ],
       'w': l.width,
       'h': l.height,
       't': thickness,

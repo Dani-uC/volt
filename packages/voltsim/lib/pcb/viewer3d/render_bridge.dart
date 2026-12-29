@@ -37,7 +37,7 @@ typedef _InfoC = Int32 Function(Pointer<Void>, Pointer<Float>);
 typedef _InfoD = int Function(Pointer<Void>, Pointer<Float>);
 
 /// The library version this Dart code expects.
-const int kRenderApiVersion = 2;
+const int kRenderApiVersion = 4;
 
 String get _libName {
   if (Platform.isWindows) return 'volt_render.dll';

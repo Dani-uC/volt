@@ -160,7 +160,17 @@ impl Shape {
                     }
                 }
                 if tin > EPS {
-                    Some((tin, nin))
+                    // Rounded edge: bend the normal near the box's edges.
+                    let q = rel + ray.d * tin;
+                    let br = (0.3 * h.x.min(h.y).min(h.z)).min(0.14);
+                    let mut soft = V3::ZERO;
+                    for i in 0..3 {
+                        let s = q.dot(ax[i]);
+                        let e = (s.abs() - (h.axis(i) - br)).max(0.0);
+                        soft = soft + ax[i] * (e * s.signum());
+                    }
+                    let n = if soft.dot(soft) > 1e-12 { soft.norm() } else { nin };
+                    Some((tin, if n.dot(ray.d) < 0.0 { n } else { nin }))
                 } else {
                     None
                 }

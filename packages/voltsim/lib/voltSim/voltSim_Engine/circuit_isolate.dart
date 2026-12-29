@@ -121,7 +121,7 @@ const Map<String, int> engineTerminalCounts = {
   'voltageControlledSwitch': 3,
   'currentControlledSwitch': 3,
   'dpdtSwitch': 6,
-  'timer555': 5,
+  'timer555': 6,
   'voltageRegulator': 3,
   'adjustableVoltageRegulator': 3,
   'differentialAmplifier': 3,
@@ -166,6 +166,9 @@ class LoadCircuitCmd implements EngineCommand {
   /// Preserve stored energy for ordinary topology rebuilds, not explicit reset.
   final bool preserveTransientState;
 
+  /// Split a step where the integration error would be too large.
+  final bool adaptiveTimestep;
+
   /// Digital half of a mixed-signal circuit (null for a purely analog one).
   final MixedSetup? mixed;
   LoadCircuitCmd(
@@ -174,6 +177,7 @@ class LoadCircuitCmd implements EngineCommand {
     this.dt = 1e-5,
     this.requestId = 0,
     this.preserveTransientState = true,
+    this.adaptiveTimestep = false,
     this.mixed,
   });
 }
@@ -381,6 +385,37 @@ const int _frameComputeBudgetUs = 6000; // max solver time per tick
 const int _targetSamplesPerFrame = 64; // waveform buckets per tick
 const int _meterWindowUs = 400000; // speed readout smoothing window
 
+/// An optional model parameter: 0 (off) when absent, never negative.
+double _extra(ComponentSpec spec, String name) {
+  if (!spec.params.containsKey(name)) return 0;
+  _requireFiniteParameter(spec, name);
+  final value = (spec.params[name]! as num).toDouble();
+  if (value < 0) {
+    throw ArgumentError('${spec.type} (${spec.label}) requires a non-negative parameter "$name".');
+  }
+  return value;
+}
+
+double _temperature(ComponentSpec spec) {
+  final t = _extra(spec, 'temperatureK');
+  return t > 0 ? t : kNominalTemperature;
+}
+
+Diode _junctionDiode(ComponentSpec spec, double isDefault, double nDefault) {
+  final p = spec.params;
+  return Diode(
+    spec.nodes[0],
+    spec.nodes[1],
+    Is: (p['Is'] ?? isDefault).toDouble(),
+    n: (p['n'] ?? nDefault).toDouble(),
+    rs: _extra(spec, 'rs'),
+    cj0: _extra(spec, 'cj0'),
+    tt: _extra(spec, 'tt'),
+    bv: _extra(spec, 'bv'),
+    temperature: _temperature(spec),
+  );
+}
+
 void _validateNodeCount(ComponentSpec spec, int expected) {
   if (spec.nodes.length != expected) {
     throw ArgumentError(
@@ -494,7 +529,8 @@ Element _buildElement(
   final p = spec.params;
   final expectedNodes = engineTerminalCounts[spec.type];
 
-  if (expectedNodes != null) {
+  // 555s saved before the discharge pin was added have five terminals.
+  if (expectedNodes != null && !(spec.type == 'timer555' && n.length == 5)) {
     _validateNodeCount(spec, expectedNodes);
   }
 
@@ -1003,12 +1039,9 @@ Element _buildElement(
         _requirePositiveParameter(spec, 'n');
       }
 
-      return c.addDiode(
-        n[0],
-        n[1],
-        Is: (p['Is'] ?? 1e-14).toDouble(),
-        n: (p['n'] ?? 1.0).toDouble(),
-      );
+      final diode = _junctionDiode(spec, 1e-14, 1.0);
+      c.add(diode);
+      return diode;
     case 'led':
       final colorIndex = _readIntegerParameter(spec, 'colorIndex');
 
@@ -1031,12 +1064,9 @@ Element _buildElement(
     case 'schottky':
       if (p.containsKey('Is')) _requirePositiveParameter(spec, 'Is');
       if (p.containsKey('n')) _requirePositiveParameter(spec, 'n');
-      return c.addSchottkyDiode(
-        n[0],
-        n[1],
-        Is: (p['Is'] ?? 2e-8).toDouble(),
-        n: (p['n'] ?? 1.05).toDouble(),
-      );
+      final diode = _junctionDiode(spec, 2e-8, 1.05);
+      c.add(diode);
+      return diode;
     case 'photodiode':
       _requirePositiveParameter(spec, 'Is');
       _requirePositiveParameter(spec, 'n');
@@ -1106,6 +1136,15 @@ Element _buildElement(
         BF: (p['BF'] ?? 100.0).toDouble(),
         BR: (p['BR'] ?? 4.0).toDouble(),
         isPnp: _readBooleanFlag(spec, 'isPnp'),
+        vaf: _extra(spec, 'vaf'),
+        rb: _extra(spec, 'rb'),
+        rc: _extra(spec, 'rc'),
+        re: _extra(spec, 're'),
+        cje: _extra(spec, 'cje'),
+        cjc: _extra(spec, 'cjc'),
+        tf: _extra(spec, 'tf'),
+        tr: _extra(spec, 'tr'),
+        temperature: _temperature(spec),
       );
     case 'mosfet':
       _requirePositiveParameter(spec, 'k');
@@ -1130,6 +1169,12 @@ Element _buildElement(
         vth: p['vth']!.toDouble(),
         lambda: (p['lambda'] ?? 0.0).toDouble(),
         isPmos: _readBooleanFlag(spec, 'isPmos'),
+        cgs: _extra(spec, 'cgs'),
+        cgd: _extra(spec, 'cgd'),
+        cds: _extra(spec, 'cds'),
+        bodyIs: _extra(spec, 'bodyIs'),
+        subthresholdSlope: _extra(spec, 'subthresholdSlope'),
+        temperature: _temperature(spec),
       );
     case 'jfet':
       _requirePositiveParameter(spec, 'idss');
@@ -2333,6 +2378,8 @@ void _engineMain(SendPort mainSendPort) {
           mixedHost.digital.start();
         }
 
+        circuit.adaptiveTimestep = message.adaptiveTimestep;
+
         // Validate the operating point before committing the new circuit.
         final initialSolution = circuit.solveDC();
 
@@ -2592,6 +2639,7 @@ class CircuitEngineHandle {
     List<ComponentSpec> components, {
     double dt = 1e-5,
     bool preserveTransientState = true,
+    bool adaptiveTimestep = false,
     MixedSetup? mixed,
   }) {
     final port = _commandPort;
@@ -2607,6 +2655,7 @@ class CircuitEngineHandle {
         dt: dt,
         requestId: requestId,
         preserveTransientState: preserveTransientState,
+        adaptiveTimestep: adaptiveTimestep,
         mixed: mixed,
       ),
     );

@@ -115,13 +115,15 @@ class LiveCapState {
 // 555 timer
 // ---------------------------------------------------------------------
 
-class Live555 extends LiveElement {
+class Live555 extends LiveElement implements EventSource {
   Live555(
     int vcc,
     int gnd,
     int trig,
     int thr,
     int out, {
+    int? discharge,
+    this.dischargeResistance = 20.0,
     required this.supplyVoltage,
     required this.outputResistance,
     required this.highDrop,
@@ -130,7 +132,13 @@ class Live555 extends LiveElement {
     required bool initialHigh,
   }) : _q = initialHigh,
        _initialHigh = initialHigh,
-       super([vcc, gnd, trig, thr, out]);
+       super([vcc, gnd, trig, thr, out, ?discharge]);
+
+  /// On-resistance of the open-collector discharge transistor, which
+  /// conducts to ground while the output is low.
+  final double dischargeResistance;
+
+  bool get _hasDischarge => liveNodes.length > 5;
 
   final double supplyVoltage;
   final double outputResistance;
@@ -162,6 +170,9 @@ class Live555 extends LiveElement {
     stampConductance(A, vcc, gnd, supplyCurrent / supplyVoltage);
     stampConductance(A, trig, gnd, 1e-9);
     stampConductance(A, thr, gnd, 1e-9);
+    if (_hasDischarge) {
+      stampConductance(A, liveNodes[5], gnd, _q ? 1e-9 : 1 / dischargeResistance);
+    }
     if (_q) {
       stampConductance(A, out, vcc, g);
       stampInjection(b, vcc, out, -g * highDrop);
@@ -181,11 +192,23 @@ class Live555 extends LiveElement {
     }
     final hi = vgnd + vs * 2.0 / 3.0;
     final lo = vgnd + vs / 3.0;
-    if (s.voltage(liveNodes[3]) > hi) {
-      _q = false;
-    } else if (s.voltage(liveNodes[2]) < lo) {
+    // As in the real part, a low trigger overrides the threshold.
+    if (s.voltage(liveNodes[2]) < lo) {
       _q = true;
+    } else if (s.voltage(liveNodes[3]) > hi) {
+      _q = false;
     }
+  }
+
+  @override
+  void eventValues(Solution s, List<double> out) {
+    final vgnd = s.voltage(liveNodes[1]);
+    final vs = s.voltage(liveNodes[0]) - vgnd;
+    out.add(
+      _q
+          ? vgnd + vs * 2.0 / 3.0 - s.voltage(liveNodes[3])
+          : s.voltage(liveNodes[2]) - vgnd - vs / 3.0,
+    );
   }
 
   @override
@@ -209,7 +232,10 @@ class Live555 extends LiveElement {
       iGnd -= flow;
       iOut = -flow;
     }
-    return [iVcc, iGnd, iTrig, iThr, iOut];
+    if (!_hasDischarge) return [iVcc, iGnd, iTrig, iThr, iOut];
+    final iDis = (s.voltage(liveNodes[5]) - gnd) *
+        (_q ? 1e-9 : 1 / dischargeResistance);
+    return [iVcc, iGnd - iDis, iTrig, iThr, iOut, iDis];
   }
 
   @override
@@ -958,6 +984,8 @@ Element? buildLiveAnalog(
         n[2],
         n[3],
         n[4],
+        discharge: n.length > 5 ? n[5] : null,
+        dischargeResistance: livePositive(p, 'dischargeResistance', 20.0),
         supplyVoltage: vs,
         outputResistance: livePositive(p, 'outputResistance', 50.0),
         highDrop: liveParam(p, 'highDrop', 0.1),

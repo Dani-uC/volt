@@ -90,6 +90,12 @@ class _Pcb3dScreenState extends State<Pcb3dScreen> {
   int _mask = 0;
   bool _gold = true;
   int _quality = 1;
+
+  /// On: light bounces (soft shadows, reflections). Off: direct light only.
+  bool _rayTracing = true;
+
+  /// Time spent inside the engine on the current full picture.
+  int _renderUs = 0;
   bool _cpuOnly = false;
   bool _swapping = false;
 
@@ -186,6 +192,10 @@ class _Pcb3dScreenState extends State<Pcb3dScreen> {
   }
 
   bool get _gpu => _r?.isGpu ?? false;
+
+  /// Samples per pixel a finished picture needs. With ray tracing off, a few
+  /// are enough to smooth the edges.
+  int _goalOf(_Quality q) => _rayTracing ? _sppOf(q) : (_gpu ? 8 : 4);
   double _scaleOf(_Quality q) => _gpu ? q.gpuScale : q.scale;
   int _sppOf(_Quality q) => _gpu ? q.gpuSpp : q.spp;
 
@@ -237,7 +247,8 @@ class _Pcb3dScreenState extends State<Pcb3dScreen> {
           // While moving, and for the first clean frame after stopping, use
           // the instant preview; then the slow, realistic passes refine it.
           _fast = _interacting || _phase == 0;
-          r.setPreview(_fast);
+          r.setPreview(_fast || !_rayTracing);
+          _renderUs = 0;
           final scale = _interacting ? _ivScale : _scaleOf(q);
           final w = (_size.width * _dpr * scale).round().clamp(64, 2400);
           final h = (_size.height * _dpr * scale).round().clamp(48, 2400);
@@ -245,16 +256,18 @@ class _Pcb3dScreenState extends State<Pcb3dScreen> {
           _renderedFor = _size;
           _samples = 0;
         }
-        final goal = _fast ? (_gpu ? 3 : 1) : _sppOf(q);
+        final goal = _fast ? (_gpu ? 3 : 1) : _goalOf(q);
         if (_samples >= goal) break;
-        var step = _fast
+        var step = _fast || !_rayTracing
             ? goal
             : (_gpu
                   ? (_samples < 8 ? 4 : (_samples < 64 ? 12 : 48))
                   : (_samples < 4 ? 1 : (_samples < 16 ? 3 : (_samples < 64 ? 8 : 16))));
         step = math.min(step, goal - _samples);
         final t0 = DateTime.now();
+        final watch = Stopwatch()..start();
         final total = await r.pass(step);
+        watch.stop();
         if (_disposed) break;
         if (total == 0) {
           setState(() => _error = 'The 3D engine stopped while drawing.');
@@ -264,9 +277,10 @@ class _Pcb3dScreenState extends State<Pcb3dScreen> {
         // while moving, still show the frame so the picture keeps up.
         if (_restart && !_interacting) continue;
         _samples = total;
+        _renderUs += watch.elapsedMicroseconds;
         // Slow, noisy first passes stay hidden; the clean preview frame is
         // kept on screen until the refined picture is good enough.
-        final minShow = _fast ? 1 : (_gpu ? 24 : 6);
+        final minShow = _fast || !_rayTracing ? 1 : (_gpu ? 24 : 6);
         if (_samples >= minShow || _samples >= goal) {
           final img = await _toImage(r.pixelsView(), r.width, r.height);
           if (_disposed) {
@@ -390,6 +404,25 @@ class _Pcb3dScreenState extends State<Pcb3dScreen> {
     });
     _kick(interacting: true);
     _settleSoon();
+  }
+
+  void _setRayTracing(bool on) {
+    if (_rayTracing == on) return;
+    setState(() => _rayTracing = on);
+    _kick();
+  }
+
+  /// "Done in 1.84 s · 1280×720 · 128 M samples/s"
+  String _status(_Quality q) {
+    final r = _r;
+    if (r == null) return '';
+    final goal = _goalOf(q);
+    if (_fast || _samples == 0 || _renderUs == 0) return 'Drawing…';
+    final secs = _renderUs / 1e6;
+    final rate = r.width * r.height * _samples / _renderUs; // millions per second
+    final progress = _samples >= goal ? 'Done in' : '$_samples / $goal  ·';
+    return '$progress ${secs.toStringAsFixed(2)} s  ·  ${r.width}×${r.height}'
+        '  ·  ${rate.toStringAsFixed(1)} M samples/s';
   }
 
   void _setLook({int? mask, bool? gold}) {
@@ -583,6 +616,14 @@ class _Pcb3dScreenState extends State<Pcb3dScreen> {
           Row(
             mainAxisSize: MainAxisSize.min,
             children: [
+              const Text('Ray tracing  ', style: TextStyle(color: _dim, fontSize: 12)),
+              chip('On', _rayTracing, () => _setRayTracing(true)),
+              chip('Off', !_rayTracing, () => _setRayTracing(false)),
+            ],
+          ),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
               const Text('Drawn by  ', style: TextStyle(color: _dim, fontSize: 12)),
               Tooltip(
                 message: _r?.backend ?? '',
@@ -628,14 +669,7 @@ class _Pcb3dScreenState extends State<Pcb3dScreen> {
                 ),
             ],
           ),
-          Text(
-            _r == null
-                ? ''
-                : (_samples >= _sppOf(q)
-                      ? 'Done  ·  ${_sppOf(q)} samples'
-                      : 'Sharpening…  $_samples / ${_sppOf(q)}'),
-            style: const TextStyle(color: _dim, fontSize: 12),
-          ),
+          Text(_status(q), style: const TextStyle(color: _dim, fontSize: 12)),
           const Text(
             'Drag to turn · right-drag to move · wheel to zoom',
             style: TextStyle(color: _dim, fontSize: 12),

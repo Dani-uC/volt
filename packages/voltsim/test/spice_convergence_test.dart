@@ -65,8 +65,9 @@ void main() {
         ..add(BJT(1, 2, 3))
         ..add(Resistor(3, 0, 47));
       final s = c.solveDC();
-      expect(s.voltage(2), closeTo(12.5, 0.2));
-      expect(s.voltage(3), closeTo(11.7, 0.2));
+      // About 23 mA in a 12 V (at 5 mA) zener: 12 V + Vt ln(23 / 5).
+      expect(s.voltage(2), closeTo(12.04, 0.05));
+      expect(s.voltage(3), closeTo(11.24, 0.1));
     });
 
     test('PNP high-side switch', () {
