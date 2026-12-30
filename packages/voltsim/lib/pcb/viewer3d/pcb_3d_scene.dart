@@ -21,6 +21,7 @@ class Pcb3dScene {
   static Map<String, List<List<double>>> _shapes() => {
     'caps': <List<double>>[],
     'rects': <List<double>>[],
+    'pour': <List<double>>[],
   };
 
   static void _add(
@@ -53,8 +54,13 @@ class Pcb3dScene {
       for (final pad in part.footprint.pads) {
         final shape = PcbDrc.padShape(part, pad);
         final at = part.padPosition(pad);
-        _add(cuTop, shape);
-        _add(openTop, shape, grow: maskMargin);
+        if (pad.isThrough || part.side != kBottomLayer) {
+          _add(cuTop, shape);
+          _add(openTop, shape, grow: maskMargin);
+        } else {
+          _add(cuBot, shape);
+          _add(openBot, shape, grow: maskMargin);
+        }
         if (pad.isThrough) {
           _add(cuBot, shape);
           _add(openBot, shape, grow: maskMargin);
@@ -122,6 +128,8 @@ class Pcb3dScene {
     }
 
     for (final t in l.tracks) {
+      // Inner layers are hidden inside the board.
+      if (t.layer > kBottomLayer) continue;
       final target = t.layer == kBottomLayer ? cuBot : cuTop;
       for (var i = 1; i < t.points.length; i++) {
         target['caps']!.add([
@@ -141,9 +149,10 @@ class Pcb3dScene {
     }
 
     for (final f in PourFiller.fill(l)) {
+      if (f.pour.layer > kBottomLayer) continue;
       final target = f.pour.layer == kBottomLayer ? cuBot : cuTop;
       for (final r in f.rects) {
-        target['rects']!.add([r.left, r.top, r.right, r.bottom]);
+        target['pour']!.add([r.left, r.top, r.right, r.bottom]);
       }
     }
 
@@ -154,8 +163,8 @@ class Pcb3dScene {
       'w': l.width,
       'h': l.height,
       't': thickness,
-      'cu_top': cuTop,
-      'cu_bot': cuBot,
+      'cu_top': {...cuTop, 'pour_cell': PourFiller.cellSize(l)},
+      'cu_bot': {...cuBot, 'pour_cell': PourFiller.cellSize(l)},
       'open_top': openTop,
       'open_bot': openBot,
       'silk': silk,

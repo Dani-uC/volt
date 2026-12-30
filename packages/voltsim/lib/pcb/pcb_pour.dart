@@ -29,26 +29,30 @@ class PourFiller {
   static const thermalGap = 0.3;
   static const spokeHalfWidth = 0.25;
 
+  /// Grid step (mm) pours are filled on for this board.
+  static double cellSize(PcbLayout l) => math.max(0.1, math.sqrt(l.width * l.height / 800000));
+
   static PcbLayout? _cacheLayout;
   static int _cacheSig = 0;
   static List<PourFill> _cache = const [];
 
-  static List<PourFill> fill(PcbLayout l, [DesignRules rules = const DesignRules()]) {
+  static List<PourFill> fill(PcbLayout l, [DesignRules? custom]) {
+    final rules = custom ?? l.rules;
     if (l.pours.isEmpty) return const [];
     final sig = l.signature;
     if (identical(_cacheLayout, l) && _cacheSig == sig) return _cache;
     final items = PcbDrc.items(l);
     final outline = l.outline;
-    final cell = math.max(0.1, math.sqrt(l.width * l.height / 800000));
+    final cell = cellSize(l);
     final nx = (l.width / cell).ceil(), ny = (l.height / cell).ceil();
     // Which pour (index + 1) already owns each cell, per layer.
-    final owners = [Int32List(nx * ny), Int32List(nx * ny)];
+    final owners = [for (var i = 0; i < l.copperLayers; i++) Int32List(nx * ny)];
     final out = <PourFill>[];
 
     for (var k = 0; k < l.pours.length; k++) {
       final pour = l.pours[k];
-      final layerMask = pour.layer == kBottomLayer ? kBottomMask : kTopMask;
-      final owner = owners[pour.layer == kBottomLayer ? 1 : 0];
+      final layerMask = layerBit(pour.layer);
+      final owner = owners[pour.layer];
       final on = Uint8List(nx * ny);
 
       // 1. Inside both the board and the pour area.
@@ -88,6 +92,19 @@ class PourFiller {
         final a = outline[i], b = outline[(i + 1) % outline.length];
         visit(Rect.fromPoints(a, b).inflate(edge), (n, c) {
           if (distPointSeg(c, a, b) < edge) on[n] = 0;
+        });
+      }
+
+      // Holes and keep-out areas stay empty.
+      for (final h in l.holes) {
+        final reach = h.diameter / 2 + rules.clearance + half;
+        visit(Rect.fromCircle(center: h.at, radius: reach), (n, c) {
+          if ((c - h.at).distance < reach) on[n] = 0;
+        });
+      }
+      for (final k in l.keepouts) {
+        visit(k.bounds.inflate(half), (n, c) {
+          if (pointInPolygon(c, k.points)) on[n] = 0;
         });
       }
 

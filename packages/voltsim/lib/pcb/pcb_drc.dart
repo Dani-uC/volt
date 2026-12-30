@@ -3,6 +3,7 @@ import 'dart:ui' show Offset, Rect;
 
 import 'pcb_footprints.dart';
 import 'pcb_layout.dart';
+import 'pcb_objects.dart';
 import 'pcb_pour.dart';
 import 'pcb_routing.dart';
 
@@ -24,7 +25,7 @@ class CopperItem {
   /// nothing may touch them.
   final String net;
 
-  /// [kTopMask] | [kBottomMask].
+  /// One bit per copper layer, see [layerBit].
   final int mask;
   final CopperKind kind;
 
@@ -54,6 +55,10 @@ class AirWire {
 class PcbDrc {
   PcbDrc._();
 
+  /// The layers a pad's copper is on.
+  static int padMask(PlacedPart part, PcbPad pad, [int layers = 2]) =>
+      pad.isThrough ? (1 << layers) - 1 : layerBit(part.side);
+
   /// The copper area of a pad on its part, as placed and turned.
   static CopperShape padShape(PlacedPart part, PcbPad pad) {
     final c = part.padPosition(pad);
@@ -73,8 +78,8 @@ class PcbDrc {
     }
   }
 
-  /// Every piece of copper, with pads and vias on both layers (all pads in
-  /// the library are through-hole) and each track segment on its own layer.
+  /// Every piece of copper: through-hole pads and vias on both layers,
+  /// surface-mount pads on their part's side, each track segment on its own.
   static List<CopperItem> items(PcbLayout l) {
     final out = <CopperItem>[];
     for (final part in l.parts) {
@@ -84,7 +89,7 @@ class PcbDrc {
           CopperItem(
             shape: padShape(part, pad),
             net: l.padNet[key] ?? '~$key',
-            mask: pad.isThrough ? (kTopMask | kBottomMask) : kTopMask,
+            mask: padMask(part, pad, l.copperLayers),
             kind: CopperKind.pad,
             label: key,
           ),
@@ -97,7 +102,7 @@ class PcbDrc {
           CopperItem(
             shape: CopperShape.capsule(t.points[i - 1], t.points[i], t.width / 2),
             net: t.net,
-            mask: t.layer == kBottomLayer ? kBottomMask : kTopMask,
+            mask: layerBit(t.layer),
             kind: CopperKind.track,
             label: 'Track ${t.id}',
           ),
@@ -109,7 +114,7 @@ class PcbDrc {
         CopperItem(
           shape: CopperShape.capsule(v.at, v.at, v.diameter / 2),
           net: v.net,
-          mask: kTopMask | kBottomMask,
+          mask: (1 << l.copperLayers) - 1,
           kind: CopperKind.via,
           label: 'Via ${v.id}',
         ),
@@ -225,7 +230,8 @@ class PcbDrc {
 
   static Offset _centre(CopperShape s) => s.bounds.center;
 
-  static List<DrcIssue> run(PcbLayout l, [DesignRules rules = const DesignRules()]) {
+  static List<DrcIssue> run(PcbLayout l, [DesignRules? custom]) {
+    final rules = custom ?? l.rules;
     final issues = <DrcIssue>[];
 
     // Track widths and via sizes.
@@ -330,6 +336,26 @@ class PcbDrc {
       }
     }
 
+    // Holes without copper, and keep-out areas.
+    for (final h in l.holes) {
+      final core = CopperShape.capsule(h.at, h.at, h.diameter / 2);
+      final hit = <String>{};
+      for (final it in items) {
+        if (it.shape.gapTo(core) < rules.clearance - 1e-9 && hit.add(it.label)) {
+          issues.add(DrcIssue('hole', '${it.label} is too close to mounting hole ${h.id}.', h.at));
+        }
+      }
+    }
+    for (final k in l.keepouts) {
+      final hit = <String>{};
+      for (final it in items) {
+        if (it.kind == CopperKind.pad) continue;
+        if (_inArea(it.shape, k) && hit.add(it.label)) {
+          issues.add(DrcIssue('keepout', '${it.label} is inside keep-out area ${k.id}.', it.shape.bounds.center));
+        }
+      }
+    }
+
     // Connections with no copper yet.
     for (final w in airWires(l)) {
       issues.add(
@@ -341,6 +367,15 @@ class PcbDrc {
       );
     }
     return issues;
+  }
+
+  static bool _inArea(CopperShape s, PcbKeepout k) {
+    if (pointInPolygon(s.a, k.points) || pointInPolygon(s.b, k.points)) return true;
+    for (var i = 0; i < k.points.length; i++) {
+      final edge = CopperShape.capsule(k.points[i], k.points[(i + 1) % k.points.length], 0);
+      if (s.gapTo(edge) <= 0) return true;
+    }
+    return false;
   }
 
   static String _netName(String n) => n.startsWith('~') ? 'unconnected pad' : n;

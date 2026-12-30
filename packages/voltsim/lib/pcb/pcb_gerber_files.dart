@@ -46,7 +46,7 @@ class PcbGerberFiles {
   }
 
   static String _readme(String stem, PcbLayout l, List<FabFile> files) => '''
-Fabrication files for "$stem" (2-layer board, ${l.width.toStringAsFixed(1)} x ${l.height.toStringAsFixed(1)} mm)
+Fabrication files for "$stem" (${l.copperLayers}-layer board, ${l.width.toStringAsFixed(1)} x ${l.height.toStringAsFixed(1)} mm)
 
 Upload $stem-gerber.zip to your PCB maker (for example jlcpcb.com > Order now >
 Add Gerber file). Check the picture the website draws before you pay.
@@ -59,8 +59,12 @@ ${files.map((f) => '  ${f.name}').join('\n')}
   *-F_Silkscreen.gto        white printing on the top: part outlines and names
   *-Edge_Cuts.gm1           the board outline
   *-PTH.drl                 drill file (plated holes: part pins and vias)
+  *-B_Silkscreen / *_Paste / *-NPTH   written only when the board needs them:
+                            bottom printing, solder-paste stencil, screw holes
 
-Suggested order options: 2 layers, 1.6 mm thick, HASL, any solder mask colour.
+  *-In*_Cu.g*               inner copper layers, counted from the top
+
+Suggested order options: ${l.copperLayers} layers, 1.6 mm thick, HASL, any solder mask colour.
 Run "Check rules" in the VoltSim board editor first. These files follow the
 standard Gerber (RS-274X) and Excellon formats, but a board maker's own viewer
 is the final check. You can also open them in KiCad's Gerber Viewer.

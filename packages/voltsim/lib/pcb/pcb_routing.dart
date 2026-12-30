@@ -1,9 +1,22 @@
 import 'dart:math' as math;
 import 'dart:ui' show Offset, Rect;
 
-/// Copper layers of a 2-layer board.
+/// Copper layers. 0 is the top and 1 the bottom; 2 and up are the inner
+/// layers, counted downwards. (Bottom stays 1 so older boards still load.)
 const int kTopLayer = 0;
 const int kBottomLayer = 1;
+const int kMaxLayers = 8;
+
+/// The layer indices of an [count]-layer board, from top to bottom.
+List<int> layerStack(int count) => [kTopLayer, for (var i = 2; i < count; i++) i, kBottomLayer];
+
+String layerName(int layer) => switch (layer) {
+  kTopLayer => 'Top',
+  kBottomLayer => 'Bottom',
+  _ => 'Inner ${layer - 1}',
+};
+
+int layerBit(int layer) => 1 << layer;
 
 /// Bit masks used for "which layers does this copper sit on".
 const int kTopMask = 1;
@@ -20,6 +33,31 @@ class DesignRules {
     this.minAnnularRing = 0.15,
     this.edgeClearance = 0.3,
   });
+
+  static DesignRules fromJson(Object? v) {
+    const d = DesignRules();
+    if (v is! Map) return d;
+    double read(String k, double fallback) {
+      final x = v[k];
+      return x is num && x.isFinite && x > 0 ? x.toDouble() : fallback;
+    }
+
+    return DesignRules(
+      clearance: read('clearance', d.clearance),
+      minTrackWidth: read('minTrack', d.minTrackWidth),
+      minDrill: read('minDrill', d.minDrill),
+      minAnnularRing: read('minRing', d.minAnnularRing),
+      edgeClearance: read('edge', d.edgeClearance),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'clearance': clearance,
+    'minTrack': minTrackWidth,
+    'minDrill': minDrill,
+    'minRing': minAnnularRing,
+    'edge': edgeClearance,
+  };
 
   /// Smallest gap between copper of different nets.
   final double clearance;
@@ -84,7 +122,7 @@ class PcbTrack {
       }
     }
     if (points.length < 2) return null;
-    final layer = v['layer'] == kBottomLayer ? kBottomLayer : kTopLayer;
+    final layer = layerFromJson(v['layer']);
     final w = v['w'] is num ? (v['w'] as num).toDouble() : 0.4;
     return PcbTrack(
       id: id.toInt(),
@@ -196,11 +234,36 @@ class PcbPour {
     if (points.isNotEmpty && points.length < 3) return null;
     return PcbPour(
       id: id.toInt(),
-      layer: v['layer'] == kBottomLayer ? kBottomLayer : kTopLayer,
+      layer: layerFromJson(v['layer']),
       net: net,
       points: points,
     );
   }
+}
+
+int layerFromJson(Object? v) => v is int && v >= 0 && v < kMaxLayers ? v : kTopLayer;
+
+/// How a new track turns between two clicks.
+enum CornerMode { diagonal, square, free }
+
+/// The points after [a] on the way to [c]. [flip] puts the other piece first.
+List<Offset> cornerPoints(Offset a, Offset c, {bool flip = false, CornerMode mode = CornerMode.diagonal}) {
+  final dx = c.dx - a.dx, dy = c.dy - a.dy;
+  final adx = dx.abs(), ady = dy.abs();
+  if (mode == CornerMode.free || adx < 1e-6 || ady < 1e-6) return [c];
+  if (mode == CornerMode.square) {
+    return [flip ? Offset(a.dx, c.dy) : Offset(c.dx, a.dy), c];
+  }
+  if ((adx - ady).abs() < 1e-6) return [c];
+  final sx = dx.sign, sy = dy.sign;
+  final Offset mid;
+  if (!flip) {
+    mid = adx > ady ? Offset(a.dx + sx * (adx - ady), a.dy) : Offset(a.dx, a.dy + sy * (ady - adx));
+  } else {
+    final diag = math.min(adx, ady);
+    mid = Offset(a.dx + sx * diag, a.dy + sy * diag);
+  }
+  return [mid, c];
 }
 
 /// True when [p] is inside the closed polygon [poly].

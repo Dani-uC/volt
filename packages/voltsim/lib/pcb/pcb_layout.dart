@@ -3,6 +3,7 @@ import 'dart:ui' show Offset, Rect;
 
 import '../voltSim/desktop/pcb_export.dart';
 import 'pcb_footprints.dart';
+import 'pcb_objects.dart';
 import 'pcb_routing.dart';
 
 /// One part sitting on the board. Positions are in millimetres, y down,
@@ -16,12 +17,21 @@ class PlacedPart {
     required this.x,
     required this.y,
     this.rotation = 0,
-  });
+    this.side = kTopLayer,
+    this.locked = false,
+  }) : defaultFootprint = footprint;
 
   final String ref;
   final String value;
   final String type;
-  final Footprint footprint;
+  Footprint footprint;
+
+  /// The footprint the circuit asked for.
+  final Footprint defaultFootprint;
+
+  /// [kTopLayer] or [kBottomLayer]. A bottom-side part is mirrored.
+  int side;
+  bool locked;
   double x;
   double y;
 
@@ -29,6 +39,7 @@ class PlacedPart {
   int rotation;
 
   Offset _turn(double px, double py) {
+    if (side == kBottomLayer) px = -px;
     switch (((rotation % 360) + 360) % 360) {
       case 90:
         return Offset(-py, px);
@@ -78,6 +89,38 @@ class PcbLayout {
 
   /// Copper pours, filled in the order they were added.
   final List<PcbPour> pours = [];
+
+  /// Holes, text, drawings, keep-outs and dimensions.
+  final List<BoardItem> items = [];
+
+  Iterable<PcbHole> get holes => items.whereType<PcbHole>();
+  Iterable<PcbKeepout> get keepouts => items.whereType<PcbKeepout>();
+
+  /// Number of copper layers: 2, 4, 6 or 8.
+  int copperLayers = 2;
+
+  /// Top first, bottom last.
+  List<int> get stack => layerStack(copperLayers);
+
+  /// Changes the layer count. Tracks and pours on layers that no longer
+  /// exist are removed.
+  void setCopperLayers(int count) {
+    copperLayers = count.clamp(2, kMaxLayers);
+    tracks.removeWhere((t) => t.layer >= copperLayers);
+    pours.removeWhere((q) => q.layer >= copperLayers);
+  }
+
+  /// Manufacturing limits for this board.
+  DesignRules rules = const DesignRules();
+
+  /// Preferred track width per net (mm).
+  final Map<String, double> netWidths = {};
+
+  /// Smooth the joint where a track meets a pad or via.
+  bool teardrops = false;
+
+  /// The point shown as 0,0 in the editor.
+  Offset canvasOrigin = Offset.zero;
 
   /// The board edge as a closed polygon.
   List<Offset> get outline {
@@ -165,6 +208,10 @@ class PcbLayout {
         q.points[i] += d;
       }
     }
+    for (final i in items) {
+      i.move(d);
+    }
+    canvasOrigin += d;
   }
 
   /// Copper tracks and vias drawn by the user.
@@ -195,8 +242,17 @@ class PcbLayout {
       }
     }
     for (final p in parts) {
-      h..add(p.ref)..add(p.x)..add(p.y)..add(p.rotation);
+      h..add(p.ref)..add(p.x)..add(p.y)..add(p.rotation)..add(p.side)..add(p.footprint.name);
     }
+    for (final i in items) {
+      if (i is PcbHole) h..add(i.at)..add(i.diameter);
+      if (i is PcbKeepout) h.addAll(i.points);
+    }
+    h
+      ..add(teardrops)
+      ..add(copperLayers)
+      ..add(rules.clearance)
+      ..add(rules.edgeClearance);
     for (final t in tracks) {
       h..add(t.id)..add(t.layer)..add(t.width);
       for (final q in t.points) {
@@ -204,7 +260,7 @@ class PcbLayout {
       }
     }
     for (final v in vias) {
-      h..add(v.id)..add(v.x)..add(v.y);
+      h..add(v.id)..add(v.x)..add(v.y)..add(v.diameter)..add(v.drill);
     }
     return Object.hashAll(h);
   }
@@ -238,6 +294,8 @@ class PcbLayout {
 
     layout._readShape(saved);
 
+    final extrasTop = layout._readExtras(saved);
+
     final known = <String, Map<String, dynamic>>{};
     final list = saved?['parts'];
     if (list is List) {
@@ -256,6 +314,8 @@ class PcbLayout {
       );
       final k = known[p.ref];
       final part = PlacedPart(
+        side: k?['side'] == kBottomLayer ? kBottomLayer : kTopLayer,
+        locked: k?['locked'] == true,
         ref: p.ref,
         value: p.value,
         type: p.component.def.type,
@@ -264,6 +324,7 @@ class PcbLayout {
         y: (k?['y'] is num) ? (k!['y'] as num).toDouble() : 0,
         rotation: (k?['rot'] is num) ? ((k!['rot'] as num).round() ~/ 90 * 90) % 360 : 0,
       );
+      layout._applyFootprint(part, k?['fp']);
       layout.parts.add(part);
       if (k == null) fresh.add(part);
     }
@@ -286,7 +347,7 @@ class PcbLayout {
     if (savedTracks is List) {
       for (final e in savedTracks) {
         final t = PcbTrack.fromJson(e);
-        if (t != null && liveNets.contains(t.net)) {
+        if (t != null && liveNets.contains(t.net) && t.layer < layout.copperLayers) {
           layout.tracks.add(t);
           top = math.max(top, t.id);
         }
@@ -306,15 +367,53 @@ class PcbLayout {
     if (savedPours is List) {
       for (final e in savedPours) {
         final q = PcbPour.fromJson(e);
-        if (q != null && liveNets.contains(q.net)) {
+        if (q != null && liveNets.contains(q.net) && q.layer < layout.copperLayers) {
           layout.pours.add(q);
           top = math.max(top, q.id);
         }
       }
     }
+    top = math.max(top, extrasTop);
     final next = saved?['nextId'];
     layout._nextId = math.max(top + 1, next is num ? next.toInt() : 1);
     return layout;
+  }
+
+  void _applyFootprint(PlacedPart part, Object? name) {
+    final fp = name is String ? footprintByName(name) : null;
+    final needed = part.defaultFootprint.pads.map((p) => p.number);
+    part.footprint = fp != null && fp.covers(needed) ? fp : part.defaultFootprint;
+  }
+
+  /// Reads items, rules and settings; returns the largest item id.
+  int _readExtras(Map<String, dynamic>? saved) {
+    var top = 0;
+    items.clear();
+    final list = saved?['items'];
+    if (list is List) {
+      for (final e in list) {
+        final item = BoardItem.fromJson(e);
+        if (item != null) {
+          items.add(item);
+          top = math.max(top, item.id);
+        }
+      }
+    }
+    final n = saved?['layers'];
+    copperLayers = n is num ? n.toInt().clamp(2, kMaxLayers) : 2;
+    rules = DesignRules.fromJson(saved?['rules']);
+    netWidths.clear();
+    final widths = saved?['netWidths'];
+    if (widths is Map) {
+      for (final e in widths.entries) {
+        final w = e.value;
+        if (w is num && w > 0) netWidths['${e.key}'] = w.toDouble();
+      }
+    }
+    teardrops = saved?['teardrops'] == true;
+    final o = pointsFromJson([saved?['origin']]);
+    canvasOrigin = o.isEmpty ? Offset.zero : o.first;
+    return top;
   }
 
   void _readShape(Map<String, dynamic>? saved) {
@@ -342,7 +441,11 @@ class PcbLayout {
       p.x = (e['x'] as num).toDouble();
       p.y = (e['y'] as num).toDouble();
       p.rotation = (e['rot'] as num).toInt();
+      p.side = e['side'] == kBottomLayer ? kBottomLayer : kTopLayer;
+      p.locked = e['locked'] == true;
+      _applyFootprint(p, e['fp']);
     }
+    _readExtras(saved);
     tracks
       ..clear()
       ..addAll((saved['tracks'] as List).map(PcbTrack.fromJson).whereType<PcbTrack>());
@@ -366,10 +469,24 @@ class PcbLayout {
     'height': height,
     'parts': [
       for (final p in parts)
-        {'ref': p.ref, 'x': p.x, 'y': p.y, 'rot': p.rotation},
+        {
+          'ref': p.ref,
+          'x': p.x,
+          'y': p.y,
+          'rot': p.rotation,
+          if (p.side == kBottomLayer) 'side': p.side,
+          if (p.locked) 'locked': true,
+          if (p.footprint.name != p.defaultFootprint.name) 'fp': p.footprint.name,
+        },
     ],
     'tracks': [for (final t in tracks) t.toJson()],
     'vias': [for (final v in vias) v.toJson()],
+    'layers': copperLayers,
+    'items': [for (final i in items) i.toJson()],
+    'rules': rules.toJson(),
+    'netWidths': {...netWidths},
+    'teardrops': teardrops,
+    'origin': [canvasOrigin.dx, canvasOrigin.dy],
     'nextId': _nextId,
   };
 
@@ -378,7 +495,10 @@ class PcbLayout {
   // ------------------------------------------------------------------
 
   /// Puts every part in tidy rows (board grows taller if it must).
-  void placeAll() => _shelfPlace(List.of(parts));
+  void placeAll() => _shelfPlace([
+    for (final p in parts)
+      if (!p.locked) p,
+  ]);
 
   void _shelfPlace(List<PlacedPart> list) {
     const margin = 4.0;
@@ -420,7 +540,10 @@ class PcbLayout {
         bad.add(parts[i].ref);
       }
       for (var j = i + 1; j < parts.length; j++) {
-        if (a.overlaps(parts[j].bounds)) {
+        final sameSide = parts[i].side == parts[j].side ||
+            parts[i].footprint.hasThroughPads ||
+            parts[j].footprint.hasThroughPads;
+        if (sameSide && a.overlaps(parts[j].bounds)) {
           bad
             ..add(parts[i].ref)
             ..add(parts[j].ref);

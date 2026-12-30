@@ -3,8 +3,10 @@ import 'dart:ui' show Offset, Rect;
 
 import 'pcb_footprints.dart';
 import 'pcb_layout.dart';
+import 'pcb_objects.dart';
 import 'pcb_pour.dart';
 import 'pcb_routing.dart';
+import 'pcb_tools.dart';
 
 /// One output file: a name and its text.
 class FabFile {
@@ -33,15 +35,92 @@ class GerberExport {
   static const textHeight = 1.0;
 
   static List<FabFile> build(PcbLayout l, String stem) {
+    bool smdOn(int side) => l.parts.any((p) => p.side == side && p.footprint.hasSmdPads);
     return [
       FabFile('$stem-F_Cu.gtl', _copper(l, kTopLayer)),
       FabFile('$stem-B_Cu.gbl', _copper(l, kBottomLayer)),
       FabFile('$stem-F_Mask.gts', _mask(l, kTopLayer)),
       FabFile('$stem-B_Mask.gbs', _mask(l, kBottomLayer)),
-      FabFile('$stem-F_Silkscreen.gto', _silk(l)),
+      FabFile('$stem-F_Silkscreen.gto', _silk(l, kTopLayer)),
       FabFile('$stem-Edge_Cuts.gm1', _outline(l)),
       FabFile('$stem-PTH.drl', drill(l)),
+      // Only written when there is something on them.
+      for (var z = 2; z < l.copperLayers; z++)
+        FabFile('$stem-In${z - 1}_Cu.g$z', _copper(l, z)),
+      if (silkStrokes(l, kBottomLayer).isNotEmpty)
+        FabFile('$stem-B_Silkscreen.gbo', _silk(l, kBottomLayer)),
+      if (smdOn(kTopLayer)) FabFile('$stem-F_Paste.gtp', _paste(l, kTopLayer)),
+      if (smdOn(kBottomLayer)) FabFile('$stem-B_Paste.gbp', _paste(l, kBottomLayer)),
+      if (l.holes.isNotEmpty) FabFile('$stem-NPTH.drl', drill(l, plated: false)),
     ];
+  }
+
+  /// Whether a pad has copper on [layer].
+  static bool _padOn(PlacedPart part, PcbPad pad, int layer) => pad.isThrough || part.side == layer;
+
+
+  static String _paste(PcbLayout l, int layer) {
+    final g = _Gerber(l.height, layer == kTopLayer ? 'Paste,Top' : 'Paste,Bot', 'Positive');
+    for (final part in l.parts) {
+      for (final pad in part.footprint.pads) {
+        if (!pad.isThrough && part.side == layer) g.flashPad(part, pad, 0);
+      }
+    }
+    return g.finish();
+  }
+
+  /// Everything printed on one side: (polyline, width) in board mm.
+  static List<(List<Offset>, double)> silkStrokes(PcbLayout l, int side) {
+    final out = <(List<Offset>, double)>[];
+    final mirror = side == kBottomLayer;
+    void words(String text, Offset at, double height, int rotation) {
+      for (final line in textLines(text, at, height)) {
+        out.add((
+          [for (final p in line) turnText(p, at, rotation, mirror)],
+          math.max(silkWidth, height * 0.1),
+        ));
+      }
+    }
+
+    for (final p in l.parts) {
+      if (p.side != side) continue;
+      for (final s in p.footprint.lines) {
+        final a = p.turnPoint(s.x1, s.y1), b = p.turnPoint(s.x2, s.y2);
+        out.add(([Offset(p.x + a.dx, p.y + a.dy), Offset(p.x + b.dx, p.y + b.dy)], silkWidth));
+      }
+      for (final c in p.footprint.circles) {
+        final m = p.turnPoint(c.cx, c.cy);
+        final centre = Offset(p.x + m.dx, p.y + m.dy);
+        out.add((
+          [
+            for (var i = 0; i <= 32; i++)
+              centre + Offset(math.cos(i * math.pi / 16), math.sin(i * math.pi / 16)) * c.r,
+          ],
+          silkWidth,
+        ));
+      }
+      // Designator above the part, kept on the board.
+      words(p.ref, Offset(p.x, math.max(textHeight, p.bounds.top - 0.9)), textHeight, 0);
+    }
+    final layer = mirror ? GraphicLayer.bottomSilk : GraphicLayer.topSilk;
+    for (final i in l.items) {
+      if (i is PcbGraphic && i.layer == layer) out.add((i.path, i.width));
+      if (i is PcbText && i.layer == layer) words(i.text, i.at, i.height, i.rotation);
+    }
+    return out;
+  }
+
+  /// Turns (and mirrors, for the bottom side) a point of a text around [at].
+  static Offset turnText(Offset p, Offset at, int rotation, bool mirror) {
+    var d = p - at;
+    if (mirror) d = Offset(-d.dx, d.dy);
+    final r = switch (rotation % 360) {
+      90 => Offset(-d.dy, d.dx),
+      180 => -d,
+      270 => Offset(d.dy, -d.dx),
+      _ => d,
+    };
+    return at + r;
   }
 
   // ------------------------------------------------------------------
@@ -51,7 +130,11 @@ class GerberExport {
   static String _copper(PcbLayout l, int layer) {
     final g = _Gerber(
       l.height,
-      layer == kTopLayer ? 'Copper,L1,Top' : 'Copper,L2,Bot',
+      switch (layer) {
+        kTopLayer => 'Copper,L1,Top',
+        kBottomLayer => 'Copper,L${l.copperLayers},Bot',
+        _ => 'Copper,L$layer,Inr',
+      },
       'Positive',
     );
     for (final f in PourFiller.fill(l)) {
@@ -62,12 +145,15 @@ class GerberExport {
     }
     for (final part in l.parts) {
       for (final pad in part.footprint.pads) {
-        if (layer == kBottomLayer && !pad.isThrough) continue;
+        if (!_padOn(part, pad, layer)) continue;
         g.flashPad(part, pad, 0);
       }
     }
     for (final v in l.vias) {
       g.flash('C,${_f(v.diameter)}', v.at);
+    }
+    for (final d in PcbTools.teardrops(l)) {
+      if (d.layer == layer) g.polygon(d.points);
     }
     for (final t in l.tracks) {
       if (t.layer != layer) continue;
@@ -85,7 +171,7 @@ class GerberExport {
     );
     for (final part in l.parts) {
       for (final pad in part.footprint.pads) {
-        if (layer == kBottomLayer && !pad.isThrough) continue;
+        if (!_padOn(part, pad, layer)) continue;
         g.flashPad(part, pad, maskMargin);
       }
     }
@@ -93,28 +179,10 @@ class GerberExport {
     return g.finish();
   }
 
-  static String _silk(PcbLayout l) {
-    final g = _Gerber(l.height, 'Legend,Top', 'Positive');
-    final ap = 'C,${_f(silkWidth)}';
-    for (final p in l.parts) {
-      for (final s in p.footprint.lines) {
-        final a = p.turnPoint(s.x1, s.y1), b = p.turnPoint(s.x2, s.y2);
-        g.stroke(ap, [Offset(p.x + a.dx, p.y + a.dy), Offset(p.x + b.dx, p.y + b.dy)]);
-      }
-      for (final c in p.footprint.circles) {
-        final m = p.turnPoint(c.cx, c.cy);
-        final centre = Offset(p.x + m.dx, p.y + m.dy);
-        final pts = <Offset>[
-          for (var i = 0; i <= 32; i++)
-            centre + Offset(math.cos(i * math.pi / 16), math.sin(i * math.pi / 16)) * c.r,
-        ];
-        g.stroke(ap, pts);
-      }
-      // Designator above the part, kept on the board.
-      final y = math.max(textHeight, p.bounds.top - 0.9);
-      for (final line in textLines(p.ref, Offset(p.x, y), textHeight)) {
-        g.stroke(ap, line);
-      }
+  static String _silk(PcbLayout l, int side) {
+    final g = _Gerber(l.height, side == kTopLayer ? 'Legend,Top' : 'Legend,Bot', 'Positive');
+    for (final (points, width) in silkStrokes(l, side)) {
+      g.stroke('C,${_f(width)}', points);
     }
     return g.finish();
   }
@@ -130,27 +198,33 @@ class GerberExport {
   // drill file (Excellon)
   // ------------------------------------------------------------------
 
-  static String drill(PcbLayout l) {
+  static String drill(PcbLayout l, {bool plated = true}) {
     final holes = <int, List<Offset>>{}; // diameter in microns -> positions
     void add(double d, Offset at) {
       if (d <= 0) return;
       holes.putIfAbsent((d * 1000).round(), () => []).add(at);
     }
 
-    for (final part in l.parts) {
-      for (final pad in part.footprint.pads) {
-        add(pad.drill, part.padPosition(pad));
+    if (plated) {
+      for (final part in l.parts) {
+        for (final pad in part.footprint.pads) {
+          add(pad.drill, part.padPosition(pad));
+        }
       }
-    }
-    for (final v in l.vias) {
-      add(v.drill, v.at);
+      for (final v in l.vias) {
+        add(v.drill, v.at);
+      }
+    } else {
+      for (final h in l.holes) {
+        add(h.diameter, h.at);
+      }
     }
     final sizes = holes.keys.toList()..sort();
     final b = StringBuffer()
       ..writeln('M48')
       ..writeln('; DRILL file generated by VoltSim Desktop')
       ..writeln('; #@! TF.GenerationSoftware,VoltSim,VoltSim Desktop')
-      ..writeln('; #@! TF.FileFunction,Plated,1,2,PTH')
+      ..writeln('; #@! TF.FileFunction,${plated ? 'Plated,1,${l.copperLayers},PTH' : 'NonPlated,1,${l.copperLayers},NPTH'}')
       ..writeln('; FORMAT={-:-/ absolute / metric / decimal}')
       ..writeln('FMAT,2')
       ..writeln('METRIC,TZ');
@@ -284,6 +358,17 @@ class _Gerber {
       ..writeln('${_at(r.bottomLeft)}D01*')
       ..writeln('${_at(r.topLeft)}D01*')
       ..writeln('G37*');
+  }
+
+  /// A filled polygon of copper.
+  void polygon(List<Offset> pts) {
+    _body
+      ..writeln('G36*')
+      ..writeln('${_at(pts.first)}D02*');
+    for (final p in [...pts.skip(1), pts.first]) {
+      _body.writeln('${_at(p)}D01*');
+    }
+    _body.writeln('G37*');
   }
 
   void flash(String def, Offset at) {
