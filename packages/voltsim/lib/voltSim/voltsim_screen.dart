@@ -18,6 +18,9 @@ import 'desktop/pcb_files.dart';
 import 'desktop/rail_actions.dart';
 import '../pcb/pcb_drc.dart';
 import '../pcb/pcb_editor_screen.dart';
+import '../pcb/external_board_loader.dart';
+import '../pcb/gerber_viewer_screen.dart';
+import '../pcb/kicad_library_browser.dart';
 import '../pcb/pcb_gerber_files.dart';
 import '../pcb/pcb_layout.dart';
 import '../pcb/pcb_store.dart';
@@ -1365,6 +1368,40 @@ class _VoltSimScreenState extends State<VoltSimScreen>
         Icons.folder_zip_outlined,
         'Gerber and drill files for a PCB maker (JLCPCB)',
         _exportGerber,
+      ),
+      RailAction(
+        Icons.layers_outlined,
+        'Open Gerber / Drill viewer',
+        () => GerberViewerScreen.open(context),
+      ),
+      RailAction(
+        Icons.folder_open_outlined,
+        'Open external PCB (.kicad_pcb / .voltpcb / Gerber .zip) in router',
+        () async {
+          try {
+            final loaded = await ExternalBoardLoader.pickAndLoad();
+            if (loaded == null || !context.mounted) return;
+            await Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                fullscreenDialog: true,
+                builder: (_) => PcbEditorScreen(
+                  initialLayout: loaded.layout,
+                  name: loaded.name,
+                ),
+              ),
+            );
+          } catch (e) {
+            if (!context.mounted) return;
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text('Could not open PCB: $e')),
+            );
+          }
+        },
+      ),
+      RailAction(
+        Icons.memory_outlined,
+        'Browse KiCad schematic symbols & PCB footprints',
+        () => KicadLibraryBrowserScreen.open(context),
       ),
       RailAction(
         Icons.ios_share,

@@ -603,7 +603,17 @@ extension _PcbActions on _PcbEditorScreenState {
                 ],
               ),
             ),
-            actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel'))],
+            actions: [
+              TextButton.icon(
+                onPressed: () async {
+                  final kfp = await KicadLibraryBrowserScreen.pickFootprint(context);
+                  if (kfp != null && context.mounted) Navigator.pop(context, kfp);
+                },
+                icon: const Icon(Icons.inventory_2_outlined, size: 17),
+                label: const Text('Browse KiCad Footprints…'),
+              ),
+              TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+            ],
           );
         },
       ),
@@ -651,7 +661,7 @@ extension _PcbActions on _PcbEditorScreenState {
     Navigator.of(context).push(
       MaterialPageRoute<void>(
         fullscreenDialog: true,
-        builder: (_) => Pcb3dScreen(layout: l, name: widget.name),
+        builder: (_) => Pcb3dScreen(layout: l, name: _boardName),
       ),
     );
   }
@@ -675,7 +685,7 @@ extension _PcbActions on _PcbEditorScreenState {
     }
     if (_dirty) await _save();
     try {
-      final r = await PcbGerberFiles.export(l, widget.name);
+      final r = await PcbGerberFiles.export(l, _boardName);
       if (r != null) _toast('Gerber files saved: $r');
     } catch (e) {
       _toast('Could not export Gerber files: $e');

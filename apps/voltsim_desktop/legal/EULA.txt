@@ -1,0 +1,31 @@
+VOLTSIM DESKTOP END USER LICENSE AGREEMENT (EULA)
+=================================================
+
+1. Proprietary Software
+-----------------------
+Except as explicitly set forth in Section 2 below, VoltSim Desktop (including
+its executable binaries, user interface, simulation engine, and proprietary
+assets) is licensed, not sold, to you by VoltSim for your authorized use.
+You may not decompile, reverse engineer, or redistribute the proprietary
+VoltSim Desktop software except as permitted by applicable law.
+
+2. Third-Party Open-Source & CC-BY-SA 4.0 Carve-Out (KiCad Libraries)
+---------------------------------------------------------------------
+Notwithstanding anything to the contrary in Section 1:
+The official KiCad component libraries located in the "libraries/kicad"
+directory alongside the VoltSim Desktop executable are third-party works
+licensed under the Creative Commons Attribution-ShareAlike 4.0 International
+License (CC BY-SA 4.0), NOT under this proprietary EULA.
+
+Your rights to access, copy, modify, and redistribute the files inside
+"libraries/kicad" are governed solely by CC BY-SA 4.0
+(https://creativecommons.org/licenses/by-sa/4.0/). Nothing in this EULA
+restricts those rights, and no technical protection measures or DRM are
+applied to those library files.
+
+3. No Warranty
+--------------
+VOLTSIM DESKTOP AND ALL BUNDLED THIRD-PARTY LIBRARIES ARE PROVIDED "AS IS"
+WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING WITHOUT
+LIMITATION ANY WARRANTY OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE,
+OR NON-INFRINGEMENT.

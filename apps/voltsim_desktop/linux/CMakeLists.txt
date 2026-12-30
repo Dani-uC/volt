@@ -126,3 +126,24 @@ if(NOT CMAKE_BUILD_TYPE MATCHES "Debug")
   install(FILES "${AOT_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
     COMPONENT Runtime)
 endif()
+
+# === VoltSim Legal Notices & KiCad Component Libraries ===
+set(VOLTSIM_LEGAL_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../legal")
+if(EXISTS "${VOLTSIM_LEGAL_DIR}/THIRD_PARTY_LICENSES.txt")
+  install(FILES
+    "${VOLTSIM_LEGAL_DIR}/THIRD_PARTY_LICENSES.txt"
+    "${VOLTSIM_LEGAL_DIR}/EULA.txt"
+    DESTINATION "${CMAKE_INSTALL_PREFIX}"
+    COMPONENT Runtime)
+endif()
+
+set(VOLTSIM_KICAD_LIB_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../libraries/kicad")
+if(EXISTS "${VOLTSIM_KICAD_LIB_DIR}")
+  install(DIRECTORY "${VOLTSIM_KICAD_LIB_DIR}/"
+    DESTINATION "${CMAKE_INSTALL_PREFIX}/libraries/kicad"
+    COMPONENT Runtime)
+else()
+  message(WARNING
+    "KiCad libraries not found at ${VOLTSIM_KICAD_LIB_DIR}. "
+    "Run tool/fetch_kicad_libraries.sh to bundle them.")
+endif()

@@ -20,12 +20,15 @@ import 'package:voltsim/voltSim/circuit_file_io.dart'
 import 'package:voltsim/voltSim/desktop/workbench.dart'
     show voltsimDesktopTheme;
 import 'package:voltsim/voltSim/desktop/ic_files.dart' show IcStore;
+import 'package:voltsim/pcb/kicad_library_engine.dart' show KicadLibraryEngine;
+import 'package:voltsim/voltSim/settings_drawer.dart' show SettingsDrawer;
 import 'package:voltsim/voltSim/simulator_shell.dart';
 import 'package:voltsim/voltSim/voltsim_screen.dart' show SimulatorMode;
 
 import 'account/account_store.dart';
 import 'account/login_screen.dart';
 import 'config.dart';
+import 'legal/third_party_licenses_screen.dart';
 
 final AccountStore account = AccountStore();
 
@@ -80,6 +83,8 @@ Future<void> main(List<String> args) async {
   );
   // Custom ICs must be known before any circuit that uses them is opened.
   await IcStore.loadAll();
+  KicadLibraryEngine.instance.ensureRegistered();
+  SettingsDrawer.onOpenThirdPartyLicenses = ThirdPartyLicensesScreen.open;
   runApp(const VoltSimDesktopApp());
 }
 

@@ -42,7 +42,7 @@ class Pcb3dScene {
     }
   }
 
-  static String build(PcbLayout l) {
+  static String build(PcbLayout l, {bool showComponents = true}) {
     final cuTop = _shapes(), cuBot = _shapes();
     final openTop = _shapes(), openBot = _shapes();
     final silk = _shapes();
@@ -169,7 +169,7 @@ class Pcb3dScene {
       'open_bot': openBot,
       'silk': silk,
       'holes': holes,
-      'parts': parts,
+      'parts': showComponents ? parts : const <Map<String, Object>>[],
     });
   }
 }

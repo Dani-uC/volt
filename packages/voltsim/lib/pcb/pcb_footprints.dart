@@ -451,10 +451,13 @@ final List<Footprint> kFootprintLibrary = List.unmodifiable(<Footprint>[
   _row('Crystal_HC-49S', 'Crystal', 2, 4.88, 1.5, 0.8, 11.0, 4.7),
 ]);
 
+/// Optional resolver registered by [KicadLibraryEngine] for official KiCad footprints.
+Footprint? Function(String name)? externalFootprintLookup;
+
 /// The library footprint called [name], or null.
 Footprint? footprintByName(String name) {
   for (final f in kFootprintLibrary) {
     if (f.name == name) return f;
   }
-  return null;
+  return externalFootprintLookup?.call(name);
 }

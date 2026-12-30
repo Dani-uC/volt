@@ -13,6 +13,9 @@ import 'pcb_autoroute.dart';
 import 'pcb_drc.dart';
 import 'pcb_footprints.dart';
 import 'pcb_gerber.dart';
+import 'external_board_loader.dart';
+import 'gerber_viewer_screen.dart';
+import 'kicad_library_browser.dart';
 import 'pcb_gerber_files.dart';
 import 'pcb_layout.dart';
 import 'pcb_objects.dart';
@@ -108,9 +111,15 @@ class _Colors {
 /// The board editor: place, route on up to eight copper layers, pour, draw,
 /// check the rules and export the manufacturing files.
 class PcbEditorScreen extends StatefulWidget {
-  const PcbEditorScreen({super.key, required this.board, required this.name});
+  const PcbEditorScreen({
+    super.key,
+    this.board,
+    this.initialLayout,
+    required this.name,
+  }) : assert(board != null || initialLayout != null);
 
-  final CircuitBoard board;
+  final CircuitBoard? board;
+  final PcbLayout? initialLayout;
   final String name;
 
   @override
@@ -129,6 +138,7 @@ class _PcbEditorScreenState extends State<PcbEditorScreen> {
   /// Copy and paste survives leaving the editor.
   static final List<Map<String, dynamic>> _clipboard = [];
 
+  late String _boardName = widget.name;
   PcbLayout? _layout;
   String? _problem;
   bool _busy = false;
@@ -211,7 +221,11 @@ class _PcbEditorScreenState extends State<PcbEditorScreen> {
 
   Future<void> _load() async {
     try {
-      final design = PcbExport.build(widget.board);
+      if (widget.initialLayout != null) {
+        _applyLoadedLayout(widget.initialLayout!, widget.name, dirty: false);
+        return;
+      }
+      final design = PcbExport.build(widget.board!);
       if (design.parts.isEmpty) {
         setState(() => _problem = 'The circuit has no parts to place.');
         return;
@@ -220,17 +234,71 @@ class _PcbEditorScreenState extends State<PcbEditorScreen> {
       final layout = PcbLayout.fromDesign(design, saved: saved);
       if (!mounted) return;
       final names = layout.padNet.values.toSet().toList()..sort();
-      setState(() {
-        _net = names.contains('GND')
-            ? 'GND'
-            : (names.contains('0') ? '0' : (names.isEmpty ? null : names.first));
-        _last = jsonEncode(layout.toJson());
-        _layout = layout;
-        _needFit = true;
-        _dirty = saved == null; // a brand-new board has not been saved yet
-      });
+      _applyLoadedLayout(layout, widget.name, dirty: saved == null);
     } catch (e) {
       if (mounted) setState(() => _problem = 'Could not build the board: $e');
+    }
+  }
+
+  void _applyLoadedLayout(PcbLayout layout, String name, {required bool dirty}) {
+    final names = layout.padNet.values.toSet().toList()..sort();
+    setState(() {
+      _boardName = name;
+      _problem = null;
+      _net = names.contains('GND')
+          ? 'GND'
+          : (names.contains('0') ? '0' : (names.isEmpty ? null : names.first));
+      _last = jsonEncode(layout.toJson());
+      _layout = layout;
+      _selection.clear();
+      _undo.clear();
+      _redo.clear();
+      _invalidateCheck();
+      _needFit = true;
+      _dirty = dirty;
+    });
+  }
+
+  Future<void> _browseKicadLibraries() async {
+    final chosen = await KicadLibraryBrowserScreen.openForPlacement(context);
+    if (chosen == null || !mounted) return;
+    final l = _layout ?? PcbLayout(width: 80, height: 60);
+    final used = {for (final p in l.parts) p.ref};
+    var idx = 1;
+    while (used.contains('${chosen.refPrefix}$idx')) {
+      idx++;
+    }
+    final ref = '${chosen.refPrefix}$idx';
+    final part = PlacedPart(
+      ref: ref,
+      value: chosen.value,
+      type: 'kicad',
+      footprint: chosen.footprint,
+      x: l.width / 2,
+      y: l.height / 2,
+    );
+    if (_layout == null) {
+      l.parts.add(part);
+      _applyLoadedLayout(l, _boardName, dirty: true);
+    } else {
+      _set(() {
+        l.parts.add(part);
+        _selection
+          ..clear()
+          ..add((_Kind.part, ref));
+        _invalidateCheck();
+        _dirty = true;
+      });
+    }
+  }
+
+  Future<void> _openExternalBoard() async {
+    try {
+      final loaded = await ExternalBoardLoader.pickAndLoad();
+      if (loaded == null || !mounted) return;
+      _applyLoadedLayout(loaded.layout, loaded.name, dirty: false);
+    } catch (e) {
+      _toast('Could not open board: $e');
     }
   }
 
@@ -328,7 +396,7 @@ class _PcbEditorScreenState extends State<PcbEditorScreen> {
     final l = _layout;
     if (l == null) return;
     try {
-      final path = await PcbStore.save(widget.name, l);
+      final path = await PcbStore.save(_boardName, l);
       if (!mounted) return;
       setState(() => _dirty = false);
       _toast('Board saved: $path');
@@ -378,7 +446,30 @@ class _PcbEditorScreenState extends State<PcbEditorScreen> {
               Expanded(
                 child: layout == null
                     ? Center(
-                        child: Text(_problem ?? 'Building the board…', style: const TextStyle(color: _dim)),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(_problem ?? 'Building the board…', style: const TextStyle(color: _dim)),
+                            if (_problem != null) ...[
+                              const SizedBox(height: 16),
+                              Wrap(
+                                spacing: 12,
+                                children: [
+                                  FilledButton.icon(
+                                    onPressed: _openExternalBoard,
+                                    icon: const Icon(Icons.folder_open_outlined),
+                                    label: const Text('Open External Board (.kicad_pcb / .voltpcb / Gerber)…'),
+                                  ),
+                                  OutlinedButton.icon(
+                                    onPressed: () => GerberViewerScreen.open(context),
+                                    icon: const Icon(Icons.layers_outlined),
+                                    label: const Text('Open Gerber / Drill Viewer…'),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ],
+                        ),
                       )
                     : Row(
                         children: [

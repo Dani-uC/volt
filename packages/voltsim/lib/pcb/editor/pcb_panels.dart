@@ -32,8 +32,8 @@ extension _PcbPanels on _PcbEditorScreenState {
 
   Widget _menu(String label, List<Widget> children) => SubmenuButton(menuChildren: children, child: Text(label));
 
-  Widget _item(String label, VoidCallback? run, {String? keys, bool? checked}) => MenuItemButton(
-    onPressed: _layout == null ? null : run,
+  Widget _item(String label, VoidCallback? run, {String? keys, bool? checked, bool requireLayout = true}) => MenuItemButton(
+    onPressed: (requireLayout && _layout == null) ? null : run,
     leadingIcon: checked == null ? null : Icon(checked ? Icons.check : null, size: 16),
     trailingIcon: keys == null ? null : Text(keys, style: const TextStyle(color: _dim, fontSize: 11)),
     child: Text(label),
@@ -54,6 +54,8 @@ extension _PcbPanels on _PcbEditorScreenState {
             children: [
               _menu('File', [
                 _item('Save', _save, keys: 'Ctrl+S'),
+                _item('Open external board (.kicad_pcb / .voltpcb / Gerber)…', _openExternalBoard, requireLayout: false),
+                _item('Open Gerber / Drill viewer…', () => GerberViewerScreen.open(context), requireLayout: false),
                 _item('Export Gerber and drill files…', _exportGerber),
                 _item('Export BOM (CSV)…', () => _exportText('bom.csv', PcbOutputs.bom)),
                 _item('Export pick-and-place (CSV)…', () => _exportText('cpl.csv', PcbOutputs.placement)),
@@ -89,6 +91,8 @@ extension _PcbPanels on _PcbEditorScreenState {
                 ]),
               ]),
               _menu('Place', [
+                _item('KiCad Symbol / Footprint library…', _browseKicadLibraries, requireLayout: false),
+                const Divider(height: 8),
                 for (final e in _toolInfo.entries)
                   if (e.key != _Tool.select && e.key != _Tool.pan) _item(e.value.$2, () => _setTool(e.key)),
               ]),
@@ -134,7 +138,7 @@ extension _PcbPanels on _PcbEditorScreenState {
           ),
           const Spacer(),
           Text(
-            '${widget.name}${_dirty ? '  •' : ''}',
+            '$_boardName${_dirty ? '  •' : ''}',
             style: const TextStyle(color: _text, fontWeight: FontWeight.w700),
           ),
           const SizedBox(width: 8),

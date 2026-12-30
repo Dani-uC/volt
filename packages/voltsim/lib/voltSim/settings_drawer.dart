@@ -56,6 +56,9 @@ class SettingsDrawer extends StatelessWidget {
   /// so changes are kept with the lesson, not with the user's settings.
   final SimDisplayOptions? displayOptions;
 
+  /// Desktop-only hook for opening third-party licenses & KiCad attribution.
+  static void Function(BuildContext context)? onOpenThirdPartyLicenses;
+
   static const _panel = Color(0xFF11151C);
   static const _border = Color(0xFF232A35);
   static const _text = Color(0xFFE7ECF2);
@@ -94,7 +97,7 @@ class SettingsDrawer extends StatelessWidget {
       backgroundColor: _panel,
       child: SafeArea(
         child: sim == null
-            ? _buildDigitalBody()
+            ? _buildDigitalBody(context)
             : ListenableBuilder(
                 listenable: sim!,
                 builder: (context, _) => _buildBody(context),
@@ -103,7 +106,7 @@ class SettingsDrawer extends StatelessWidget {
     );
   }
 
-  Widget _buildDigitalBody() {
+  Widget _buildDigitalBody(BuildContext context) {
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 20, 20, 20),
       children: [
@@ -130,6 +133,23 @@ class SettingsDrawer extends StatelessWidget {
         ],
         _SectionLabel('Simulation'),
         if (digitalSection != null) digitalSection!,
+        if (onOpenThirdPartyLicenses != null) ...[
+          const SizedBox(height: 20),
+          const Divider(color: _border),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.gavel_rounded, color: _phosphor),
+            title: const Text(
+              'Third-Party Licenses & EULA',
+              style: TextStyle(color: _text, fontSize: 14),
+            ),
+            subtitle: const Text(
+              'KiCad libraries (CC BY-SA 4.0) & legal notices',
+              style: TextStyle(color: _textDim, fontSize: 11),
+            ),
+            onTap: () => onOpenThirdPartyLicenses!(context),
+          ),
+        ],
       ],
     );
   }
@@ -283,6 +303,23 @@ class SettingsDrawer extends StatelessWidget {
           'inductor state.',
           style: TextStyle(color: _textDim, fontSize: 12),
         ),
+        if (onOpenThirdPartyLicenses != null) ...[
+          const SizedBox(height: 20),
+          const Divider(color: _border),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.gavel_rounded, color: _phosphor),
+            title: const Text(
+              'Third-Party Licenses & EULA',
+              style: TextStyle(color: _text, fontSize: 14),
+            ),
+            subtitle: const Text(
+              'KiCad libraries (CC BY-SA 4.0) & legal notices',
+              style: TextStyle(color: _textDim, fontSize: 11),
+            ),
+            onTap: () => onOpenThirdPartyLicenses!(context),
+          ),
+        ],
       ],
     );
   }

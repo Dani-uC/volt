@@ -47,10 +47,12 @@ const _maskNames = ['Green', 'Blue', 'Red', 'Black', 'White', 'Yellow', 'Purple'
 /// Photo-like 3D view of the finished board, drawn by the Rust ray tracer.
 /// The picture starts rough and gets cleaner every moment you leave it still.
 class Pcb3dScreen extends StatefulWidget {
-  const Pcb3dScreen({super.key, required this.layout, required this.name});
+  const Pcb3dScreen({super.key, this.layout, required this.name, this.sceneJson})
+      : assert(layout != null || sceneJson != null);
 
-  final PcbLayout layout;
+  final PcbLayout? layout;
   final String name;
+  final String? sceneJson;
 
   @override
   State<Pcb3dScreen> createState() => _Pcb3dScreenState();
@@ -89,6 +91,7 @@ class _Pcb3dScreenState extends State<Pcb3dScreen> {
 
   int _mask = 0;
   bool _gold = true;
+  bool _showModels = true;
   int _quality = 1;
 
   /// On: light bounces (soft shadows, reflections). Off: direct light only.
@@ -127,18 +130,22 @@ class _Pcb3dScreenState extends State<Pcb3dScreen> {
     super.dispose();
   }
 
-  void _start() {
+  void _start({bool resetCamera = true}) {
     if (_disposed) return;
     try {
-      final r = VoltRenderer.create(Pcb3dScene.build(widget.layout), cpuOnly: _cpuOnly);
+      final json = widget.sceneJson ??
+          Pcb3dScene.build(widget.layout!, showComponents: _showModels);
+      final r = VoltRenderer.create(json, cpuOnly: _cpuOnly);
       final info = r.sceneInfo();
-      _target = [...info.centre];
-      _gTarget = [...info.centre];
       _radius = info.radius;
-      _dist = _radius * 2.7;
-      _gDist = _dist;
-      _gYaw = _yaw;
-      _gPitch = _pitch;
+      if (resetCamera) {
+        _target = [...info.centre];
+        _gTarget = [...info.centre];
+        _dist = _radius * 2.7;
+        _gDist = _dist;
+        _gYaw = _yaw;
+        _gPitch = _pitch;
+      }
       r.setStyle(mask: _mask, gold: _gold);
       _ivScale = r.isGpu ? 0.7 : 0.3;
       _r = r;
@@ -211,7 +218,21 @@ class _Pcb3dScreenState extends State<Pcb3dScreen> {
     _r?.dispose();
     _r = null;
     _swapping = false;
-    _start();
+    _start(resetCamera: false);
+  }
+
+  Future<void> _setShowModels(bool show) async {
+    if (_showModels == show || _swapping || widget.layout == null) return;
+    setState(() => _showModels = show);
+    _swapping = true;
+    while (_busy && !_disposed) {
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+    }
+    if (_disposed) return;
+    _r?.dispose();
+    _r = null;
+    _swapping = false;
+    _start(resetCamera: false);
   }
 
   void _kick({bool interacting = false}) {
@@ -640,6 +661,15 @@ class _Pcb3dScreenState extends State<Pcb3dScreen> {
               chip('Silver', !_gold, () => _setLook(gold: false)),
             ],
           ),
+          if (widget.layout != null)
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text('Models  ', style: TextStyle(color: _dim, fontSize: 12)),
+                chip('Components', _showModels, () => _setShowModels(true)),
+                chip('Footprints only', !_showModels, () => _setShowModels(false)),
+              ],
+            ),
           Row(
             mainAxisSize: MainAxisSize.min,
             children: [

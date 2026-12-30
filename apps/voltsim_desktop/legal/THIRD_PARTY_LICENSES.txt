@@ -1,0 +1,43 @@
+VOLTSIM DESKTOP - THIRD-PARTY NOTICES AND LICENSES
+==================================================
+
+1. Official KiCad Component Libraries
+-------------------------------------
+Included folders (when bundled in libraries/kicad/):
+  - kicad-symbols     (Schematic symbols, .kicad_sym)
+  - kicad-footprints  (PCB footprints, .kicad_mod)
+  - kicad-packages3D  (3D component models, .step / .wrl, if installed)
+
+Authors / Attribution:
+  KiCad Contributors (Official KiCad Libraries)
+
+Upstream Source:
+  https://gitlab.com/kicad/libraries
+  - https://gitlab.com/kicad/libraries/kicad-symbols
+  - https://gitlab.com/kicad/libraries/kicad-footprints
+  - https://gitlab.com/kicad/libraries/kicad-packages3D
+
+License:
+  Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0)
+  https://creativecommons.org/licenses/by-sa/4.0/
+
+Modification Status:
+  Included unmodified from the upstream official KiCad repositories.
+  Each bundled library directory retains its original LICENSE.md (and
+  CREDITS.md, where present) as well as embedded file-level copyright headers.
+
+KiCad Libraries Exception (Design Output):
+  Per KiCad's license exception, electronic designs (schematics, PCB layouts,
+  Gerbers, and manufacturing outputs) created by end users with these parts
+  are not bound by CC BY-SA 4.0 ShareAlike/Attribution requirements.
+  However, redistribution of the library files themselves remains governed
+  by CC BY-SA 4.0.
+
+Disclaimer:
+  These third-party libraries are provided "AS-IS" without warranty of any
+  kind, express or implied.
+
+Trademark Notice:
+  KiCad is a registered trademark of LF Projects, LLC. VoltSim Desktop is an
+  independent product and is not affiliated with, endorsed by, or sponsored
+  by the KiCad Project or LF Projects, LLC.
